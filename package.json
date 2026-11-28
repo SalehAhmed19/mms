@@ -36,6 +36,7 @@
     "react-i18next": "^18.0.3",
     "react-router-dom": "^7.18.7",
     "recharts": "^3.11.2",
+    "serverless-http": "^4.0.0",
     "tailwind-merge": "^3.7.1",
     "vite": "^8.3.0",
     "xlsx": "^0.18.5",

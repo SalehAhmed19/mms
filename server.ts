@@ -7,8 +7,9 @@ import { authService } from './server/services/authService';
 import { mmsRepository } from './server/repositories/mmsRepository';
 
 async function startServer() {
-  // Initialize repository and sync env-configured admin if present
+  // Initialize repository, hydrate from Google Sheet if configured, and sync env-configured admin
   mmsRepository.load();
+  await mmsRepository.ensureHydrated();
   await authService.ensureEnvAdminSync();
 
   const app = express();

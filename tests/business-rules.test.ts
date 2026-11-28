@@ -28,10 +28,13 @@ import {
 } from '../src/lib/academicHelpers';
 import {
   buildWorkbookSnapshotPayload,
+  chunkString,
   isAllowedAppsScriptRedirectUrl,
   isSafeGoogleDriveUrl,
+  reassembleChunks,
   validateAppsScriptWebAppUrl,
 } from '../src/lib/googleSheetsSync';
+import { signSessionToken, verifySessionToken } from '../server/services/sessionToken';
 import type { AttendanceSession, Batch, Course, Enrollment, Student, Teacher, TeacherAssignment } from '../src/types/mms';
 
 test('ID Generation: MIE-S001, MIE-T001, MIE-ST001 formats sequentially', () => {
@@ -877,6 +880,41 @@ test('Google Apps Script Sync: Strict Web App URL & redirect allowlisting + cred
   assert.equal(JSON.stringify(snap).includes('SECRET_HASH_MUST_NEVER_SYNC'), false);
   assert.ok(Object.keys(snap.sheets).length >= 26);
 });
+
+test('Netlify Serverless Readiness: Stateless HMAC session tokens & 40k cell-safe state chunking', () => {
+  const secret = 'test-serverless-session-secret-key-2026';
+  const now = Date.now();
+  const token = signSessionToken(
+    {
+      uid: 'USR-SUPER-001',
+      role: 'SUPER_ADMIN',
+      iat: now,
+      exp: now + 60_000,
+      jti: 'abc123jti',
+    },
+    secret
+  );
+
+  // Valid token verifies cleanly
+  const verified = verifySessionToken(token, secret, now + 10_000);
+  assert.ok(verified);
+  assert.equal(verified?.uid, 'USR-SUPER-001');
+  assert.equal(verified?.role, 'SUPER_ADMIN');
+
+  // Rejects wrong secret, tampered payload, and expired tokens
+  assert.equal(verifySessionToken(token, 'wrong-secret', now + 10_000), null);
+  const [p, s] = token.split('.');
+  assert.equal(verifySessionToken(`${p}x.${s}`, secret, now + 10_000), null);
+  assert.equal(verifySessionToken(token, secret, now + 120_000), null);
+
+  // State chunking round-trip safely stays under Google Sheets 50,000-char cell limit
+  const bigJson = JSON.stringify({ data: 'Mentorium_BDT_৳_'.repeat(6000) });
+  const chunks = chunkString(bigJson, 40000);
+  assert.ok(chunks.length >= 2);
+  assert.ok(chunks.every((c) => c.length <= 40000));
+  assert.equal(reassembleChunks(chunks), bigJson);
+});
+
 
 
 

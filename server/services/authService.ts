@@ -2,21 +2,28 @@ import crypto from 'node:crypto';
 import type { PublicUser, UserRecord, UserRole } from '../../src/types/mms';
 import { ROLE_PERMISSIONS } from '../../src/lib/businessRules';
 import { mmsRepository } from '../repositories/mmsRepository';
-
-interface SessionRecord {
-  token: string;
-  userId: string;
-  role: UserRole;
-  createdAt: number;
-  expiresAt: number;
-}
+import { signSessionToken, verifySessionToken } from './sessionToken';
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 const RATE_LIMIT_MAX_ATTEMPTS = 12;
 
-const sessions = new Map<string, SessionRecord>();
+// Stateless signing secret: reads process.env.MMS_SESSION_SECRET in production/Netlify,
+// falling back to a process-scoped random 256-bit key in local dev.
+const FALLBACK_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
+function getSessionSecret(): string {
+  return process.env.MMS_SESSION_SECRET?.trim() || FALLBACK_SESSION_SECRET;
+}
+
+const revokedTokenIds = new Map<string, number>(); // jti -> expiresAt
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+
+function pruneRevokedTokens() {
+  const now = Date.now();
+  for (const [jti, exp] of revokedTokenIds.entries()) {
+    if (exp <= now) revokedTokenIds.delete(jti);
+  }
+}
 
 export function hashPassword(password: string, existingSalt?: string): { hash: string; salt: string } {
   const salt = existingSalt ?? crypto.randomBytes(16).toString('hex');
@@ -46,16 +53,18 @@ export function toPublicUser(u: UserRecord): PublicUser {
 }
 
 function issueSession(user: UserRecord): { token: string; expiresAt: string } {
-  const token = crypto.randomBytes(32).toString('hex');
   const now = Date.now();
   const expiresAt = now + SESSION_TTL_MS;
-  sessions.set(token, {
-    token,
-    userId: user.userId,
-    role: user.role,
-    createdAt: now,
-    expiresAt,
-  });
+  const token = signSessionToken(
+    {
+      uid: user.userId,
+      role: user.role,
+      iat: now,
+      exp: expiresAt,
+      jti: crypto.randomBytes(12).toString('hex'),
+    },
+    getSessionSecret()
+  );
   return { token, expiresAt: new Date(expiresAt).toISOString() };
 }
 
@@ -233,23 +242,24 @@ export const authService = {
 
   verifySession(token: string | undefined): PublicUser | null {
     if (!token) return null;
-    const sess = sessions.get(token);
-    if (!sess) return null;
-    if (Date.now() > sess.expiresAt) {
-      sessions.delete(token);
-      return null;
-    }
+    pruneRevokedTokens();
+    const payload = verifySessionToken(token, getSessionSecret());
+    if (!payload) return null;
+    if (revokedTokenIds.has(payload.jti)) return null;
     const db = mmsRepository.load();
-    const user = db.users.find((u) => u.userId === sess.userId);
+    const user = db.users.find((u) => u.userId === payload.uid);
     if (!user || user.status !== 'Active') {
-      sessions.delete(token);
       return null;
     }
     return toPublicUser(user);
   },
 
   logout(token: string | undefined): void {
-    if (token) sessions.delete(token);
+    if (!token) return;
+    const payload = verifySessionToken(token, getSessionSecret());
+    if (payload) {
+      revokedTokenIds.set(payload.jti, payload.exp);
+    }
   },
 
   async createUser(
@@ -319,11 +329,6 @@ export const authService = {
       }
       const prev = target.status;
       target.status = status;
-      if (status === 'Inactive') {
-        for (const [tok, sess] of sessions.entries()) {
-          if (sess.userId === target.userId) sessions.delete(tok);
-        }
-      }
       db.auditLogs.unshift({
         auditId: `AUD-${Date.now()}`,
         userId: actor.userId,

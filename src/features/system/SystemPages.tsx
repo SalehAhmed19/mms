@@ -11,6 +11,7 @@ import {
   Info,
   CheckCircle2,
   CloudUpload,
+  CloudDownload,
   Copy,
   Check,
   Code2,
@@ -355,6 +356,7 @@ export function GoogleSheetsPage() {
   const [urlHydrated, setUrlHydrated] = useState(false);
   const [codeModalOpen, setCodeModalOpen] = useState(false);
   const [disconnectModalOpen, setDisconnectModalOpen] = useState(false);
+  const [pullModalOpen, setPullModalOpen] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
 
   const query = useQuery({
@@ -425,6 +427,16 @@ export function GoogleSheetsPage() {
     onError: (err: Error) => notify({ variant: 'error', title: 'Full sync failed', description: err.message }),
   });
 
+  const pullMutation = useMutation({
+    mutationFn: () => apiRequest('/integrations/google/pull', { method: 'POST' }),
+    onSuccess: (res) => {
+      setPullModalOpen(false);
+      notify({ variant: 'success', title: 'Restored from Google Sheet', description: res.message });
+      queryClient.invalidateQueries();
+    },
+    onError: (err: Error) => notify({ variant: 'error', title: 'Restore from Sheet failed', description: err.message }),
+  });
+
   const driveBackupMutation = useMutation({
     mutationFn: () => apiRequest('/integrations/google/backup-drive', { method: 'POST' }),
     onSuccess: (res) => {
@@ -487,6 +499,16 @@ export function GoogleSheetsPage() {
             >
               <CloudUpload className="h-4 w-4" />
               Sync All Data to Sheet
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setPullModalOpen(true)}
+              loading={pullMutation.isPending}
+              disabled={!hasSavedUrl}
+            >
+              <CloudDownload className="h-4 w-4" />
+              Restore from Sheet
             </Button>
             <Button
               variant="outline"
@@ -709,6 +731,14 @@ export function GoogleSheetsPage() {
               View Code.gs
             </Button>
           </div>
+
+          <div className="mt-2 p-3 rounded-[10px] bg-white border border-[#E7EBF2] text-[12px] text-[#475569] space-y-1">
+            <div className="font-semibold text-[#243B64]">Netlify Free Deploy Environment Variables</div>
+            <div>
+              Netlify-তে ডিপ্লয়ের পর <code className="font-mono text-[11px] bg-[#F1F5F9] px-1 rounded">MMS_APPS_SCRIPT_URL</code> ও{' '}
+              <code className="font-mono text-[11px] bg-[#F1F5F9] px-1 rounded">MMS_SESSION_SECRET</code> সেট করলেই প্রতিটি পরিবর্তনের ডেটা অটোমেটিক আপনার Google Sheet-এ স্থায়ীভাবে সেভ ও রিস্টোর হবে।
+            </div>
+          </div>
         </Card>
       </div>
 
@@ -792,6 +822,36 @@ export function GoogleSheetsPage() {
           <pre className="p-3.5 rounded-[10px] bg-[#0F172A] text-[#E2E8F0] text-[11.5px] font-mono overflow-auto max-h-[55vh] leading-relaxed">
             {templateQuery.data?.code || 'Loading Code.gs...'}
           </pre>
+        </div>
+      </Modal>
+
+      {/* Restore from Google Sheet Confirmation Modal */}
+      <Modal
+        open={pullModalOpen}
+        onClose={() => setPullModalOpen(false)}
+        title="Restore Data from Google Sheet?"
+        size="sm"
+      >
+        <div className="space-y-4">
+          <div className="flex items-start gap-2.5 p-3 rounded-[10px] bg-[#FFFBEB] border border-[#FDE68A] text-[12.5px] text-[#92400E]">
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+            <span>
+              This will load the last saved institutional snapshot from your connected Google Sheet (<code className="font-mono">_MMS_State</code>). A local safety backup is created automatically first.
+            </span>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={() => setPullModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              loading={pullMutation.isPending}
+              onClick={() => pullMutation.mutate()}
+            >
+              <CloudDownload className="h-4 w-4" />
+              Confirm Restore
+            </Button>
+          </div>
         </div>
       </Modal>
 

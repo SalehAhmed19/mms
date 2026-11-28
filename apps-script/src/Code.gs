@@ -123,6 +123,16 @@ function doPost(e) {
         return jsonOutput_(buildSuccess_(requestId, 'Google Drive spreadsheet backup created', backupRes));
       }
 
+      case 'state.save': {
+        var saveRes = StateStoreService_.save(payload);
+        return jsonOutput_(buildSuccess_(requestId, 'Institutional state saved to Google Sheet', saveRes));
+      }
+
+      case 'state.load': {
+        var loadRes = StateStoreService_.load();
+        return jsonOutput_(buildSuccess_(requestId, 'Institutional state loaded from Google Sheet', loadRes));
+      }
+
       default:
         return jsonOutput_(buildError_(requestId, 'VALIDATION_ERROR', 'Unsupported Apps Script action: ' + action));
     }
@@ -271,6 +281,70 @@ var SyncService_ = {
     } finally {
       lock.releaseLock();
     }
+  }
+};
+
+var StateStoreService_ = {
+  SHEET_NAME: '_MMS_State',
+
+  save: function(payload) {
+    var lock = LockService.getScriptLock();
+    lock.waitLock(25000);
+    try {
+      var ss = getSpreadsheet_();
+      var sheet = ss.getSheetByName(this.SHEET_NAME);
+      if (!sheet) {
+        sheet = ss.insertSheet(this.SHEET_NAME);
+      }
+      var chunks = payload && Array.isArray(payload.chunks) ? payload.chunks : [];
+      var savedAt = new Date().toISOString();
+      sheet.clearContents();
+      var rows = [['chunkIndex', 'payloadChunk', 'savedAt']];
+      for (var i = 0; i < chunks.length; i++) {
+        rows.push([i, String(chunks[i]), savedAt]);
+      }
+      sheet.getRange(1, 1, rows.length, 3).setValues(rows);
+      SpreadsheetApp.flush();
+      return {
+        savedAt: savedAt,
+        chunkCount: chunks.length,
+        spreadsheetName: ss.getName(),
+        spreadsheetUrl: ss.getUrl(),
+        ownerEmail: Session.getEffectiveUser().getEmail() || 'Private Institutional Account'
+      };
+    } finally {
+      lock.releaseLock();
+    }
+  },
+
+  load: function() {
+    var ss = getSpreadsheet_();
+    var sheet = ss.getSheetByName(this.SHEET_NAME);
+    if (!sheet || sheet.getLastRow() <= 1) {
+      return {
+        exists: false,
+        chunks: [],
+        savedAt: '',
+        spreadsheetName: ss.getName(),
+        spreadsheetUrl: ss.getUrl(),
+        ownerEmail: Session.getEffectiveUser().getEmail() || 'Private Institutional Account'
+      };
+    }
+    var values = sheet.getDataRange().getValues();
+    var chunks = [];
+    var savedAt = '';
+    for (var i = 1; i < values.length; i++) {
+      chunks.push(String(values[i][1] || ''));
+      if (!savedAt && values[i][2]) savedAt = String(values[i][2]);
+    }
+    return {
+      exists: chunks.length > 0,
+      chunks: chunks,
+      savedAt: savedAt,
+      spreadsheetName: ss.getName(),
+      spreadsheetUrl: ss.getUrl(),
+      ownerEmail: Session.getEffectiveUser().getEmail() || 'Private Institutional Account'
+    };
   }
 };
 

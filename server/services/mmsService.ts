@@ -66,7 +66,11 @@ import {
   type AppsScriptPingData,
   type AppsScriptSnapshotData,
 } from './googleAppsScriptClient';
-import { mmsRepository, type MmsDatabaseSchema } from '../repositories/mmsRepository';
+import {
+  isServerlessRuntime,
+  mmsRepository,
+  type MmsDatabaseSchema,
+} from '../repositories/mmsRepository';
 
 function resolveActiveAppsScriptUrl(db: MmsDatabaseSchema): { url: string; viaEnv: boolean } {
   const saved = (db.systemSettings.appsScriptWebAppUrl || '').trim();
@@ -2293,6 +2297,7 @@ export const mmsService = {
       appsScriptWebAppUrl: active.url,
       maskedWebAppUrl: masked,
       configuredViaEnv: active.viaEnv,
+      serverlessMode: isServerlessRuntime(),
       secretConfigured: Boolean((process.env.MMS_APPS_SCRIPT_SECRET || '').trim()),
       connectedGoogleEmail: db.systemSettings.connectedGoogleEmail || '',
       connectedSpreadsheetName: db.systemSettings.connectedSpreadsheetName || '',
@@ -2470,6 +2475,9 @@ export const mmsService = {
       );
       const remoteData = remote.data;
 
+      // Also save recoverable chunked state (_MMS_State) for Netlify serverless cold starts
+      await mmsRepository.pushRemoteState(url, actor.fullName);
+
       return await mmsRepository.withWriteLock((db) => {
         db.systemSettings.googleSheetsConnected = true;
         db.systemSettings.googleIntegrationMode = 'APPS_SCRIPT_WEB_APP';
@@ -2497,7 +2505,7 @@ export const mmsService = {
           status: 'Synced',
           attemptCount: 1,
           lastAttemptAt: nowIso,
-          payloadSummary: `Full sync: ${remoteData?.syncedSheets ?? Object.keys(snapshot.sheets).length} sheets · ${remoteData?.totalRows ?? snapshot.totalRows} rows`,
+          payloadSummary: `Full sync: ${remoteData?.syncedSheets ?? Object.keys(snapshot.sheets).length} sheets · ${remoteData?.totalRows ?? snapshot.totalRows} rows (+ recovery state)`,
           createdAt: nowIso,
         };
         db.googleSyncLogs.unshift(logEntry);
@@ -2530,6 +2538,41 @@ export const mmsService = {
         });
       });
       throw appError(message, 'EXTERNAL_SERVICE_ERROR', 502);
+    }
+  },
+
+  async pullStateFromGoogleSheets(actor: PublicUser, requestId: string) {
+    const dbRead = mmsRepository.load();
+    const { url } = resolveActiveAppsScriptUrl(dbRead);
+    if (!url) {
+      throw appError(
+        'No Google Apps Script Web App URL is configured yet. Connect your Google Sheet first.',
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+
+    try {
+      // Create a local pre-restore safety snapshot before overwriting state
+      mmsRepository.createBackupFile(`${actor.fullName} (Pre-Google-Pull Safety Copy)`);
+      const pulled = await mmsRepository.pullRemoteState(url, actor.fullName);
+      return await mmsRepository.withWriteLock((db) => {
+        addAudit(db, actor, 'GOOGLE_SHEETS_STATE_PULLED', 'SystemSettings', 'GOOGLE_SYNC', requestId, undefined, {
+          savedAt: pulled.savedAt,
+          studentCount: pulled.studentCount,
+          paymentCount: pulled.paymentCount,
+        });
+        return {
+          pulled,
+          status: this.getGoogleSyncStatus(),
+        };
+      });
+    } catch (err) {
+      throw appError(
+        err instanceof Error ? err.message : 'Unable to pull saved state from Google Sheet.',
+        'EXTERNAL_SERVICE_ERROR',
+        502
+      );
     }
   },
 

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type {
   AcademicSession,
@@ -37,6 +38,37 @@ import {
   calculateRevenueDistribution,
   getDhakaDateString,
 } from '../../src/lib/businessRules';
+import {
+  chunkString,
+  reassembleChunks,
+  validateAppsScriptWebAppUrl,
+} from '../../src/lib/googleSheetsSync';
+import { invokeAppsScript } from '../services/googleAppsScriptClient';
+
+export function isServerlessRuntime(): boolean {
+  return Boolean(
+    process.env.NETLIFY ||
+    process.env.AWS_LAMBDA_FUNCTION_NAME ||
+    process.env.LAMBDA_TASK_ROOT
+  );
+}
+
+interface RemoteStateLoadData {
+  exists: boolean;
+  chunks: string[];
+  savedAt: string;
+  spreadsheetName?: string;
+  spreadsheetUrl?: string;
+  ownerEmail?: string;
+}
+
+interface RemoteStateSaveData {
+  savedAt: string;
+  chunkCount: number;
+  spreadsheetName?: string;
+  spreadsheetUrl?: string;
+  ownerEmail?: string;
+}
 
 export interface MmsDatabaseSchema {
   version: number;
@@ -79,7 +111,9 @@ export interface MmsDatabaseSchema {
   backups: BackupRecord[];
 }
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DATA_DIR = isServerlessRuntime()
+  ? path.join(os.tmpdir(), 'mms-data')
+  : path.resolve(process.cwd(), 'data');
 const STORE_PATH = path.join(DATA_DIR, 'mms-store.json');
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 
@@ -1725,10 +1759,124 @@ function buildDemoSeed(): MmsDatabaseSchema {
 class MmsRepository {
   private db: MmsDatabaseSchema | null = null;
   private writeQueue: Promise<void> = Promise.resolve();
+  private hydrationPromise: Promise<void> | null = null;
+  private hydratedFromRemote = false;
 
   private ensureDirs() {
     if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
     if (!fs.existsSync(BACKUP_DIR)) fs.mkdirSync(BACKUP_DIR, { recursive: true });
+  }
+
+  private getConfiguredRemoteUrl(db?: MmsDatabaseSchema | null): string {
+    const saved = (db?.systemSettings?.appsScriptWebAppUrl || '').trim();
+    if (saved) return saved;
+    return (process.env.MMS_APPS_SCRIPT_URL || '').trim();
+  }
+
+  /**
+   * Hydrates repository state from the user's connected Google Sheet (_MMS_State)
+   * on serverless cold starts (Netlify Functions) when MMS_APPS_SCRIPT_URL is configured.
+   */
+  public async ensureHydrated(): Promise<void> {
+    if (this.hydratedFromRemote) return;
+    if (this.hydrationPromise) return this.hydrationPromise;
+
+    this.hydrationPromise = (async () => {
+      const localDb = this.load();
+      const remoteUrl = this.getConfiguredRemoteUrl(localDb);
+      if (!remoteUrl || !validateAppsScriptWebAppUrl(remoteUrl).valid) {
+        this.hydratedFromRemote = true;
+        return;
+      }
+
+      try {
+        const res = await invokeAppsScript<RemoteStateLoadData>(
+          remoteUrl,
+          'state.load',
+          {},
+          'MMS Serverless Hydrator'
+        );
+        if (res.data?.exists && Array.isArray(res.data.chunks) && res.data.chunks.length > 0) {
+          const rawJson = reassembleChunks(res.data.chunks);
+          const parsed = JSON.parse(rawJson) as MmsDatabaseSchema;
+          if (parsed && Array.isArray(parsed.students) && Array.isArray(parsed.users)) {
+            parsed.systemSettings = {
+              ...localDb.systemSettings,
+              ...parsed.systemSettings,
+              appsScriptWebAppUrl: remoteUrl,
+              googleSheetsConnected: true,
+              googleIntegrationMode: 'APPS_SCRIPT_WEB_APP',
+              ...(res.data.spreadsheetName ? { connectedSpreadsheetName: res.data.spreadsheetName } : {}),
+              ...(res.data.spreadsheetUrl ? { connectedSpreadsheetUrl: res.data.spreadsheetUrl } : {}),
+              ...(res.data.ownerEmail ? { connectedGoogleEmail: res.data.ownerEmail } : {}),
+            };
+            this.db = parsed;
+            this.persistSync();
+          }
+        }
+      } catch (err) {
+        console.warn(
+          '[MMS] Remote Google Sheet hydration skipped:',
+          err instanceof Error ? err.message : String(err)
+        );
+      } finally {
+        this.hydratedFromRemote = true;
+      }
+    })();
+
+    return this.hydrationPromise;
+  }
+
+  public async pushRemoteState(remoteUrl: string, actorName: string): Promise<RemoteStateSaveData | undefined> {
+    const db = this.load();
+    const chunks = chunkString(JSON.stringify(db), 40000);
+    const res = await invokeAppsScript<RemoteStateSaveData>(
+      remoteUrl,
+      'state.save',
+      { chunks },
+      actorName
+    );
+    return res.data;
+  }
+
+  public async pullRemoteState(
+    remoteUrl: string,
+    actorName: string
+  ): Promise<{ restored: boolean; savedAt: string; studentCount: number; paymentCount: number }> {
+    const res = await invokeAppsScript<RemoteStateLoadData>(remoteUrl, 'state.load', {}, actorName);
+    if (!res.data?.exists || !Array.isArray(res.data.chunks) || res.data.chunks.length === 0) {
+      throw new Error('No saved MMS state snapshot was found in your Google Sheet yet. Click "Sync All Data to Sheet" first.');
+    }
+    const rawJson = reassembleChunks(res.data.chunks);
+    const parsed = JSON.parse(rawJson) as MmsDatabaseSchema;
+    if (!parsed || !Array.isArray(parsed.students) || !Array.isArray(parsed.users)) {
+      throw new Error('Saved Google Sheet state snapshot is malformed.');
+    }
+
+    const current = this.load();
+    // Preserve current active admin accounts if the remote snapshot has no users
+    if (parsed.users.length === 0) {
+      parsed.users = current.users;
+      parsed.bootstrapped = current.bootstrapped;
+    }
+    parsed.systemSettings = {
+      ...current.systemSettings,
+      ...parsed.systemSettings,
+      appsScriptWebAppUrl: remoteUrl,
+      googleSheetsConnected: true,
+      googleIntegrationMode: 'APPS_SCRIPT_WEB_APP',
+      ...(res.data.spreadsheetName ? { connectedSpreadsheetName: res.data.spreadsheetName } : {}),
+      ...(res.data.spreadsheetUrl ? { connectedSpreadsheetUrl: res.data.spreadsheetUrl } : {}),
+      ...(res.data.ownerEmail ? { connectedGoogleEmail: res.data.ownerEmail } : {}),
+    };
+    this.db = parsed;
+    this.persistSync();
+    return {
+      restored: true,
+      savedAt: res.data.savedAt || new Date().toISOString(),
+      studentCount: parsed.students.length,
+      paymentCount: parsed.payments.length,
+    };
   }
 
   public load(): MmsDatabaseSchema {
@@ -1759,6 +1907,8 @@ class MmsRepository {
   /**
    * Serialized write lock (analogous to Apps Script LockService.getScriptLock())
    * to prevent concurrent ID counter collisions, duplicate payments, and torn updates.
+   * On serverless runtimes (Netlify Functions), flushes state durably to Google Sheets
+   * when MMS_APPS_SCRIPT_URL is configured.
    */
   public async withWriteLock<T>(fn: (db: MmsDatabaseSchema) => T | Promise<T>): Promise<T> {
     let release!: () => void;
@@ -1771,6 +1921,21 @@ class MmsRepository {
       const db = this.load();
       const result = await fn(db);
       this.persistSync();
+
+      if (isServerlessRuntime()) {
+        const remoteUrl = this.getConfiguredRemoteUrl(db);
+        if (remoteUrl && validateAppsScriptWebAppUrl(remoteUrl).valid) {
+          try {
+            await this.pushRemoteState(remoteUrl, 'MMS Serverless Write');
+          } catch (err) {
+            console.warn(
+              '[MMS] Serverless remote state save warning:',
+              err instanceof Error ? err.message : String(err)
+            );
+          }
+        }
+      }
+
       return result;
     } finally {
       release();

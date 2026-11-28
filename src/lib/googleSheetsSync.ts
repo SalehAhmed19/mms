@@ -129,6 +129,24 @@ export function isSafeGoogleDriveUrl(rawUrl?: string): boolean {
   }
 }
 
+/**
+ * Splits a serialized JSON string into cell-safe chunks (<= 40,000 chars each,
+ * safely under Google Sheets' 50,000-character cell limit) for serverless state storage.
+ */
+export function chunkString(text: string, maxChunkSize: number = 40000): string[] {
+  if (!text) return [];
+  const size = Math.max(1, Math.floor(maxChunkSize));
+  const chunks: string[] = [];
+  for (let i = 0; i < text.length; i += size) {
+    chunks.push(text.slice(i, i + size));
+  }
+  return chunks;
+}
+
+export function reassembleChunks(chunks: string[]): string {
+  return Array.isArray(chunks) ? chunks.join('') : '';
+}
+
 export interface SheetTablePayload {
   headers: string[];
   rows: Array<Array<string | number | boolean>>;

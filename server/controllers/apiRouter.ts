@@ -940,6 +940,21 @@ export function createApiRouter() {
     }
   });
 
+  router.post('/integrations/google/pull', requireAuth, requirePermission('sheets.manage'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const result = await mmsService.pullStateFromGoogleSheets(areq.user!, areq.requestId);
+      sendOk(
+        areq,
+        res,
+        `Restored ${result.pulled.studentCount} students & ${result.pulled.paymentCount} payments from Google Sheet`,
+        result
+      );
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
   router.post('/integrations/google/backup-drive', requireAuth, requirePermission('sheets.manage'), async (req, res) => {
     const areq = req as AuthenticatedRequest;
     try {
