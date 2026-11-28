@@ -878,6 +878,78 @@ export function createApiRouter() {
     sendOk(areq, res, 'Google Sheets sync status retrieved', mmsService.getGoogleSyncStatus());
   });
 
+  router.get('/integrations/google/script-template', requireAuth, requirePermission('sheets.manage'), (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      sendOk(areq, res, 'Apps Script template loaded', mmsService.getAppsScriptTemplate());
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.patch('/integrations/google/config', requireAuth, requirePermission('sheets.manage'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z
+        .object({
+          webAppUrl: z.string().max(600).optional(),
+          autoSyncEnabled: z.boolean().optional(),
+          disconnect: z.boolean().optional(),
+        })
+        .parse(req.body || {});
+      const status = await mmsService.saveGoogleSyncConfig(areq.user!, parsed, areq.requestId);
+      sendOk(
+        areq,
+        res,
+        parsed.disconnect ? 'Google Sheets disconnected' : 'Google Apps Script settings saved',
+        status
+      );
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/integrations/google/test', requireAuth, requirePermission('sheets.manage'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z.object({ webAppUrl: z.string().max(600).optional() }).parse(req.body || {});
+      const result = await mmsService.testGoogleSyncConnection(areq.user!, parsed.webAppUrl, areq.requestId);
+      sendOk(
+        areq,
+        res,
+        `Connected to "${result.ping?.spreadsheetName || 'Google Sheet'}" (${result.ping?.ownerEmail || 'Institutional Account'})`,
+        result
+      );
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/integrations/google/push', requireAuth, requirePermission('sheets.manage'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const result = await mmsService.pushFullSnapshotToGoogleSheets(areq.user!, areq.requestId);
+      sendOk(
+        areq,
+        res,
+        `Synced ${result.sync?.syncedSheets ?? 27} sheets (${result.sync?.totalRows ?? 0} rows) to Google Sheets`,
+        result
+      );
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/integrations/google/backup-drive', requireAuth, requirePermission('sheets.manage'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const result = await mmsService.createGoogleDriveBackup(areq.user!, areq.requestId);
+      sendOk(areq, res, `Google Drive backup created: ${result.backup.fileName}`, result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
   router.post('/integrations/google/retry', requireAuth, requirePermission('sheets.manage'), async (req, res) => {
     const areq = req as AuthenticatedRequest;
     try {

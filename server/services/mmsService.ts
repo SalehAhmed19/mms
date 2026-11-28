@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type {
   AcademicSession,
   ApplicationStatus,
@@ -54,7 +56,25 @@ import {
   syncBatchTeacherLinks,
   syncCourseTeacherLinks,
 } from '../../src/lib/academicHelpers';
+import {
+  buildWorkbookSnapshotPayload,
+  validateAppsScriptWebAppUrl,
+} from '../../src/lib/googleSheetsSync';
+import {
+  invokeAppsScript,
+  type AppsScriptBackupData,
+  type AppsScriptPingData,
+  type AppsScriptSnapshotData,
+} from './googleAppsScriptClient';
 import { mmsRepository, type MmsDatabaseSchema } from '../repositories/mmsRepository';
+
+function resolveActiveAppsScriptUrl(db: MmsDatabaseSchema): { url: string; viaEnv: boolean } {
+  const saved = (db.systemSettings.appsScriptWebAppUrl || '').trim();
+  if (saved) return { url: saved, viaEnv: false };
+  const fromEnv = (process.env.MMS_APPS_SCRIPT_URL || '').trim();
+  if (fromEnv) return { url: fromEnv, viaEnv: true };
+  return { url: '', viaEnv: false };
+}
 
 function addAudit(
   db: MmsDatabaseSchema,
@@ -2264,10 +2284,22 @@ export const mmsService = {
   // ======================= SYSTEM, SYNC, SETTINGS, AUDIT, BACKUPS =======================
   getGoogleSyncStatus() {
     const db = mmsRepository.load();
+    const active = resolveActiveAppsScriptUrl(db);
+    const masked = active.url ? validateAppsScriptWebAppUrl(active.url).maskedUrl || '' : '';
     return {
-      connected: db.systemSettings.googleSheetsConnected,
+      connected: db.systemSettings.googleSheetsConnected && Boolean(active.url),
       mode: db.systemSettings.googleIntegrationMode,
       spreadsheetMaskedId: db.systemSettings.spreadsheetMaskedId,
+      appsScriptWebAppUrl: active.url,
+      maskedWebAppUrl: masked,
+      configuredViaEnv: active.viaEnv,
+      secretConfigured: Boolean((process.env.MMS_APPS_SCRIPT_SECRET || '').trim()),
+      connectedGoogleEmail: db.systemSettings.connectedGoogleEmail || '',
+      connectedSpreadsheetName: db.systemSettings.connectedSpreadsheetName || '',
+      connectedSpreadsheetUrl: db.systemSettings.connectedSpreadsheetUrl || '',
+      lastGoogleSyncAt: db.systemSettings.lastGoogleSyncAt || '',
+      lastDriveBackupAt: db.systemSettings.lastDriveBackupAt || '',
+      autoSyncEnabled: Boolean(db.systemSettings.autoSyncEnabled),
       logs: db.googleSyncLogs,
       summary: {
         total: db.googleSyncLogs.length,
@@ -2278,34 +2310,382 @@ export const mmsService = {
     };
   },
 
-  async retryGoogleSync(actor: PublicUser, syncLogId: string | undefined, requestId: string) {
-    return mmsRepository.withWriteLock((db) => {
-      const targets = syncLogId
-        ? db.googleSyncLogs.filter((l) => l.syncLogId === syncLogId)
-        : db.googleSyncLogs.filter((l) => l.status === 'Failed' || l.status === 'Pending' || l.status === 'Retry Scheduled');
+  getAppsScriptTemplate() {
+    const projectRoot = path.resolve(process.cwd());
+    const scriptPath = path.resolve(projectRoot, 'apps-script', 'src', 'Code.gs');
+    if (!scriptPath.startsWith(projectRoot + path.sep)) {
+      throw appError('Invalid script template path.', 'INTERNAL_ERROR', 500);
+    }
+    const code = fs.readFileSync(scriptPath, 'utf8');
+    return {
+      fileName: 'Code.gs',
+      code,
+    };
+  },
 
+  async saveGoogleSyncConfig(
+    actor: PublicUser,
+    input: { webAppUrl?: string; autoSyncEnabled?: boolean; disconnect?: boolean },
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      if (input.disconnect) {
+        const prev = {
+          connected: db.systemSettings.googleSheetsConnected,
+          mode: db.systemSettings.googleIntegrationMode,
+        };
+        db.systemSettings.appsScriptWebAppUrl = '';
+        db.systemSettings.googleSheetsConnected = false;
+        db.systemSettings.googleIntegrationMode = 'LOCAL_STORAGE_ADAPTER';
+        db.systemSettings.connectedGoogleEmail = '';
+        db.systemSettings.connectedSpreadsheetName = '';
+        db.systemSettings.connectedSpreadsheetUrl = '';
+        db.systemSettings.spreadsheetMaskedId = 'Not connected — deploy apps-script/ first';
+        db.systemSettings.autoSyncEnabled = false;
+        addAudit(db, actor, 'GOOGLE_SHEETS_DISCONNECTED', 'SystemSettings', 'GOOGLE_SYNC', requestId, prev, {
+          connected: false,
+        });
+        return this.getGoogleSyncStatus();
+      }
+
+      if (typeof input.webAppUrl === 'string') {
+        const trimmed = input.webAppUrl.trim();
+        if (!trimmed) {
+          db.systemSettings.appsScriptWebAppUrl = '';
+          db.systemSettings.googleSheetsConnected = false;
+          db.systemSettings.googleIntegrationMode = 'LOCAL_STORAGE_ADAPTER';
+        } else {
+          const check = validateAppsScriptWebAppUrl(trimmed);
+          if (!check.valid || !check.normalizedUrl) {
+            throw appError(check.error || 'Invalid Google Apps Script Web App URL.', 'VALIDATION_ERROR', 400);
+          }
+          const urlChanged = db.systemSettings.appsScriptWebAppUrl !== check.normalizedUrl;
+          db.systemSettings.appsScriptWebAppUrl = check.normalizedUrl;
+          db.systemSettings.googleIntegrationMode = 'APPS_SCRIPT_WEB_APP';
+          if (urlChanged) {
+            db.systemSettings.googleSheetsConnected = false;
+            db.systemSettings.connectedGoogleEmail = '';
+            db.systemSettings.connectedSpreadsheetName = '';
+            db.systemSettings.connectedSpreadsheetUrl = '';
+          }
+        }
+      }
+
+      if (typeof input.autoSyncEnabled === 'boolean') {
+        db.systemSettings.autoSyncEnabled = input.autoSyncEnabled;
+      }
+
+      const masked = db.systemSettings.appsScriptWebAppUrl
+        ? validateAppsScriptWebAppUrl(db.systemSettings.appsScriptWebAppUrl).maskedUrl
+        : 'none';
+      addAudit(db, actor, 'GOOGLE_SHEETS_CONFIG_UPDATED', 'SystemSettings', 'GOOGLE_SYNC', requestId, undefined, {
+        maskedWebAppUrl: masked,
+        autoSyncEnabled: db.systemSettings.autoSyncEnabled,
+      });
+
+      return this.getGoogleSyncStatus();
+    });
+  },
+
+  async testGoogleSyncConnection(actor: PublicUser, overrideUrl: string | undefined, requestId: string) {
+    const dbSnapshot = mmsRepository.load();
+    const targetUrl = (overrideUrl || '').trim() || resolveActiveAppsScriptUrl(dbSnapshot).url;
+    if (!targetUrl) {
+      throw appError(
+        'Please paste your Google Apps Script Web App URL (https://script.google.com/macros/s/.../exec) first.',
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+
+    const check = validateAppsScriptWebAppUrl(targetUrl);
+    if (!check.valid || !check.normalizedUrl) {
+      throw appError(check.error || 'Invalid Google Apps Script Web App URL.', 'VALIDATION_ERROR', 400);
+    }
+
+    let pingRes: Awaited<ReturnType<typeof invokeAppsScript<AppsScriptPingData>>>;
+    try {
+      pingRes = await invokeAppsScript<AppsScriptPingData>(
+        check.normalizedUrl,
+        'system.ping',
+        {},
+        actor.fullName
+      );
+    } catch (err) {
+      await mmsRepository.withWriteLock((db) => {
+        db.systemSettings.appsScriptWebAppUrl = check.normalizedUrl;
+        db.systemSettings.googleIntegrationMode = 'APPS_SCRIPT_WEB_APP';
+        db.systemSettings.googleSheetsConnected = false;
+      });
+      throw appError(
+        err instanceof Error ? err.message : 'Unable to reach your Google Apps Script Web App.',
+        'EXTERNAL_SERVICE_ERROR',
+        502
+      );
+    }
+
+    const pingData = pingRes.data;
+    return mmsRepository.withWriteLock((db) => {
+      db.systemSettings.appsScriptWebAppUrl = check.normalizedUrl;
+      db.systemSettings.googleIntegrationMode = 'APPS_SCRIPT_WEB_APP';
+      db.systemSettings.googleSheetsConnected = true;
+      db.systemSettings.connectedGoogleEmail = pingData?.ownerEmail || 'Connected Institutional Google Account';
+      db.systemSettings.connectedSpreadsheetName = pingData?.spreadsheetName || 'Mentorium MMS Sheet';
+      db.systemSettings.connectedSpreadsheetUrl = pingData?.spreadsheetUrl || '';
+      db.systemSettings.spreadsheetMaskedId = pingData?.spreadsheetMaskedId || check.maskedUrl || 'Connected';
+
+      addAudit(db, actor, 'GOOGLE_SHEETS_CONNECTED', 'SystemSettings', 'GOOGLE_SYNC', requestId, undefined, {
+        spreadsheetName: db.systemSettings.connectedSpreadsheetName,
+        ownerEmail: db.systemSettings.connectedGoogleEmail,
+        worksheetCount: pingData?.worksheetCount ?? 0,
+      });
+
+      return {
+        ping: pingData,
+        status: this.getGoogleSyncStatus(),
+      };
+    });
+  },
+
+  async pushFullSnapshotToGoogleSheets(actor: PublicUser, requestId: string) {
+    const dbRead = mmsRepository.load();
+    const { url } = resolveActiveAppsScriptUrl(dbRead);
+    if (!url) {
+      throw appError(
+        'No Google Apps Script Web App URL is configured yet. Paste your URL and test connection first.',
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+
+    const snapshot = buildWorkbookSnapshotPayload(dbRead);
+    const nowIso = new Date().toISOString();
+
+    try {
+      const remote = await invokeAppsScript<AppsScriptSnapshotData>(
+        url,
+        'sync.snapshot',
+        snapshot,
+        actor.fullName
+      );
+      const remoteData = remote.data;
+
+      return await mmsRepository.withWriteLock((db) => {
+        db.systemSettings.googleSheetsConnected = true;
+        db.systemSettings.googleIntegrationMode = 'APPS_SCRIPT_WEB_APP';
+        db.systemSettings.lastGoogleSyncAt = remoteData?.syncedAt || nowIso;
+        if (remoteData?.spreadsheetName) db.systemSettings.connectedSpreadsheetName = remoteData.spreadsheetName;
+        if (remoteData?.spreadsheetUrl) db.systemSettings.connectedSpreadsheetUrl = remoteData.spreadsheetUrl;
+        if (remoteData?.ownerEmail) db.systemSettings.connectedGoogleEmail = remoteData.ownerEmail;
+
+        // Mark pending attendance/ledger jobs synced since full workbook snapshot now includes all current rows
+        db.googleSyncLogs.forEach((job) => {
+          if (job.status === 'Pending' || job.status === 'Retry Scheduled') {
+            job.status = 'Synced';
+            job.attemptCount += 1;
+            job.lastAttemptAt = nowIso;
+            job.errorCode = undefined;
+            job.errorMessage = undefined;
+          }
+        });
+
+        const logEntry: GoogleSyncLog = {
+          syncLogId: `SYN-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+          sourceRecordId: `SNAP-${getDhakaDateString()}`,
+          destination: 'FullWorkbook',
+          operationType: 'UPDATE',
+          status: 'Synced',
+          attemptCount: 1,
+          lastAttemptAt: nowIso,
+          payloadSummary: `Full sync: ${remoteData?.syncedSheets ?? Object.keys(snapshot.sheets).length} sheets · ${remoteData?.totalRows ?? snapshot.totalRows} rows`,
+          createdAt: nowIso,
+        };
+        db.googleSyncLogs.unshift(logEntry);
+
+        addAudit(db, actor, 'GOOGLE_SHEETS_FULL_SYNC', 'GoogleSyncLog', logEntry.syncLogId, requestId, undefined, {
+          syncedSheets: remoteData?.syncedSheets ?? Object.keys(snapshot.sheets).length,
+          totalRows: remoteData?.totalRows ?? snapshot.totalRows,
+        });
+
+        return {
+          sync: remoteData,
+          status: this.getGoogleSyncStatus(),
+        };
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to push workbook snapshot to Google Sheets.';
+      await mmsRepository.withWriteLock((db) => {
+        db.googleSyncLogs.unshift({
+          syncLogId: `SYN-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+          sourceRecordId: `SNAP-${getDhakaDateString()}`,
+          destination: 'FullWorkbook',
+          operationType: 'UPDATE',
+          status: 'Failed',
+          attemptCount: 1,
+          lastAttemptAt: nowIso,
+          errorCode: 'SYNC_PUSH_FAILED',
+          errorMessage: message,
+          payloadSummary: `Full workbook sync failed (${snapshot.totalRows} rows)`,
+          createdAt: nowIso,
+        });
+      });
+      throw appError(message, 'EXTERNAL_SERVICE_ERROR', 502);
+    }
+  },
+
+  async createGoogleDriveBackup(actor: PublicUser, requestId: string) {
+    const dbRead = mmsRepository.load();
+    const { url } = resolveActiveAppsScriptUrl(dbRead);
+    if (!url) {
+      throw appError(
+        'Connect your Google Apps Script Web App URL first before creating a Google Drive backup.',
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    try {
+      const remote = await invokeAppsScript<AppsScriptBackupData>(
+        url,
+        'system.backup',
+        {},
+        actor.fullName
+      );
+      const b = remote.data;
+      if (!b) throw new Error('Apps Script did not return Drive backup metadata.');
+
+      return await mmsRepository.withWriteLock((db) => {
+        db.systemSettings.lastDriveBackupAt = b.createdAt || nowIso;
+        const recordCount =
+          db.students.length + db.teachers.length + db.payments.length + db.feeObligations.length + db.attendanceSessions.length;
+
+        const backupRecord = {
+          backupId: b.backupId || `DRV-${Date.now()}`,
+          timestamp: b.createdAt || nowIso,
+          source: `Google Drive (${b.folderName || 'MMS_Backups'})`,
+          fileName: b.fileName,
+          recordCount,
+          status: 'Verified' as const,
+          verificationResult: `Saved to ${b.ownerEmail || db.systemSettings.connectedGoogleEmail || 'connected Google Drive'}`,
+          createdBy: actor.fullName,
+          externalUrl: b.fileUrl,
+        };
+        db.backups.unshift(backupRecord);
+
+        db.googleSyncLogs.unshift({
+          syncLogId: `SYN-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+          sourceRecordId: backupRecord.backupId,
+          destination: 'DriveBackup',
+          operationType: 'CREATE',
+          status: 'Synced',
+          attemptCount: 1,
+          lastAttemptAt: nowIso,
+          payloadSummary: `Google Drive backup: ${b.fileName} (${b.folderName || 'MMS_Backups'})`,
+          createdAt: nowIso,
+        });
+
+        addAudit(db, actor, 'GOOGLE_DRIVE_BACKUP_CREATED', 'Backup', backupRecord.backupId, requestId, undefined, {
+          fileName: b.fileName,
+          folderName: b.folderName,
+        });
+
+        return {
+          backup: backupRecord,
+          status: this.getGoogleSyncStatus(),
+        };
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Google Drive backup failed.';
+      throw appError(message, 'EXTERNAL_SERVICE_ERROR', 502);
+    }
+  },
+
+  async retryGoogleSync(actor: PublicUser, syncLogId: string | undefined, requestId: string) {
+    const dbRead = mmsRepository.load();
+    const { url } = resolveActiveAppsScriptUrl(dbRead);
+
+    const pendingTargets = (
+      syncLogId
+        ? dbRead.googleSyncLogs.filter((l) => l.syncLogId === syncLogId)
+        : dbRead.googleSyncLogs.filter((l) => l.status === 'Failed' || l.status === 'Pending' || l.status === 'Retry Scheduled')
+    ).map((j) => ({ ...j }));
+
+    if (!url) {
+      return mmsRepository.withWriteLock((db) => {
+        const targets = syncLogId
+          ? db.googleSyncLogs.filter((l) => l.syncLogId === syncLogId)
+          : db.googleSyncLogs.filter((l) => l.status === 'Failed' || l.status === 'Pending' || l.status === 'Retry Scheduled');
+        const nowIso = new Date().toISOString();
+        targets.forEach((job) => {
+          job.attemptCount += 1;
+          job.lastAttemptAt = nowIso;
+          job.status = 'Retry Scheduled';
+          job.errorCode = 'APPS_SCRIPT_NOT_CONNECTED';
+          job.errorMessage =
+            'Paste your Google Apps Script Web App URL above and click "Save & Test Connection" to enable live sync.';
+        });
+        addAudit(db, actor, 'GOOGLE_SYNC_RETRY', 'GoogleSyncLog', syncLogId || 'ALL_PENDING', requestId, undefined, {
+          retriedCount: targets.length,
+          liveConnected: false,
+        });
+        return {
+          retriedCount: targets.length,
+          syncedCount: 0,
+          liveConnected: false,
+          logs: db.googleSyncLogs,
+        };
+      });
+    }
+
+    // Genuine live dispatch to the user's connected Apps Script Web App
+    let syncedCount = 0;
+    const outcomes = new Map<string, { ok: boolean; error?: string }>();
+    for (const job of pendingTargets) {
+      try {
+        await invokeAppsScript(url, 'sync.append', job, actor.fullName);
+        outcomes.set(job.syncLogId, { ok: true });
+        syncedCount += 1;
+      } catch (err) {
+        outcomes.set(job.syncLogId, {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Remote sync failed.',
+        });
+      }
+    }
+
+    return mmsRepository.withWriteLock((db) => {
       const nowIso = new Date().toISOString();
-      targets.forEach((job) => {
+      db.googleSyncLogs.forEach((job) => {
+        const outcome = outcomes.get(job.syncLogId);
+        if (!outcome) return;
         job.attemptCount += 1;
         job.lastAttemptAt = nowIso;
-        if (db.systemSettings.googleSheetsConnected) {
+        if (outcome.ok) {
           job.status = 'Synced';
           job.errorCode = undefined;
           job.errorMessage = undefined;
         } else {
-          // Honest status: never fabricate live Google Sheets sync when Apps Script isn't configured!
-          job.status = 'Retry Scheduled';
-          job.errorCode = 'APPS_SCRIPT_NOT_CONNECTED';
-          job.errorMessage =
-            'Apps Script deployment URL not configured yet. Follow docs/APPS_SCRIPT_SETUP.md to connect your private spreadsheet.';
+          job.status = 'Failed';
+          job.errorCode = 'REMOTE_SYNC_ERROR';
+          job.errorMessage = outcome.error;
         }
       });
+
+      if (syncedCount > 0) {
+        db.systemSettings.googleSheetsConnected = true;
+        db.systemSettings.lastGoogleSyncAt = nowIso;
+      }
+
       addAudit(db, actor, 'GOOGLE_SYNC_RETRY', 'GoogleSyncLog', syncLogId || 'ALL_PENDING', requestId, undefined, {
-        retriedCount: targets.length,
+        retriedCount: pendingTargets.length,
+        syncedCount,
         liveConnected: db.systemSettings.googleSheetsConnected,
       });
+
       return {
-        retriedCount: targets.length,
+        retriedCount: pendingTargets.length,
+        syncedCount,
         liveConnected: db.systemSettings.googleSheetsConnected,
         logs: db.googleSyncLogs,
       };

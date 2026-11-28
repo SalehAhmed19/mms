@@ -26,6 +26,12 @@ import {
   syncBatchTeacherLinks,
   syncCourseTeacherLinks,
 } from '../src/lib/academicHelpers';
+import {
+  buildWorkbookSnapshotPayload,
+  isAllowedAppsScriptRedirectUrl,
+  isSafeGoogleDriveUrl,
+  validateAppsScriptWebAppUrl,
+} from '../src/lib/googleSheetsSync';
 import type { AttendanceSession, Batch, Course, Enrollment, Student, Teacher, TeacherAssignment } from '../src/types/mms';
 
 test('ID Generation: MIE-S001, MIE-T001, MIE-ST001 formats sequentially', () => {
@@ -779,6 +785,99 @@ test('Fee Management: Obligation fee adjustment recalculates net principal, delt
   assert.equal(invalid.netPrincipal, 1500);
   assert.ok(invalid.error?.includes('2000'));
 });
+
+test('Google Apps Script Sync: Strict Web App URL & redirect allowlisting + credential-free snapshot payload', () => {
+  // Valid /exec URLs (standard & multi-account /u/1/)
+  const ok1 = validateAppsScriptWebAppUrl('https://script.google.com/macros/s/AKfycbx1234567890abcdefXYZ/exec');
+  assert.equal(ok1.valid, true);
+  assert.equal(ok1.normalizedUrl, 'https://script.google.com/macros/s/AKfycbx1234567890abcdefXYZ/exec');
+  assert.ok(ok1.maskedUrl?.includes('AKfycb...'));
+
+  const ok2 = validateAppsScriptWebAppUrl('https://script.google.com/macros/u/1/s/AKfycbx1234567890abcdefXYZ/exec');
+  assert.equal(ok2.valid, true);
+
+  // Reject unsafe URLs (HTTP, /dev, SSRF loopback/metadata/other hosts, query smuggling)
+  assert.equal(validateAppsScriptWebAppUrl('http://script.google.com/macros/s/AKfycbx1234567890abcdefXYZ/exec').valid, false);
+  assert.equal(validateAppsScriptWebAppUrl('https://script.google.com/macros/s/AKfycbx1234567890abcdefXYZ/dev').valid, false);
+  assert.equal(validateAppsScriptWebAppUrl('http://169.254.169.254/latest/meta-data/').valid, false);
+  assert.equal(validateAppsScriptWebAppUrl('https://127.0.0.1/macros/s/AKfycbx1234567890abcdefXYZ/exec').valid, false);
+  assert.equal(validateAppsScriptWebAppUrl('https://evil.example.com/macros/s/AKfycbx1234567890abcdefXYZ/exec').valid, false);
+  assert.equal(validateAppsScriptWebAppUrl('https://script.google.com/macros/s/AKfycbx1234567890abcdefXYZ/exec?foo=bar').valid, false);
+
+  // Redirect & Drive URL guards
+  assert.equal(isAllowedAppsScriptRedirectUrl('https://script.googleusercontent.com/macros/echo?user_content_key=abc'), true);
+  assert.equal(isAllowedAppsScriptRedirectUrl('https://evil.example.com/echo'), false);
+  assert.equal(isAllowedAppsScriptRedirectUrl('http://127.0.0.1:8080/internal'), false);
+  assert.equal(isSafeGoogleDriveUrl('https://docs.google.com/spreadsheets/d/abc123/edit'), true);
+  assert.equal(isSafeGoogleDriveUrl('https://drive.google.com/file/d/xyz/view'), true);
+  assert.equal(isSafeGoogleDriveUrl('javascript:alert(1)'), false);
+
+  // Snapshot payload excludes user password hashes
+  const snap = buildWorkbookSnapshotPayload({
+    users: [
+      {
+        userId: 'USR-1',
+        email: 'admin@mentorium.edu',
+        fullName: 'Super Admin',
+        role: 'SUPER_ADMIN',
+        status: 'Active',
+        preferredLanguage: 'en',
+        passwordSalt: 'SECRET_SALT_MUST_NEVER_SYNC',
+        passwordHash: 'SECRET_HASH_MUST_NEVER_SYNC',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+    ],
+    students: [],
+    teachers: [],
+    staff: [],
+    courses: [],
+    subjects: [],
+    academicSessions: [],
+    batches: [],
+    enrollments: [],
+    teacherAssignments: [],
+    feeStructures: [],
+    feeObligations: [],
+    discounts: [],
+    payments: [],
+    financialLedger: [],
+    lateFines: [],
+    paymentApplications: [],
+    fineExemptions: [],
+    revenueAllocations: [],
+    teacherSettlements: [],
+    teacherSalaries: [],
+    charityLedger: [],
+    qrTokens: [],
+    attendanceSessions: [],
+    attendanceEvents: [],
+    googleSyncLogs: [],
+    auditLogs: [],
+    systemSettings: {
+      institutionNameEn: 'Mentorium: Institute of Excellence',
+      institutionNameBn: 'মেন্টোরিয়াম',
+      currency: 'BDT',
+      currencySymbol: '৳',
+      timezone: 'Asia/Dhaka',
+      defaultLanguage: 'en',
+      paymentWindowStartDay: 5,
+      paymentWindowEndDay: 15,
+      lateFineStartDay: 16,
+      dailyLateFineBdt: 50,
+      revenueShareTeacherPct: 66,
+      revenueShareMentoriumPct: 33,
+      revenueShareCharityPct: 1,
+      googleSheetsConnected: false,
+      googleIntegrationMode: 'LOCAL_STORAGE_ADAPTER',
+      spreadsheetMaskedId: 'none',
+      demoMode: false,
+    },
+  });
+  assert.equal(snap.sheets.Users.rows.length, 1);
+  assert.equal(JSON.stringify(snap).includes('SECRET_HASH_MUST_NEVER_SYNC'), false);
+  assert.ok(Object.keys(snap.sheets).length >= 26);
+});
+
 
 
 

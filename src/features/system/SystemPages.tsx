@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Plus,
@@ -9,6 +9,15 @@ import {
   FileSpreadsheet,
   Save,
   Info,
+  CheckCircle2,
+  CloudUpload,
+  Copy,
+  Check,
+  Code2,
+  ExternalLink,
+  Link2,
+  Unlink,
+  AlertTriangle,
 } from 'lucide-react';
 import { apiRequest } from '../../services/api/apiClient';
 import { useAuth } from '../../contexts/AuthContext';
@@ -35,6 +44,7 @@ import {
   selectClass,
 } from '../../components/ui/primitives';
 import { formatDateTimeDhaka } from '../../lib/utils';
+import { isSafeGoogleDriveUrl, validateAppsScriptWebAppUrl } from '../../lib/googleSheetsSync';
 
 export function UserManagementPage() {
   const { can, notify } = useAuth();
@@ -317,24 +327,113 @@ export function AuditLogsPage() {
   );
 }
 
+interface GoogleSyncStatusPayload {
+  connected: boolean;
+  mode: string;
+  spreadsheetMaskedId: string;
+  appsScriptWebAppUrl: string;
+  maskedWebAppUrl: string;
+  configuredViaEnv: boolean;
+  secretConfigured: boolean;
+  connectedGoogleEmail: string;
+  connectedSpreadsheetName: string;
+  connectedSpreadsheetUrl: string;
+  lastGoogleSyncAt: string;
+  lastDriveBackupAt: string;
+  autoSyncEnabled: boolean;
+  logs: GoogleSyncLog[];
+  summary: { total: number; synced: number; pending: number; failed: number };
+}
+
 export function GoogleSheetsPage() {
   const { can, notify } = useAuth();
   const queryClient = useQueryClient();
   const canManage = can('sheets.manage');
 
+  const [webAppUrlInput, setWebAppUrlInput] = useState('');
+  const [autoSyncEnabled, setAutoSyncEnabled] = useState(true);
+  const [urlHydrated, setUrlHydrated] = useState(false);
+  const [codeModalOpen, setCodeModalOpen] = useState(false);
+  const [disconnectModalOpen, setDisconnectModalOpen] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
+
   const query = useQuery({
     queryKey: ['google-sync-status'],
     queryFn: async () =>
-      (
-        await apiRequest<{
-          connected: boolean;
-          mode: string;
-          spreadsheetMaskedId: string;
-          logs: GoogleSyncLog[];
-          summary: { total: number; synced: number; pending: number; failed: number };
-        }>('/integrations/google/status')
-      ).data!,
+      (await apiRequest<GoogleSyncStatusPayload>('/integrations/google/status')).data!,
     enabled: canManage,
+  });
+
+  const templateQuery = useQuery({
+    queryKey: ['apps-script-template'],
+    queryFn: async () =>
+      (await apiRequest<{ fileName: string; code: string }>('/integrations/google/script-template')).data!,
+    enabled: canManage,
+    staleTime: 60 * 60 * 1000,
+  });
+
+  useEffect(() => {
+    if (query.data && !urlHydrated) {
+      setWebAppUrlInput(query.data.appsScriptWebAppUrl || '');
+      setAutoSyncEnabled(query.data.autoSyncEnabled ?? true);
+      setUrlHydrated(true);
+    }
+  }, [query.data, urlHydrated]);
+
+  const urlCheck = webAppUrlInput.trim()
+    ? validateAppsScriptWebAppUrl(webAppUrlInput.trim())
+    : { valid: true as const };
+
+  const saveConfigMutation = useMutation({
+    mutationFn: (payload: { webAppUrl?: string; autoSyncEnabled?: boolean; disconnect?: boolean }) =>
+      apiRequest<GoogleSyncStatusPayload>('/integrations/google/config', {
+        method: 'PATCH',
+        body: payload,
+      }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message });
+      if (res.data) {
+        setWebAppUrlInput(res.data.appsScriptWebAppUrl || '');
+        setAutoSyncEnabled(res.data.autoSyncEnabled);
+      }
+      setDisconnectModalOpen(false);
+      queryClient.invalidateQueries({ queryKey: ['google-sync-status'] });
+    },
+    onError: (err: Error) => notify({ variant: 'error', title: 'Save failed', description: err.message }),
+  });
+
+  const testMutation = useMutation({
+    mutationFn: () =>
+      apiRequest('/integrations/google/test', {
+        method: 'POST',
+        body: { webAppUrl: webAppUrlInput.trim() || undefined },
+      }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: 'Google Sheet Connected!', description: res.message });
+      queryClient.invalidateQueries({ queryKey: ['google-sync-status'] });
+    },
+    onError: (err: Error) =>
+      notify({ variant: 'error', title: 'Connection test failed', description: err.message }),
+  });
+
+  const pushMutation = useMutation({
+    mutationFn: () => apiRequest('/integrations/google/push', { method: 'POST' }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: 'Workbook Synced', description: res.message });
+      queryClient.invalidateQueries({ queryKey: ['google-sync-status'] });
+    },
+    onError: (err: Error) => notify({ variant: 'error', title: 'Full sync failed', description: err.message }),
+  });
+
+  const driveBackupMutation = useMutation({
+    mutationFn: () => apiRequest('/integrations/google/backup-drive', { method: 'POST' }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: 'Google Drive Backup Saved', description: res.message });
+      queryClient.invalidateQueries({ queryKey: ['google-sync-status'] });
+      queryClient.invalidateQueries({ queryKey: ['system-overview'] });
+    },
+    onError: (err: Error) =>
+      notify({ variant: 'error', title: 'Google Drive backup failed', description: err.message }),
   });
 
   const retryMutation = useMutation({
@@ -347,42 +446,273 @@ export function GoogleSheetsPage() {
     onError: (err: Error) => notify({ variant: 'error', title: 'Retry error', description: err.message }),
   });
 
+  const handleCopyScript = async () => {
+    const code = templateQuery.data?.code;
+    if (!code) {
+      notify({ variant: 'error', title: 'Script template is still loading' });
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedCode(true);
+      notify({
+        variant: 'success',
+        title: 'Apps Script Code.gs copied!',
+        description: 'Open Extensions -> Apps Script in your separate Gmail Google Sheet and paste.',
+      });
+      setTimeout(() => setCopiedCode(false), 3000);
+    } catch {
+      setCodeModalOpen(true);
+    }
+  };
+
   if (!canManage) return <AccessRestrictedPanel />;
 
   const data = query.data;
+  const hasSavedUrl = Boolean(data?.appsScriptWebAppUrl);
+  const canRunLiveSync = hasSavedUrl || (Boolean(webAppUrlInput.trim()) && urlCheck.valid);
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Google Sheets Synchronization & Apps Script"
-        description="Decoupled attendance & ledger sync queue. Attendance records remain authoritative even while awaiting Google Sheets connection (SRS §13)."
+        title="Google Sheets & Drive Sync (Apps Script)"
+        description="Connect any separate institutional Gmail account's private Google Sheet & Google Drive completely free via Apps Script Web App URL."
         actions={
-          <Button size="sm" onClick={() => retryMutation.mutate(undefined)} loading={retryMutation.isPending}>
-            <RefreshCw className="h-4 w-4" />
-            Retry Pending Jobs
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              onClick={() => pushMutation.mutate()}
+              loading={pushMutation.isPending}
+              disabled={!hasSavedUrl}
+            >
+              <CloudUpload className="h-4 w-4" />
+              Sync All Data to Sheet
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => driveBackupMutation.mutate()}
+              loading={driveBackupMutation.isPending}
+              disabled={!hasSavedUrl}
+            >
+              <HardDriveDownload className="h-4 w-4" />
+              Backup to Google Drive
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => retryMutation.mutate(undefined)}
+              loading={retryMutation.isPending}
+            >
+              <RefreshCw className="h-4 w-4" />
+              Retry Pending Jobs
+            </Button>
+          </div>
         }
       />
 
-      <Card className="p-5 bg-[#EEF5FF] border-[#C5DCFA]">
-        <div className="flex items-start gap-3">
-          <FileSpreadsheet className="h-5 w-5 text-[#3978D6] shrink-0 mt-0.5" />
-          <div className="space-y-1.5 text-[13px] text-[#1E3A5F]">
-            <div className="font-semibold">
-              Adapter Mode: {data?.mode || 'LOCAL_STORAGE_ADAPTER'} ·{' '}
-              {data?.connected ? 'Connected to Private Spreadsheet' : 'Awaiting Google Apps Script Deployment'}
+      {/* Live Status Banner */}
+      <Card
+        className={`p-5 ${
+          data?.connected
+            ? 'bg-[#ECFDF5] border-[#A7F3D0]'
+            : 'bg-[#EEF5FF] border-[#C5DCFA]'
+        }`}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex items-start gap-3">
+            {data?.connected ? (
+              <CheckCircle2 className="h-5 w-5 text-[#15966A] shrink-0 mt-0.5" />
+            ) : (
+              <FileSpreadsheet className="h-5 w-5 text-[#3978D6] shrink-0 mt-0.5" />
+            )}
+            <div className="space-y-1 text-[13px] text-[#1E3A5F]">
+              <div className="font-semibold flex flex-wrap items-center gap-2">
+                <span>
+                  {data?.connected
+                    ? `Connected: ${data.connectedSpreadsheetName || 'Institutional Google Sheet'}`
+                    : 'Not Connected — Ready to Connect Any Separate Gmail Sheet & Drive'}
+                </span>
+                {data?.connected && (
+                  <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-[#15966A] text-white">
+                    Live Web App
+                  </span>
+                )}
+              </div>
+              {data?.connected ? (
+                <div className="text-[12px] text-[#065F46] space-y-0.5">
+                  <div>
+                    Connected Google Account: <strong>{data.connectedGoogleEmail || 'Private Institutional Account'}</strong>{' '}
+                    · Sheet ID: <span className="font-mono">{data.spreadsheetMaskedId}</span>
+                  </div>
+                  <div>
+                    Last Sheet Sync: <strong>{data.lastGoogleSyncAt ? formatDateTimeDhaka(data.lastGoogleSyncAt) : 'Not pushed yet'}</strong>
+                    {' · '}
+                    Last Drive Backup: <strong>{data.lastDriveBackupAt ? formatDateTimeDhaka(data.lastDriveBackupAt) : 'Not backed up yet'}</strong>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-[12.5px] text-[#334155]">
+                  আপনার পছন্দের ভিন্ন Gmail অ্যাকাউন্টে ফ্রি Google Sheet তৈরি করে তার Apps Script Web App URL নিচে বসিয়ে কানেক্ট করুন। কোনো পেইড সার্ভার বা কার্ড পারমিশন ছাড়াই সব ডেটা সরাসরি আপনার প্রাইভেট শিট ও ড্রাইভে সেভ হবে।
+                </p>
+              )}
             </div>
-            <p>
-              This workspace includes the complete deployable Google Apps Script backend under{' '}
-              <code className="font-mono text-[12px] bg-white/70 px-1.5 py-0.5 rounded">apps-script/src/Code.gs</code>{' '}
-              and setup instructions in{' '}
-              <code className="font-mono text-[12px] bg-white/70 px-1.5 py-0.5 rounded">docs/APPS_SCRIPT_SETUP.md</code>.
-              Queued sync jobs are honestly retained here until your institutional spreadsheet is linked.
-            </p>
           </div>
+
+          {data?.connected && isSafeGoogleDriveUrl(data.connectedSpreadsheetUrl) && (
+            <a
+              href={data.connectedSpreadsheetUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 text-[12px] font-semibold px-3 py-1.5 rounded-[8px] bg-white border border-[#A7F3D0] text-[#065F46] hover:bg-[#D1FAE5] transition-colors"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              Open Connected Sheet
+            </a>
+          )}
         </div>
       </Card>
 
+      {/* Main Connection Form + 4-Step Bilingual Setup Guide */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <Card className="p-5 lg:col-span-7 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-[15px] font-semibold text-[#243B64] flex items-center gap-2">
+                <Link2 className="h-4 w-4 text-[#4263EB]" />
+                Apps Script Web App Connection
+              </h2>
+              <p className="text-[12px] text-[#64748B] mt-0.5">
+                Paste the Web App URL deployed from your separate institutional Gmail account.
+              </p>
+            </div>
+            {hasSavedUrl && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setDisconnectModalOpen(true)}
+                className="text-[#D94848] border-[#FECACA] hover:bg-[#FEF2F2]"
+              >
+                <Unlink className="h-3.5 w-3.5" />
+                Disconnect
+              </Button>
+            )}
+          </div>
+
+          <Field
+            label="Google Apps Script Web App URL"
+            required
+            helperText="Format: https://script.google.com/macros/s/AKfycb.../exec"
+            error={webAppUrlInput.trim() && !urlCheck.valid ? urlCheck.error : undefined}
+          >
+            <input
+              type="url"
+              value={webAppUrlInput}
+              onChange={(e) => setWebAppUrlInput(e.target.value)}
+              placeholder="https://script.google.com/macros/s/.../exec"
+              className={`${inputClass} font-mono text-[12.5px]`}
+            />
+          </Field>
+
+          <label className="flex items-start gap-2.5 p-3 rounded-[10px] bg-[#F8FAFC] border border-[#E7EBF2] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={autoSyncEnabled}
+              onChange={(e) => setAutoSyncEnabled(e.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded border-[#CBD5E1] text-[#4263EB] focus:ring-[#4263EB]"
+            />
+            <span className="text-[12.5px] text-[#334155]">
+              <strong className="text-[#243B64]">Enable live sync queue mode</strong> — Keep attendance & ledger sync jobs ready for one-click push and automatic sheet updates.
+            </span>
+          </label>
+
+          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+            <Button
+              onClick={() => testMutation.mutate()}
+              loading={testMutation.isPending}
+              disabled={!canRunLiveSync}
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              Save & Test Connection
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() =>
+                saveConfigMutation.mutate({
+                  webAppUrl: webAppUrlInput.trim(),
+                  autoSyncEnabled,
+                })
+              }
+              loading={saveConfigMutation.isPending}
+              disabled={Boolean(webAppUrlInput.trim()) && !urlCheck.valid}
+            >
+              <Save className="h-4 w-4" />
+              Save Settings Only
+            </Button>
+          </div>
+
+          <div className="pt-2 border-t border-[#E7EBF2] flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#64748B]">
+            <span className="inline-flex items-center gap-1.5">
+              <ShieldCheck className="h-4 w-4 text-[#15966A]" />
+              {data?.secretConfigured
+                ? 'Server shared secret protection is active.'
+                : 'Private spreadsheet stays restricted to your separate Gmail owner.'}
+            </span>
+            <span className="font-mono text-[11px]">27 Institutional Sheets + MMS_Backups</span>
+          </div>
+        </Card>
+
+        <Card className="p-5 lg:col-span-5 space-y-3.5 bg-[#FAFBFD]">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-[15px] font-semibold text-[#243B64]">
+              ৪ ধাপে ভিন্ন Gmail কানেক্ট করুন
+            </h2>
+            <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-[#EEF2FF] text-[#4263EB]">
+              100% Free
+            </span>
+          </div>
+
+          <ol className="space-y-2.5 text-[12.5px] text-[#334155] list-decimal pl-4">
+            <li>
+              আপনার <strong>ভিন্ন Gmail অ্যাকাউন্টে</strong> লগইন করে <strong className="text-[#243B64]">Google Sheets</strong>-এ নতুন একটি প্রাইভেট শিট তৈরি করুন (যেমন: <code className="font-mono bg-white px-1 rounded border border-[#E7EBF2]">Mentorium_MMS</code>)।
+            </li>
+            <li>
+              শিটের উপরের মেনু থেকে <strong>Extensions → Apps Script</strong> খুলুন। নিচের <strong>Copy Apps Script Code</strong> বাটনে ক্লিক করে কোডটি পেস্ট করে <strong>Save (Ctrl+S)</strong> করুন।
+            </li>
+            <li>
+              ডানদিকে <strong>Deploy → New deployment → Web app</strong> সিলেক্ট করুন।
+              <div className="mt-1 text-[11.5px] text-[#475569] bg-white px-2.5 py-1.5 rounded border border-[#E7EBF2]">
+                Execute as: <strong>Me</strong> · Who has access: <strong>Anyone</strong> → <strong>Deploy</strong>
+              </div>
+            </li>
+            <li>
+              পাওয়া <strong>Web App URL</strong> (<code className="font-mono text-[11px]">.../exec</code>) বাম পাশে পেস্ট করে <strong>Save & Test Connection</strong> ক্লিক করুন। ব্যাকআপ ফাইল স্বয়ংক্রিয়ভাবে ওই Gmail-এর Google Drive-এ <code className="font-mono text-[11px]">MMS_Backups</code> ফোল্ডারে সেভ হবে।
+            </li>
+          </ol>
+
+          <div className="flex flex-wrap items-center gap-2 pt-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleCopyScript}
+              loading={templateQuery.isLoading}
+            >
+              {copiedCode ? <Check className="h-3.5 w-3.5 text-[#15966A]" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedCode ? 'Copied Code.gs!' : 'Copy Apps Script Code'}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setCodeModalOpen(true)}
+            >
+              <Code2 className="h-3.5 w-3.5" />
+              View Code.gs
+            </Button>
+          </div>
+        </Card>
+      </div>
+
+      {/* Sync Summary KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
         <Card className="p-4">
           <div className="text-[12px] text-[#64748B]">Total Sync Jobs</div>
@@ -402,6 +732,7 @@ export function GoogleSheetsPage() {
         </Card>
       </div>
 
+      {/* Sync Queue Table */}
       <Card className="overflow-hidden">
         {query.isLoading ? (
           <LoadingSkeleton rows={5} />
@@ -440,6 +771,59 @@ export function GoogleSheetsPage() {
           </div>
         )}
       </Card>
+
+      {/* View Code.gs Modal */}
+      <Modal
+        open={codeModalOpen}
+        onClose={() => setCodeModalOpen(false)}
+        title="Apps Script Backend — Code.gs"
+        size="lg"
+      >
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-[#64748B]">
+            <span>
+              Paste this entire script into <strong>Extensions → Apps Script</strong> inside your separate institutional Google Sheet.
+            </span>
+            <Button size="sm" onClick={handleCopyScript}>
+              {copiedCode ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedCode ? 'Copied!' : 'Copy All'}
+            </Button>
+          </div>
+          <pre className="p-3.5 rounded-[10px] bg-[#0F172A] text-[#E2E8F0] text-[11.5px] font-mono overflow-auto max-h-[55vh] leading-relaxed">
+            {templateQuery.data?.code || 'Loading Code.gs...'}
+          </pre>
+        </div>
+      </Modal>
+
+      {/* Disconnect Confirmation Modal */}
+      <Modal
+        open={disconnectModalOpen}
+        onClose={() => setDisconnectModalOpen(false)}
+        title="Disconnect Google Sheets Web App?"
+        size="sm"
+      >
+        <div className="space-y-4">
+          <div className="flex items-start gap-2.5 p-3 rounded-[10px] bg-[#FEF2F2] border border-[#FECACA] text-[12.5px] text-[#991B1B]">
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+            <span>
+              This will unlink the saved Apps Script Web App URL from MMS. Data already synced to your Google Sheet and Drive will not be deleted.
+            </span>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={() => setDisconnectModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              className="bg-[#D94848] hover:bg-[#B91C1C]"
+              loading={saveConfigMutation.isPending}
+              onClick={() => saveConfigMutation.mutate({ disconnect: true })}
+            >
+              Confirm Disconnect
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }
@@ -595,15 +979,31 @@ export function SystemSettingsPage() {
                       </td>
                       <td className="px-4 py-3"><StatusBadge status={bk.status} /></td>
                       <td className="px-4 py-3">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => restoreMutation.mutate(bk.backupId)}
-                          loading={restoreMutation.isPending}
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" />
-                          Restore
-                        </Button>
+                        {bk.source.startsWith('Google Drive') ? (
+                          isSafeGoogleDriveUrl(bk.externalUrl) ? (
+                            <a
+                              href={bk.externalUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#4263EB] hover:underline"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" />
+                              Open in Drive
+                            </a>
+                          ) : (
+                            <span className="text-[12px] text-[#64748B]">Drive Snapshot</span>
+                          )
+                        ) : (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => restoreMutation.mutate(bk.backupId)}
+                            loading={restoreMutation.isPending}
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            Restore
+                          </Button>
+                        )}
                       </td>
                     </tr>
                   ))}

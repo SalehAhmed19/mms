@@ -567,7 +567,14 @@ export type SyncStatus = 'Pending' | 'Processing' | 'Synced' | 'Failed' | 'Retry
 export interface GoogleSyncLog {
   syncLogId: string;
   sourceRecordId: string;
-  destination: 'StudentAttendance' | 'TeacherAttendance' | 'StaffAttendance' | 'AttendanceEvents' | 'FinancialLedger';
+  destination:
+    | 'StudentAttendance'
+    | 'TeacherAttendance'
+    | 'StaffAttendance'
+    | 'AttendanceEvents'
+    | 'FinancialLedger'
+    | 'FullWorkbook'
+    | 'DriveBackup';
   operationType: 'CREATE' | 'UPDATE';
   status: SyncStatus;
   attemptCount: number;
@@ -602,6 +609,7 @@ export interface BackupRecord {
   status: 'Verified' | 'Created' | 'Failed';
   verificationResult: string;
   createdBy: string;
+  externalUrl?: string;
 }
 
 export interface SystemSettings {
@@ -621,6 +629,13 @@ export interface SystemSettings {
   googleSheetsConnected: boolean;
   googleIntegrationMode: 'LOCAL_STORAGE_ADAPTER' | 'APPS_SCRIPT_HTML_SERVICE' | 'APPS_SCRIPT_WEB_APP';
   spreadsheetMaskedId: string;
+  appsScriptWebAppUrl?: string;
+  connectedGoogleEmail?: string;
+  connectedSpreadsheetName?: string;
+  connectedSpreadsheetUrl?: string;
+  lastGoogleSyncAt?: string;
+  lastDriveBackupAt?: string;
+  autoSyncEnabled?: boolean;
   demoMode: boolean;
 }
 
