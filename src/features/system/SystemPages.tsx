@@ -19,6 +19,7 @@ import {
   Link2,
   Unlink,
   AlertTriangle,
+  Trash2,
 } from 'lucide-react';
 import { apiRequest } from '../../services/api/apiClient';
 import { useAuth } from '../../contexts/AuthContext';
@@ -911,6 +912,8 @@ export function SystemSettingsPage() {
   const [institutionNameBn, setInstitutionNameBn] = useState('');
   const [dailyFine, setDailyFine] = useState('50');
   const [initialized, setInitialized] = useState(false);
+  const [clearDemoModalOpen, setClearDemoModalOpen] = useState(false);
+  const [confirmClearText, setConfirmClearText] = useState('');
 
   if (query.data && !initialized) {
     setInstitutionNameEn(query.data.settings.institutionNameEn);
@@ -936,6 +939,22 @@ export function SystemSettingsPage() {
     onError: (err: Error) => notify({ variant: 'error', title: 'Save failed', description: err.message }),
   });
 
+  const clearDemoMutation = useMutation({
+    mutationFn: () =>
+      apiRequest('/system/clear-demo-data', {
+        method: 'POST',
+        body: { confirmText: confirmClearText.trim() },
+      }),
+    onSuccess: (res) => {
+      setClearDemoModalOpen(false);
+      setConfirmClearText('');
+      notify({ variant: 'success', title: 'Production Mode Active!', description: res.message });
+      queryClient.invalidateQueries();
+    },
+    onError: (err: Error) =>
+      notify({ variant: 'error', title: 'Clear demo data failed', description: err.message }),
+  });
+
   const backupMutation = useMutation({
     mutationFn: () => apiRequest('/system/backups', { method: 'POST' }),
     onSuccess: (res) => {
@@ -955,6 +974,7 @@ export function SystemSettingsPage() {
   });
 
   if (!canManage && !canBackup) return <AccessRestrictedPanel />;
+  const isDemoMode = query.data?.settings.demoMode === true;
 
   return (
     <div className="space-y-6">
@@ -962,6 +982,53 @@ export function SystemSettingsPage() {
         title="System Settings & Backup Recovery"
         description="Configure institutional parameters (Asia/Dhaka · BDT) and manage verified point-in-time snapshots."
       />
+
+      {canManage && (
+        <Card
+          className={`p-5 ${
+            isDemoMode
+              ? 'bg-[#FFFBEB] border-[#FDE68A]'
+              : 'bg-white border-[#E7EBF2]'
+          }`}
+        >
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="space-y-1.5 max-w-2xl">
+              <div className="flex items-center gap-2">
+                <h2 className="text-[16px] font-semibold text-[#243B64]">
+                  {isDemoMode
+                    ? 'Production Go-Live — Clear Demo Data'
+                    : 'Production Mode Active (Demo Data Cleared)'}
+                </h2>
+                {isDemoMode ? (
+                  <span className="text-[11px] font-bold uppercase px-2 py-0.5 rounded bg-[#D99020] text-white">
+                    Demo Active
+                  </span>
+                ) : (
+                  <span className="text-[11px] font-bold uppercase px-2 py-0.5 rounded bg-[#15966A] text-white">
+                    Live
+                  </span>
+                )}
+              </div>
+              <p className="text-[12.5px] text-[#475569]">
+                {isDemoMode
+                  ? 'সব ডেমো স্টুডেন্ট, টিচার, ব্যাচ, কোর্স, ফি, পেমেন্ট ও অ্যাটেনডেন্স মুছে নতুন করে আসল ডেটা শুরু করুন। আপনার Super Admin অ্যাকাউন্ট, প্রতিষ্ঠানের সেটিংস, Google Sheets কানেকশন এবং চলতি Academic Session নিরাপদ থাকবে, এবং প্রথম আসল স্টুডেন্টের আইডি MIE-S001 থেকে শুরু হবে।'
+                  : 'ডেমো ডেটা ইতোমধ্যে মুছে ফেলা হয়েছে এবং অ্যাপটি এখন লাইভ প্রোডাকশন মোডে চলছে। প্রয়োজনে আগে সেফটি ব্যাকআপ রেখে আবার ফাঁকা প্রোডাকশন রিসেট করতে পারেন।'}
+              </p>
+            </div>
+            <Button
+              size="sm"
+              className="bg-[#D94848] hover:bg-[#B91C1C]"
+              onClick={() => {
+                setConfirmClearText('');
+                setClearDemoModalOpen(true);
+              }}
+            >
+              <Trash2 className="h-4 w-4" />
+              {isDemoMode ? 'Clear Demo Data & Go Live' : 'Reset Institutional Data'}
+            </Button>
+          </div>
+        </Card>
+      )}
 
       {canManage && (
         <Card className="p-5 space-y-4">
@@ -1073,6 +1140,54 @@ export function SystemSettingsPage() {
           )}
         </Card>
       )}
+
+      {/* Clear Demo Data Confirmation Modal */}
+      <Modal
+        open={clearDemoModalOpen}
+        onClose={() => setClearDemoModalOpen(false)}
+        title="Clear All Demo Data & Go Live?"
+        size="sm"
+      >
+        <div className="space-y-4">
+          <div className="flex items-start gap-2.5 p-3 rounded-[10px] bg-[#FEF2F2] border border-[#FECACA] text-[12.5px] text-[#991B1B]">
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <p className="font-semibold">This removes all current students, teachers, staff, courses, batches, fees, payments, and attendance records.</p>
+              <p>
+                A safety backup is created first. Your Admin login, Google Sheets connection, and active Academic Session stay intact, and IDs reset to <strong>MIE-S001</strong>.
+              </p>
+            </div>
+          </div>
+
+          <Field
+            label='Type CLEAR DEMO DATA to confirm'
+            required
+          >
+            <input
+              value={confirmClearText}
+              onChange={(e) => setConfirmClearText(e.target.value)}
+              placeholder="CLEAR DEMO DATA"
+              className={`${inputClass} font-mono`}
+            />
+          </Field>
+
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={() => setClearDemoModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              className="bg-[#D94848] hover:bg-[#B91C1C]"
+              loading={clearDemoMutation.isPending}
+              disabled={confirmClearText.trim() !== 'CLEAR DEMO DATA'}
+              onClick={() => clearDemoMutation.mutate()}
+            >
+              <Trash2 className="h-4 w-4" />
+              Confirm & Go Live
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

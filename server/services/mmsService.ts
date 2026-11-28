@@ -60,6 +60,7 @@ import {
   buildWorkbookSnapshotPayload,
   validateAppsScriptWebAppUrl,
 } from '../../src/lib/googleSheetsSync';
+import { clearDemoRecordsInPlace } from '../../src/lib/productionReset';
 import {
   invokeAppsScript,
   type AppsScriptBackupData,
@@ -2751,6 +2752,56 @@ export const mmsService = {
       addAudit(db, actor, 'SETTINGS_UPDATED', 'SystemSettings', 'GLOBAL', requestId, prev, db.systemSettings);
       return db.systemSettings;
     });
+  },
+
+  async clearDemoData(actor: PublicUser, requestId: string) {
+    // Always preserve a verified safety backup before clearing demo records
+    const safetyBackup = mmsRepository.createBackupFile(`${actor.fullName} (Pre-Go-Live Safety Copy)`);
+
+    const year = Number(getDhakaDateString().split('-')[0]) || new Date().getFullYear();
+    const result = await mmsRepository.withWriteLock((db) => {
+      const summary = clearDemoRecordsInPlace(db, year);
+      addAudit(db, actor, 'DEMO_DATA_CLEARED', 'SystemSettings', 'GO_LIVE_RESET', requestId, { demoMode: true }, {
+        demoMode: false,
+        safetyBackupId: safetyBackup.backupId,
+        ...summary,
+      });
+      return {
+        summary,
+        safetyBackupId: safetyBackup.backupId,
+        remoteUrl: resolveActiveAppsScriptUrl(db).url,
+        settings: db.systemSettings,
+      };
+    });
+
+    // If Google Sheets is connected, also push the clean empty production workbook & _MMS_State
+    let googleSheetsCleared = false;
+    if (result.remoteUrl && validateAppsScriptWebAppUrl(result.remoteUrl).valid) {
+      try {
+        const cleanDb = mmsRepository.load();
+        const snapshot = buildWorkbookSnapshotPayload(cleanDb);
+        await invokeAppsScript<AppsScriptSnapshotData>(
+          result.remoteUrl,
+          'sync.snapshot',
+          snapshot,
+          actor.fullName
+        );
+        await mmsRepository.pushRemoteState(result.remoteUrl, actor.fullName);
+        googleSheetsCleared = true;
+      } catch (err) {
+        console.warn(
+          '[MMS] Clean Google Sheet sync skipped after demo clear:',
+          err instanceof Error ? err.message : String(err)
+        );
+      }
+    }
+
+    return {
+      ...result.summary,
+      safetyBackupId: result.safetyBackupId,
+      googleSheetsCleared,
+      settings: result.settings,
+    };
   },
 
   createBackup(actor: PublicUser, requestId: string) {

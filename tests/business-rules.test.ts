@@ -35,6 +35,7 @@ import {
   validateAppsScriptWebAppUrl,
 } from '../src/lib/googleSheetsSync';
 import { signSessionToken, verifySessionToken } from '../server/services/sessionToken';
+import { clearDemoRecordsInPlace } from '../src/lib/productionReset';
 import type { AttendanceSession, Batch, Course, Enrollment, Student, Teacher, TeacherAssignment } from '../src/types/mms';
 
 test('ID Generation: MIE-S001, MIE-T001, MIE-ST001 formats sequentially', () => {
@@ -914,6 +915,78 @@ test('Netlify Serverless Readiness: Stateless HMAC session tokens & 40k cell-saf
   assert.ok(chunks.every((c) => c.length <= 40000));
   assert.equal(reassembleChunks(chunks), bigJson);
 });
+
+test('Production Go-Live Reset: Clears all demo records, resets ID counters to 0, preserves active session & settings', () => {
+  const store = {
+    students: [{ studentId: 'MIE-S001' }, { studentId: 'MIE-S002' }],
+    teachers: [{ teacherId: 'MIE-T001' }],
+    staff: [{ staffId: 'MIE-ST001' }],
+    courses: [{ courseId: 'CRS-001' }],
+    subjects: [{ subjectId: 'SUB-001' }],
+    academicSessions: [
+      { sessionId: 'SES-2026', name: 'Academic Session 2026', startDate: '2026-01-01', endDate: '2026-12-31', isCurrent: true, status: 'Active' as const },
+      { sessionId: 'SES-2025', name: 'Academic Session 2025', startDate: '2025-01-01', endDate: '2025-12-31', isCurrent: false, status: 'Closed' as const },
+    ],
+    batches: [{ batchId: 'BAT-001' }],
+    enrollments: [{ enrollmentId: 'ENR-001' }],
+    teacherAssignments: [{ assignmentId: 'TAS-001' }],
+    feeStructures: [{ feeStructureId: 'FST-001' }],
+    discounts: [{ discountId: 'DSC-001' }],
+    feeObligations: [{ obligationId: 'OBL-001' }],
+    payments: [{ paymentId: 'PAY-001' }],
+    financialLedger: [{ ledgerId: 'LDG-001' }],
+    lateFines: [{ fineId: 'FIN-001' }],
+    paymentApplications: [{ applicationId: 'APP-001' }],
+    fineExemptions: [{ exemptionId: 'EXM-001' }],
+    revenueAllocations: [{ allocationId: 'REV-001' }],
+    teacherSettlements: [{ settlementId: 'SET-001' }],
+    teacherSalaries: [{ salaryId: 'SAL-001' }],
+    charityLedger: [{ charityId: 'CHR-001' }],
+    qrTokens: [{ qrTokenId: 'QRT-001' }],
+    attendanceSessions: [{ attendanceId: 'ATT-001' }],
+    attendanceEvents: [{ attendanceEventId: 'AEV-001' }],
+    googleSyncLogs: [{ syncLogId: 'SYN-001' }],
+    idCounters: { student: 6, teacher: 3, staff: 2, payment: 10, obligation: 12 },
+    systemSettings: {
+      institutionNameEn: 'Mentorium: Institute of Excellence',
+      institutionNameBn: 'মেন্টোরিয়াম',
+      currency: 'BDT' as const,
+      currencySymbol: '৳' as const,
+      timezone: 'Asia/Dhaka' as const,
+      defaultLanguage: 'en' as const,
+      paymentWindowStartDay: 5,
+      paymentWindowEndDay: 15,
+      lateFineStartDay: 16,
+      dailyLateFineBdt: 50,
+      revenueShareTeacherPct: 66,
+      revenueShareMentoriumPct: 33,
+      revenueShareCharityPct: 1,
+      googleSheetsConnected: true,
+      googleIntegrationMode: 'APPS_SCRIPT_WEB_APP' as const,
+      spreadsheetMaskedId: 'abc...xyz',
+      appsScriptWebAppUrl: 'https://script.google.com/macros/s/AKfycbx1234567890abcdefXYZ/exec',
+      demoMode: true,
+    },
+  };
+
+  const summary = clearDemoRecordsInPlace(store, 2026);
+  assert.equal(summary.clearedStudents, 2);
+  assert.equal(summary.clearedTeachers, 1);
+  assert.equal(summary.clearedPayments, 1);
+  assert.equal(summary.activeSessionId, 'SES-2026');
+
+  assert.equal(store.students.length, 0);
+  assert.equal(store.teachers.length, 0);
+  assert.equal(store.payments.length, 0);
+  assert.equal(store.feeObligations.length, 0);
+  assert.equal(store.academicSessions.length, 1);
+  assert.equal(store.academicSessions[0].sessionId, 'SES-2026');
+  assert.deepEqual(store.idCounters, { student: 0, teacher: 0, staff: 0, payment: 0, obligation: 0 });
+  assert.equal(store.systemSettings.demoMode, false);
+  assert.equal(store.systemSettings.googleSheetsConnected, true);
+  assert.ok(store.systemSettings.appsScriptWebAppUrl?.includes('script.google.com'));
+});
+
 
 
 

@@ -1037,6 +1037,27 @@ export function createApiRouter() {
     }
   });
 
+  router.post('/system/clear-demo-data', requireAuth, requirePermission('settings.manage'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z.object({
+        confirmText: z.literal('CLEAR DEMO DATA'),
+      }).parse(req.body || {});
+      void parsed;
+      const result = await mmsService.clearDemoData(areq.user!, areq.requestId);
+      sendOk(
+        areq,
+        res,
+        result.googleSheetsCleared
+          ? 'All demo data cleared and synced to your Google Sheet. Ready for live records!'
+          : 'All demo data cleared. ID counters reset to MIE-S001 — ready for live records!',
+        result
+      );
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
   router.post('/system/backups', requireAuth, requirePermission('backups.manage'), (req, res) => {
     const areq = req as AuthenticatedRequest;
     try {

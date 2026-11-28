@@ -49,7 +49,7 @@ export function AppShell() {
 
   const pendingActions = dashRes?.data?.pendingActions ?? [];
   const totalNotifications = pendingActions.reduce((s, a) => s + a.count, 0);
-  const isDemoMode = dashRes?.data?.demoData ?? true;
+  const isDemoMode = dashRes?.data?.demoData === true;
 
   const visibleGroups = useMemo(() => {
     return NAVIGATION_GROUPS.map((g) => ({
@@ -457,14 +457,24 @@ export function AppShell() {
               </span>
               <span className="truncate">{t('brand.demoNotice')}</span>
             </div>
-            {can('sheets.manage') && (
-              <Link
-                to="/system/google-sheets"
-                className="font-semibold underline whitespace-nowrap shrink-0 hover:text-[#784B0A]"
-              >
-                {t('nav.items.googleSheets')}
-              </Link>
-            )}
+            <div className="flex items-center gap-3 shrink-0">
+              {can('settings.manage') && (
+                <Link
+                  to="/system/settings"
+                  className="font-semibold px-2.5 py-0.5 rounded bg-[#D99020] text-white whitespace-nowrap hover:bg-[#B47616] transition-colors"
+                >
+                  Clear Demo Data →
+                </Link>
+              )}
+              {can('sheets.manage') && (
+                <Link
+                  to="/system/google-sheets"
+                  className="font-semibold underline whitespace-nowrap hover:text-[#784B0A]"
+                >
+                  {t('nav.items.googleSheets')}
+                </Link>
+              )}
+            </div>
           </div>
         )}
 
