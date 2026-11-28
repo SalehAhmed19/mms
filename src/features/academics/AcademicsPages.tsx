@@ -1,0 +1,1312 @@
+import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Plus, Lock, Layers, ArrowRightLeft, Pencil, Trash2, Users, X, UserPlus } from 'lucide-react';
+import { apiRequest } from '../../services/api/apiClient';
+import { useAuth } from '../../contexts/AuthContext';
+import type {
+  AcademicSession,
+  Batch,
+  BatchCategory,
+  Course,
+  Enrollment,
+  FeeType,
+  Student,
+  Subject,
+  Teacher,
+} from '../../types/mms';
+import {
+  AccessRestrictedPanel,
+  Button,
+  Card,
+  EmptyState,
+  Field,
+  LoadingSkeleton,
+  Modal,
+  PageHeader,
+  StatusBadge,
+  inputClass,
+  selectClass,
+} from '../../components/ui/primitives';
+import { formatBdt } from '../../lib/utils';
+import { getDhakaDateString } from '../../lib/businessRules';
+
+interface AcademicsPayload {
+  courses: Course[];
+  subjects: Subject[];
+  sessions: AcademicSession[];
+  batches: Array<Batch & { studentCount: number }>;
+  enrollments: Enrollment[];
+}
+
+function useAcademicsData(enabled: boolean) {
+  return useQuery({
+    queryKey: ['academics'],
+    queryFn: async () => {
+      const res = await apiRequest<AcademicsPayload>('/academics');
+      return res.data!;
+    },
+    enabled,
+  });
+}
+
+function useTeachersList(enabled: boolean) {
+  return useQuery({
+    queryKey: ['teachers-min'],
+    queryFn: async () => (await apiRequest<{ teachers: Teacher[] }>('/teachers')).data!.teachers,
+    enabled,
+  });
+}
+
+export function CoursesPage() {
+  const { can, notify } = useAuth();
+  const queryClient = useQueryClient();
+
+  const [courseModalOpen, setCourseModalOpen] = useState(false);
+  const [editingCourse, setEditingCourse] = useState<Course | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Course | null>(null);
+  const [manageTeachersCourseId, setManageTeachersCourseId] = useState<string | null>(null);
+  const [teacherToAssign, setTeacherToAssign] = useState('');
+
+  // Form fields
+  const [name, setName] = useState('');
+  const [category, setCategory] = useState('Academic');
+  const [academicLevel, setAcademicLevel] = useState('Secondary (SSC)');
+  const [defaultFee, setDefaultFee] = useState('2500');
+  const [description, setDescription] = useState('');
+  const [status, setStatus] = useState<'Active' | 'Inactive'>('Active');
+  const [selectedTeacherIds, setSelectedTeacherIds] = useState<string[]>([]);
+
+  const canRead = can('academics.read');
+  const canWrite = can('academics.write');
+  const query = useAcademicsData(canRead);
+  const teachersQuery = useTeachersList(canRead && can('teachers.read'));
+
+  const invalidateAll = () => {
+    queryClient.invalidateQueries({ queryKey: ['academics'] });
+    queryClient.invalidateQueries({ queryKey: ['teachers-staff'] });
+    queryClient.invalidateQueries({ queryKey: ['teacher-detail'] });
+  };
+
+  const openCreateModal = () => {
+    setEditingCourse(null);
+    setName('');
+    setCategory('Academic');
+    setAcademicLevel('Secondary (SSC)');
+    setDefaultFee('2500');
+    setDescription('');
+    setStatus('Active');
+    setSelectedTeacherIds([]);
+    setCourseModalOpen(true);
+  };
+
+  const openEditModal = (course: Course) => {
+    setEditingCourse(course);
+    setName(course.name);
+    setCategory(course.category);
+    setAcademicLevel(course.academicLevel);
+    setDefaultFee(String(course.defaultFee));
+    setDescription(course.description || '');
+    setStatus(course.status);
+    setSelectedTeacherIds(course.teacherIds || []);
+    setCourseModalOpen(true);
+  };
+
+  const saveMutation = useMutation({
+    mutationFn: () => {
+      const payload = {
+        name,
+        category,
+        academicLevel,
+        defaultFee: Number(defaultFee),
+        description,
+        status,
+        teacherIds: selectedTeacherIds,
+      };
+      if (editingCourse) {
+        return apiRequest(`/courses/${editingCourse.courseId}`, { method: 'PATCH', body: payload });
+      }
+      return apiRequest('/courses', { method: 'POST', body: payload });
+    },
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message });
+      invalidateAll();
+      setCourseModalOpen(false);
+      setEditingCourse(null);
+    },
+    onError: (err: Error) => notify({ variant: 'error', title: 'Error', description: err.message }),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (courseId: string) => apiRequest(`/courses/${courseId}`, { method: 'DELETE' }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message });
+      invalidateAll();
+      setDeleteTarget(null);
+    },
+    onError: (err: Error) => notify({ variant: 'error', title: 'Delete failed', description: err.message }),
+  });
+
+  const assignTeacherMutation = useMutation({
+    mutationFn: ({ courseId, teacherId }: { courseId: string; teacherId: string }) =>
+      apiRequest(`/courses/${courseId}/teachers`, { method: 'POST', body: { teacherId } }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message });
+      invalidateAll();
+      setTeacherToAssign('');
+    },
+    onError: (err: Error) => notify({ variant: 'error', title: 'Assignment failed', description: err.message }),
+  });
+
+  const removeTeacherMutation = useMutation({
+    mutationFn: ({ courseId, teacherId }: { courseId: string; teacherId: string }) =>
+      apiRequest(`/courses/${courseId}/teachers/${teacherId}`, { method: 'DELETE' }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message });
+      invalidateAll();
+    },
+    onError: (err: Error) => notify({ variant: 'error', title: 'Removal failed', description: err.message }),
+  });
+
+  if (!canRead) return <AccessRestrictedPanel />;
+
+  const courses = query.data?.courses || [];
+  const teachers = teachersQuery.data || [];
+  const teacherMap = new Map(teachers.map((t) => [t.teacherId, t]));
+  const managedCourse = courses.find((c) => c.courseId === manageTeachersCourseId) || null;
+  const managedAssignedIds = managedCourse?.teacherIds || [];
+  const availableTeachersForCourse = teachers.filter((t) => !managedAssignedIds.includes(t.teacherId));
+
+  return (
+    <div>
+      <PageHeader
+        title="Courses & Programs"
+        description="Structured institutional programs with default BDT fee baselines and assigned teachers."
+        actions={
+          canWrite && (
+            <Button size="sm" onClick={openCreateModal}>
+              <Plus className="h-4 w-4" />
+              Add Course
+            </Button>
+          )
+        }
+      />
+
+      <Card className="overflow-hidden">
+        {query.isLoading ? (
+          <LoadingSkeleton rows={4} />
+        ) : courses.length === 0 ? (
+          <EmptyState title="No courses created yet" description="Create a course to organize batches and teachers." />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-[13px]">
+              <thead>
+                <tr className="bg-[#F8FAFC] border-b border-[#E7EBF2] text-[12px] uppercase text-[#64748B]">
+                  <th className="px-4 py-3">Course ID</th>
+                  <th className="px-4 py-3">Program Name</th>
+                  <th className="px-4 py-3">Assigned Teachers</th>
+                  <th className="px-4 py-3">Category / Level</th>
+                  <th className="px-4 py-3 text-right">Default Fee</th>
+                  <th className="px-4 py-3">Status</th>
+                  {canWrite && <th className="px-4 py-3">Actions</th>}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E7EBF2]">
+                {courses.map((c) => {
+                  const assignedIds = c.teacherIds || [];
+                  return (
+                    <tr key={c.courseId} className="hover:bg-[#F8FAFC]">
+                      <td className="px-4 py-3.5 font-mono font-semibold text-[#4263EB]">{c.courseId}</td>
+                      <td className="px-4 py-3.5">
+                        <div className="font-semibold text-[#172033]">{c.name}</div>
+                        {c.description && <div className="text-[12px] text-[#64748B]">{c.description}</div>}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        {assignedIds.length === 0 ? (
+                          <span className="text-[12px] text-[#94A3B8]">No teacher assigned</span>
+                        ) : (
+                          <div className="flex flex-wrap gap-1.5">
+                            {assignedIds.map((tid) => {
+                              const tc = teacherMap.get(tid);
+                              return (
+                                <Link
+                                  key={tid}
+                                  to={`/teachers/${tid}`}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-[#EEF2FF] text-[#243B64] hover:text-[#4263EB] text-[12px] font-medium"
+                                >
+                                  {tc?.fullName || tid}
+                                </Link>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <div className="text-[#172033]">{c.category}</div>
+                        <div className="text-[12px] text-[#64748B]">{c.academicLevel}</div>
+                      </td>
+                      <td className="px-4 py-3.5 text-right tabular-nums font-semibold">{formatBdt(c.defaultFee)}</td>
+                      <td className="px-4 py-3.5"><StatusBadge status={c.status} /></td>
+                      {canWrite && (
+                        <td className="px-4 py-3.5">
+                          <div className="flex items-center gap-1.5">
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => {
+                                setManageTeachersCourseId(c.courseId);
+                                setTeacherToAssign('');
+                              }}
+                            >
+                              <Users className="h-3.5 w-3.5" />
+                              Teachers
+                            </Button>
+                            <Button variant="outline" size="sm" onClick={() => openEditModal(c)}>
+                              <Pencil className="h-3.5 w-3.5" />
+                              Edit
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setDeleteTarget(c)}
+                              aria-label={`Delete ${c.name}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5 text-[#D94848]" />
+                            </Button>
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      {/* Create / Edit Course Modal */}
+      <Modal
+        open={courseModalOpen}
+        onClose={() => setCourseModalOpen(false)}
+        title={editingCourse ? `Edit Course — ${editingCourse.courseId}` : 'Create Course'}
+        size="lg"
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={() => setCourseModalOpen(false)}>Cancel</Button>
+            <Button size="sm" onClick={() => saveMutation.mutate()} loading={saveMutation.isPending}>
+              {editingCourse ? 'Save Changes' : 'Save Course'}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <Field label="Course Name" required>
+            <input value={name} onChange={(e) => setName(e.target.value)} className={inputClass} placeholder="e.g. HSC Science Foundation" />
+          </Field>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Field label="Category" required>
+              <input value={category} onChange={(e) => setCategory(e.target.value)} className={inputClass} />
+            </Field>
+            <Field label="Academic Level" required>
+              <input value={academicLevel} onChange={(e) => setAcademicLevel(e.target.value)} className={inputClass} />
+            </Field>
+            <Field label="Default Monthly Fee (BDT)" required>
+              <input type="number" value={defaultFee} onChange={(e) => setDefaultFee(e.target.value)} className={inputClass} />
+            </Field>
+            <Field label="Status" required>
+              <select value={status} onChange={(e) => setStatus(e.target.value as 'Active' | 'Inactive')} className={selectClass}>
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
+              </select>
+            </Field>
+          </div>
+          <Field label="Description">
+            <input value={description} onChange={(e) => setDescription(e.target.value)} className={inputClass} />
+          </Field>
+          {teachers.length > 0 && (
+            <div className="p-3.5 rounded-[10px] bg-[#F8FAFC] border border-[#E7EBF2] space-y-2">
+              <div className="text-[12px] font-semibold text-[#243B64]">Assigned Teachers</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-36 overflow-y-auto">
+                {teachers.map((t) => {
+                  const checked = selectedTeacherIds.includes(t.teacherId);
+                  return (
+                    <label key={t.teacherId} className="flex items-center gap-2 text-[13px] text-[#172033]">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setSelectedTeacherIds((prev) =>
+                            checked ? prev.filter((id) => id !== t.teacherId) : [...prev, t.teacherId]
+                          )
+                        }
+                      />
+                      <span className="truncate">
+                        {t.fullName} <span className="font-mono text-[11px] text-[#64748B]">({t.teacherId})</span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      </Modal>
+
+      {/* Manage Course Teachers Modal */}
+      <Modal
+        open={Boolean(managedCourse)}
+        onClose={() => setManageTeachersCourseId(null)}
+        title={`Manage Course Teachers — ${managedCourse?.name || ''}`}
+        description="Assign new teachers to this course or remove currently assigned teachers."
+      >
+        {managedCourse && (
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <div className="text-[12px] font-semibold uppercase tracking-wider text-[#64748B]">
+                Assigned Teachers ({managedAssignedIds.length})
+              </div>
+              {managedAssignedIds.length === 0 ? (
+                <div className="p-4 rounded-[10px] bg-[#F8FAFC] border border-[#E7EBF2] text-[13px] text-[#64748B]">
+                  No teachers are currently assigned to this course.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {managedAssignedIds.map((tid) => {
+                    const tc = teacherMap.get(tid);
+                    return (
+                      <div
+                        key={tid}
+                        className="flex items-center justify-between gap-2 p-3 rounded-[10px] border border-[#E7EBF2] bg-[#F8FAFC]"
+                      >
+                        <div>
+                          <Link
+                            to={`/teachers/${tid}`}
+                            className="font-semibold text-[13px] text-[#172033] hover:text-[#4263EB]"
+                          >
+                            {tc?.fullName || tid}
+                          </Link>
+                          <div className="text-[12px] text-[#64748B]">
+                            <span className="font-mono text-[#4263EB]">{tid}</span>
+                            {tc?.specialization ? ` · ${tc.specialization}` : ''}
+                          </div>
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            removeTeacherMutation.mutate({ courseId: managedCourse.courseId, teacherId: tid })
+                          }
+                          loading={removeTeacherMutation.isPending}
+                        >
+                          <X className="h-3.5 w-3.5 text-[#D94848]" />
+                          Remove
+                        </Button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="pt-3 border-t border-[#E7EBF2] space-y-2">
+              <div className="text-[12px] font-semibold uppercase tracking-wider text-[#64748B]">
+                Assign a Teacher
+              </div>
+              {availableTeachersForCourse.length === 0 ? (
+                <p className="text-[13px] text-[#64748B]">All registered teachers are already assigned to this course.</p>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <select
+                    value={teacherToAssign}
+                    onChange={(e) => setTeacherToAssign(e.target.value)}
+                    className={selectClass}
+                  >
+                    <option value="">Select teacher to assign</option>
+                    {availableTeachersForCourse.map((t) => (
+                      <option key={t.teacherId} value={t.teacherId}>
+                        {t.fullName} ({t.teacherId}) — {t.specialization}
+                        {t.status !== 'Active' ? ` [${t.status}]` : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <Button
+                    size="sm"
+                    disabled={!teacherToAssign}
+                    onClick={() =>
+                      assignTeacherMutation.mutate({
+                        courseId: managedCourse.courseId,
+                        teacherId: teacherToAssign,
+                      })
+                    }
+                    loading={assignTeacherMutation.isPending}
+                  >
+                    <UserPlus className="h-3.5 w-3.5" />
+                    Assign
+                  </Button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Delete Course Confirmation Modal */}
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        title="Delete Course"
+        description={`Are you sure you want to delete "${deleteTarget?.name || ''}" (${deleteTarget?.courseId || ''})?`}
+        size="sm"
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={() => setDeleteTarget(null)}>Cancel</Button>
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => deleteTarget && deleteMutation.mutate(deleteTarget.courseId)}
+              loading={deleteMutation.isPending}
+            >
+              Confirm Delete Course
+            </Button>
+          </div>
+        }
+      >
+        <p className="text-[13px] text-[#64748B]">
+          This removes the course from the catalog and unlinks it from assigned teachers, subjects, and batches.
+          Existing student financial records and payments remain preserved for audit integrity.
+        </p>
+      </Modal>
+    </div>
+  );
+}
+
+export function SubjectsPage() {
+  const { can, notify } = useAuth();
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [code, setCode] = useState('');
+  const [name, setName] = useState('');
+  const [category, setCategory] = useState('Science');
+  const [defaultSubjectFee, setDefaultSubjectFee] = useState('900');
+
+  const canRead = can('academics.read');
+  const canWrite = can('academics.write');
+  const query = useAcademicsData(canRead);
+
+  const mutation = useMutation({
+    mutationFn: () =>
+      apiRequest('/subjects', {
+        method: 'POST',
+        body: {
+          code: code.toUpperCase(),
+          name,
+          category,
+          defaultSubjectFee: Number(defaultSubjectFee),
+        },
+      }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message });
+      queryClient.invalidateQueries({ queryKey: ['academics'] });
+      setOpen(false);
+      setCode('');
+      setName('');
+    },
+    onError: (err: Error) => notify({ variant: 'error', title: 'Error', description: err.message }),
+  });
+
+  if (!canRead) return <AccessRestrictedPanel />;
+
+  return (
+    <div>
+      <PageHeader
+        title="Subjects Catalog"
+        description="Manage institutional subjects for multi-subject and per-subject billing."
+        actions={
+          canWrite && (
+            <Button size="sm" onClick={() => setOpen(true)}>
+              <Plus className="h-4 w-4" />
+              Add Subject
+            </Button>
+          )
+        }
+      />
+
+      <Card className="overflow-hidden">
+        {query.isLoading ? (
+          <LoadingSkeleton rows={4} />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-[13px]">
+              <thead>
+                <tr className="bg-[#F8FAFC] border-b border-[#E7EBF2] text-[12px] uppercase text-[#64748B]">
+                  <th className="px-4 py-3">Code</th>
+                  <th className="px-4 py-3">Subject Name</th>
+                  <th className="px-4 py-3">Category</th>
+                  <th className="px-4 py-3 text-right">Per-Subject Fee</th>
+                  <th className="px-4 py-3">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E7EBF2]">
+                {(query.data?.subjects || []).map((sub) => (
+                  <tr key={sub.subjectId} className="hover:bg-[#F8FAFC]">
+                    <td className="px-4 py-3.5 font-mono font-semibold text-[#4263EB]">{sub.code}</td>
+                    <td className="px-4 py-3.5 font-semibold text-[#172033]">{sub.name}</td>
+                    <td className="px-4 py-3.5">{sub.category}</td>
+                    <td className="px-4 py-3.5 text-right tabular-nums font-medium">
+                      {formatBdt(sub.defaultSubjectFee)}
+                    </td>
+                    <td className="px-4 py-3.5"><StatusBadge status={sub.status} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      <Modal open={open} onClose={() => setOpen(false)} title="Create Subject">
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Subject Code" required>
+              <input value={code} onChange={(e) => setCode(e.target.value)} className={inputClass} placeholder="e.g. ICT-101" />
+            </Field>
+            <Field label="Category" required>
+              <input value={category} onChange={(e) => setCategory(e.target.value)} className={inputClass} />
+            </Field>
+          </div>
+          <Field label="Subject Name" required>
+            <input value={name} onChange={(e) => setName(e.target.value)} className={inputClass} placeholder="e.g. Information & Communication Technology" />
+          </Field>
+          <Field label="Default Subject Fee (BDT)" required>
+            <input type="number" value={defaultSubjectFee} onChange={(e) => setDefaultSubjectFee(e.target.value)} className={inputClass} />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button onClick={() => mutation.mutate()} loading={mutation.isPending}>Save Subject</Button>
+          </div>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+export function BatchesPage() {
+  const { can, notify } = useAuth();
+  const queryClient = useQueryClient();
+
+  const [batchModalOpen, setBatchModalOpen] = useState(false);
+  const [editingBatch, setEditingBatch] = useState<(Batch & { studentCount: number }) | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<(Batch & { studentCount: number }) | null>(null);
+  const [manageTeachersBatchId, setManageTeachersBatchId] = useState<string | null>(null);
+  const [teacherToAssign, setTeacherToAssign] = useState('');
+  const [assignAsRevenueLead, setAssignAsRevenueLead] = useState(false);
+
+  // Batch form fields
+  const [name, setName] = useState('');
+  const [category, setCategory] = useState<BatchCategory>('Regular Batch');
+  const [courseId, setCourseId] = useState('CRS-001');
+  const [className, setClassName] = useState('Class 10');
+  const [schedule, setSchedule] = useState('Sun, Tue, Thu · 4:00 PM');
+  const [monthlyFee, setMonthlyFee] = useState('2500');
+  const [feeType, setFeeType] = useState<FeeType>('BATCH_BASED');
+  const [visibility, setVisibility] = useState<'PUBLIC' | 'PRIVATE'>('PUBLIC');
+  const [status, setStatus] = useState<'Active' | 'Inactive' | 'Completed'>('Active');
+  const [revenueSharingEnabled, setRevenueSharingEnabled] = useState(false);
+  const [revenueTeacherId, setRevenueTeacherId] = useState('');
+  const [selectedTeacherIds, setSelectedTeacherIds] = useState<string[]>([]);
+
+  const canRead = can('academics.read');
+  const canWrite = can('academics.write');
+  const canPrivate = can('batches.private');
+  const query = useAcademicsData(canRead);
+  const teachersQuery = useTeachersList(canRead && can('teachers.read'));
+
+  const invalidateAll = () => {
+    queryClient.invalidateQueries({ queryKey: ['academics'] });
+    queryClient.invalidateQueries({ queryKey: ['teachers-staff'] });
+    queryClient.invalidateQueries({ queryKey: ['teacher-detail'] });
+    queryClient.invalidateQueries({ queryKey: ['students'] });
+  };
+
+  const openCreateModal = () => {
+    setEditingBatch(null);
+    setName('');
+    setCategory('Regular Batch');
+    setCourseId(query.data?.courses?.[0]?.courseId || '');
+    setClassName('Class 10');
+    setSchedule('Sun, Tue, Thu · 4:00 PM');
+    setMonthlyFee('2500');
+    setFeeType('BATCH_BASED');
+    setVisibility('PUBLIC');
+    setStatus('Active');
+    setRevenueSharingEnabled(false);
+    setRevenueTeacherId('');
+    setSelectedTeacherIds([]);
+    setBatchModalOpen(true);
+  };
+
+  const openEditModal = (batch: Batch & { studentCount: number }) => {
+    setEditingBatch(batch);
+    setName(batch.name);
+    setCategory(batch.category);
+    setCourseId(batch.courseId || '');
+    setClassName(batch.className);
+    setSchedule(batch.schedule);
+    setMonthlyFee(String(batch.monthlyFee));
+    setFeeType(batch.feeType);
+    setVisibility(batch.visibility);
+    setStatus(batch.status);
+    setRevenueSharingEnabled(batch.revenueSharingEnabled);
+    setRevenueTeacherId(batch.revenueTeacherId || '');
+    setSelectedTeacherIds(batch.teacherIds || []);
+    setBatchModalOpen(true);
+  };
+
+  const saveMutation = useMutation({
+    mutationFn: () => {
+      const payload = {
+        name,
+        category,
+        courseId,
+        className,
+        schedule,
+        startDate: editingBatch?.startDate || getDhakaDateString(),
+        feeType,
+        monthlyFee: Number(monthlyFee),
+        visibility,
+        status,
+        revenueSharingEnabled,
+        revenueTeacherId: revenueSharingEnabled ? revenueTeacherId || undefined : undefined,
+        teacherIds: selectedTeacherIds,
+      };
+      if (editingBatch) {
+        return apiRequest(`/batches/${editingBatch.batchId}`, { method: 'PATCH', body: payload });
+      }
+      return apiRequest('/batches', { method: 'POST', body: payload });
+    },
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message });
+      invalidateAll();
+      setBatchModalOpen(false);
+      setEditingBatch(null);
+    },
+    onError: (err: Error) => notify({ variant: 'error', title: 'Error', description: err.message }),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (batchId: string) => apiRequest(`/batches/${batchId}`, { method: 'DELETE' }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message });
+      invalidateAll();
+      setDeleteTarget(null);
+    },
+    onError: (err: Error) => notify({ variant: 'error', title: 'Delete failed', description: err.message }),
+  });
+
+  const assignTeacherMutation = useMutation({
+    mutationFn: ({
+      batchId,
+      teacherId,
+      setAsRevenueTeacher,
+    }: {
+      batchId: string;
+      teacherId: string;
+      setAsRevenueTeacher: boolean;
+    }) =>
+      apiRequest(`/batches/${batchId}/teachers`, {
+        method: 'POST',
+        body: { teacherId, setAsRevenueTeacher },
+      }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message });
+      invalidateAll();
+      setTeacherToAssign('');
+      setAssignAsRevenueLead(false);
+    },
+    onError: (err: Error) => notify({ variant: 'error', title: 'Assignment failed', description: err.message }),
+  });
+
+  const removeTeacherMutation = useMutation({
+    mutationFn: ({ batchId, teacherId }: { batchId: string; teacherId: string }) =>
+      apiRequest(`/batches/${batchId}/teachers/${teacherId}`, { method: 'DELETE' }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message });
+      invalidateAll();
+    },
+    onError: (err: Error) => notify({ variant: 'error', title: 'Removal failed', description: err.message }),
+  });
+
+  if (!canRead) return <AccessRestrictedPanel />;
+
+  const batches = query.data?.batches || [];
+  const courses = query.data?.courses || [];
+  const teachers = teachersQuery.data || [];
+  const courseMap = new Map(courses.map((c) => [c.courseId, c.name]));
+  const teacherMap = new Map(teachers.map((t) => [t.teacherId, t]));
+
+  const managedBatch = batches.find((b) => b.batchId === manageTeachersBatchId) || null;
+  const managedTeacherIds = managedBatch?.teacherIds || [];
+  const availableTeachersForBatch = teachers.filter((t) => !managedTeacherIds.includes(t.teacherId));
+  const selectedTeacherObj = teachers.find((t) => t.teacherId === teacherToAssign);
+
+  return (
+    <div>
+      <PageHeader
+        title="Batches & Private Cohorts"
+        description="Manage regular, exam-prep, and restricted private batches, assign teachers, and configure 66:33:1 revenue sharing."
+        actions={
+          canWrite && (
+            <Button size="sm" onClick={openCreateModal}>
+              <Plus className="h-4 w-4" />
+              Create Batch
+            </Button>
+          )
+        }
+      />
+
+      {query.isLoading ? (
+        <Card><LoadingSkeleton rows={4} /></Card>
+      ) : batches.length === 0 ? (
+        <Card className="p-8">
+          <EmptyState title="No batches found" description="Create your first academic batch to enroll students and assign teachers." />
+        </Card>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {batches.map((b) => (
+            <Card key={b.batchId} className="p-5 flex flex-col justify-between gap-4">
+              <div>
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="font-mono text-[11px] font-semibold text-[#4263EB]">{b.batchId}</div>
+                    <h3 className="text-[16px] font-semibold text-[#172033] mt-0.5 flex items-center gap-1.5">
+                      {b.name}
+                      {b.visibility === 'PRIVATE' && (
+                        <Lock className="h-3.5 w-3.5 text-[#D99020]" aria-label="Private Batch" />
+                      )}
+                    </h3>
+                  </div>
+                  <StatusBadge status={b.status} />
+                </div>
+                <p className="text-[12px] text-[#64748B] mt-1">
+                  {b.category} · {b.className}
+                  {b.courseId && courseMap.get(b.courseId) ? ` · ${courseMap.get(b.courseId)}` : ''}
+                </p>
+                <p className="text-[13px] text-[#172033] mt-2">{b.schedule}</p>
+
+                {/* Assigned Teachers Strip */}
+                <div className="mt-3 pt-3 border-t border-[#F1F5F9]">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] mb-1.5">
+                    Assigned Teachers ({b.teacherIds.length})
+                  </div>
+                  {b.teacherIds.length === 0 ? (
+                    <span className="text-[12px] text-[#94A3B8]">No teacher assigned</span>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {b.teacherIds.map((tid) => {
+                        const tc = teacherMap.get(tid);
+                        const isRevLead = b.revenueSharingEnabled && b.revenueTeacherId === tid;
+                        return (
+                          <Link
+                            key={tid}
+                            to={`/teachers/${tid}`}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-[#F8FAFC] border border-[#E7EBF2] hover:border-[#4263EB] text-[12px] font-medium text-[#172033]"
+                          >
+                            <span>{tc?.fullName || tid}</span>
+                            {isRevLead && (
+                              <span className="text-[10px] font-bold text-[#4263EB] bg-[#EEF2FF] px-1 rounded">
+                                66%
+                              </span>
+                            )}
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <div className="pt-3 border-t border-[#E7EBF2] flex items-center justify-between text-[13px]">
+                  <div>
+                    <span className="font-bold text-[#243B64] tabular-nums">{formatBdt(b.monthlyFee)}</span>
+                    <span className="text-[#64748B]">/mo</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {b.revenueSharingEnabled && (
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#EEF2FF] text-[#4263EB]">
+                        66:33:1
+                      </span>
+                    )}
+                    <span className="text-[12px] font-medium text-[#64748B] inline-flex items-center gap-1">
+                      <Layers className="h-3.5 w-3.5" />
+                      {b.studentCount} students
+                    </span>
+                  </div>
+                </div>
+
+                {canWrite && (
+                  <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-[#F1F5F9]">
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          setManageTeachersBatchId(b.batchId);
+                          setTeacherToAssign('');
+                          setAssignAsRevenueLead(false);
+                        }}
+                      >
+                        <Users className="h-3.5 w-3.5" />
+                        Teachers
+                      </Button>
+                      <Button variant="outline" size="sm" onClick={() => openEditModal(b)}>
+                        <Pencil className="h-3.5 w-3.5" />
+                        Edit
+                      </Button>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setDeleteTarget(b)}
+                      aria-label={`Delete ${b.name}`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5 text-[#D94848]" />
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      {/* Create / Edit Batch Modal */}
+      <Modal
+        open={batchModalOpen}
+        onClose={() => setBatchModalOpen(false)}
+        title={editingBatch ? `Edit Batch — ${editingBatch.batchId}` : 'Create Batch'}
+        size="lg"
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={() => setBatchModalOpen(false)}>Cancel</Button>
+            <Button size="sm" onClick={() => saveMutation.mutate()} loading={saveMutation.isPending}>
+              {editingBatch ? 'Save Batch Changes' : 'Create Batch'}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Field label="Batch Name" required>
+              <input value={name} onChange={(e) => setName(e.target.value)} className={inputClass} placeholder="e.g. SSC Science Evening Batch" />
+            </Field>
+            <Field label="Batch Category" required>
+              <select value={category} onChange={(e) => setCategory(e.target.value as BatchCategory)} className={selectClass}>
+                <option value="Regular Batch">Regular Batch</option>
+                <option value="Specialized Batch">Specialized Batch</option>
+                <option value="Subject-Specific Batch">Subject-Specific Batch</option>
+                <option value="Examination Preparation Batch">Examination Preparation Batch</option>
+                {canPrivate && <option value="Private Batch">Private Batch</option>}
+                <option value="Custom Batch">Custom Batch</option>
+              </select>
+            </Field>
+            <Field label="Course">
+              <select value={courseId} onChange={(e) => setCourseId(e.target.value)} className={selectClass}>
+                <option value="">No linked course</option>
+                {courses.map((c) => (
+                  <option key={c.courseId} value={c.courseId}>{c.name}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Class" required>
+              <input value={className} onChange={(e) => setClassName(e.target.value)} className={inputClass} />
+            </Field>
+            <Field label="Class Schedule" required>
+              <input value={schedule} onChange={(e) => setSchedule(e.target.value)} className={inputClass} />
+            </Field>
+            <Field label="Monthly Fee (BDT)" required>
+              <input type="number" value={monthlyFee} onChange={(e) => setMonthlyFee(e.target.value)} className={inputClass} />
+            </Field>
+            <Field label="Fee Billing Model">
+              <select value={feeType} onChange={(e) => setFeeType(e.target.value as FeeType)} className={selectClass}>
+                <option value="BATCH_BASED">Batch-Based</option>
+                <option value="FLAT_MONTHLY">Flat Monthly</option>
+                <option value="PER_SUBJECT">Per-Subject</option>
+                <option value="COURSE_BASED">Course-Based</option>
+              </select>
+            </Field>
+            <Field label="Visibility">
+              <select
+                value={visibility}
+                onChange={(e) => setVisibility(e.target.value as 'PUBLIC' | 'PRIVATE')}
+                className={selectClass}
+              >
+                <option value="PUBLIC">Standard Visibility</option>
+                {canPrivate && <option value="PRIVATE">Private (Super Admin / Authorized Only)</option>}
+              </select>
+            </Field>
+            {editingBatch && (
+              <Field label="Batch Status">
+                <select
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value as 'Active' | 'Inactive' | 'Completed')}
+                  className={selectClass}
+                >
+                  <option value="Active">Active</option>
+                  <option value="Inactive">Inactive</option>
+                  <option value="Completed">Completed</option>
+                </select>
+              </Field>
+            )}
+          </div>
+
+          {/* Assigned Teachers Checkboxes */}
+          {teachers.length > 0 && (
+            <div className="p-3.5 rounded-[10px] bg-[#F8FAFC] border border-[#E7EBF2] space-y-2">
+              <div className="text-[12px] font-semibold text-[#243B64]">Assigned Teachers</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-32 overflow-y-auto">
+                {teachers.map((t) => {
+                  const checked = selectedTeacherIds.includes(t.teacherId);
+                  return (
+                    <label key={t.teacherId} className="flex items-center gap-2 text-[13px] text-[#172033]">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setSelectedTeacherIds((prev) =>
+                            checked ? prev.filter((id) => id !== t.teacherId) : [...prev, t.teacherId]
+                          )
+                        }
+                      />
+                      <span className="truncate">
+                        {t.fullName} <span className="font-mono text-[11px] text-[#64748B]">({t.teacherId})</span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="p-3.5 rounded-[10px] bg-[#F8FAFC] border border-[#E7EBF2] space-y-3">
+            <label className="flex items-center gap-2 text-[13px] font-medium text-[#172033]">
+              <input
+                type="checkbox"
+                checked={revenueSharingEnabled}
+                onChange={(e) => setRevenueSharingEnabled(e.target.checked)}
+              />
+              Enable 66:33:1 Revenue Sharing for this batch
+            </label>
+            {revenueSharingEnabled && (
+              <Field label="Primary Revenue-Sharing Teacher">
+                <select
+                  value={revenueTeacherId}
+                  onChange={(e) => setRevenueTeacherId(e.target.value)}
+                  className={selectClass}
+                >
+                  <option value="">Select teacher</option>
+                  {teachers
+                    .filter((t) => t.compensationCategory === 'REVENUE_SHARING')
+                    .map((t) => (
+                      <option key={t.teacherId} value={t.teacherId}>
+                        {t.fullName} ({t.teacherId})
+                      </option>
+                    ))}
+                </select>
+              </Field>
+            )}
+          </div>
+        </div>
+      </Modal>
+
+      {/* Manage Batch Teachers Modal */}
+      <Modal
+        open={Boolean(managedBatch)}
+        onClose={() => setManageTeachersBatchId(null)}
+        title={`Manage Batch Teachers — ${managedBatch?.name || ''}`}
+        description="Assign teachers to this batch or remove existing teacher assignments."
+      >
+        {managedBatch && (
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <div className="text-[12px] font-semibold uppercase tracking-wider text-[#64748B]">
+                Assigned Teachers ({managedTeacherIds.length})
+              </div>
+              {managedTeacherIds.length === 0 ? (
+                <div className="p-4 rounded-[10px] bg-[#F8FAFC] border border-[#E7EBF2] text-[13px] text-[#64748B]">
+                  No teachers are currently assigned to this batch.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {managedTeacherIds.map((tid) => {
+                    const tc = teacherMap.get(tid);
+                    const isRevLead = managedBatch.revenueSharingEnabled && managedBatch.revenueTeacherId === tid;
+                    return (
+                      <div
+                        key={tid}
+                        className="flex items-center justify-between gap-2 p-3 rounded-[10px] border border-[#E7EBF2] bg-[#F8FAFC]"
+                      >
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <Link
+                              to={`/teachers/${tid}`}
+                              className="font-semibold text-[13px] text-[#172033] hover:text-[#4263EB]"
+                            >
+                              {tc?.fullName || tid}
+                            </Link>
+                            {isRevLead && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#EEF2FF] text-[#4263EB]">
+                                66% Revenue Lead
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[12px] text-[#64748B]">
+                            <span className="font-mono text-[#4263EB]">{tid}</span>
+                            {tc?.specialization ? ` · ${tc.specialization}` : ''}
+                          </div>
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            removeTeacherMutation.mutate({ batchId: managedBatch.batchId, teacherId: tid })
+                          }
+                          loading={removeTeacherMutation.isPending}
+                        >
+                          <X className="h-3.5 w-3.5 text-[#D94848]" />
+                          Remove
+                        </Button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="pt-3 border-t border-[#E7EBF2] space-y-3">
+              <div className="text-[12px] font-semibold uppercase tracking-wider text-[#64748B]">
+                Assign a Teacher
+              </div>
+              {availableTeachersForBatch.length === 0 ? (
+                <p className="text-[13px] text-[#64748B]">All registered teachers are already assigned to this batch.</p>
+              ) : (
+                <>
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={teacherToAssign}
+                      onChange={(e) => setTeacherToAssign(e.target.value)}
+                      className={selectClass}
+                    >
+                      <option value="">Select teacher to assign</option>
+                      {availableTeachersForBatch.map((t) => (
+                        <option key={t.teacherId} value={t.teacherId}>
+                          {t.fullName} ({t.teacherId}) — {t.specialization}
+                          {t.status !== 'Active' ? ` [${t.status}]` : ''}
+                        </option>
+                      ))}
+                    </select>
+                    <Button
+                      size="sm"
+                      disabled={!teacherToAssign}
+                      onClick={() =>
+                        assignTeacherMutation.mutate({
+                          batchId: managedBatch.batchId,
+                          teacherId: teacherToAssign,
+                          setAsRevenueTeacher: assignAsRevenueLead,
+                        })
+                      }
+                      loading={assignTeacherMutation.isPending}
+                    >
+                      <UserPlus className="h-3.5 w-3.5" />
+                      Assign
+                    </Button>
+                  </div>
+                  {managedBatch.revenueSharingEnabled &&
+                    selectedTeacherObj?.compensationCategory === 'REVENUE_SHARING' && (
+                      <label className="flex items-center gap-2 text-[12px] text-[#243B64]">
+                        <input
+                          type="checkbox"
+                          checked={assignAsRevenueLead}
+                          onChange={(e) => setAssignAsRevenueLead(e.target.checked)}
+                        />
+                        Set as primary 66:33:1 revenue-sharing teacher for this batch
+                      </label>
+                    )}
+                </>
+              )}
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Delete Batch Confirmation Modal */}
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        title="Delete Batch"
+        description={`Are you sure you want to delete "${deleteTarget?.name || ''}" (${deleteTarget?.batchId || ''})?`}
+        size="sm"
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={() => setDeleteTarget(null)}>Cancel</Button>
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => deleteTarget && deleteMutation.mutate(deleteTarget.batchId)}
+              loading={deleteMutation.isPending}
+            >
+              Confirm Delete Batch
+            </Button>
+          </div>
+        }
+      >
+        <p className="text-[13px] text-[#64748B]">
+          Deleting this batch detaches {deleteTarget?.studentCount ?? 0} active student(s) and{' '}
+          {deleteTarget?.teacherIds.length ?? 0} teacher assignment(s). All past fee obligations, payment receipts, and
+          financial ledger records remain safely archived.
+        </p>
+      </Modal>
+    </div>
+  );
+}
+
+export function EnrollmentsPage() {
+  const { can, notify } = useAuth();
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [studentId, setStudentId] = useState('');
+  const [batchId, setBatchId] = useState('');
+  const [transferFromBatchId, setTransferFromBatchId] = useState('');
+
+  const canRead = can('academics.read');
+  const canWrite = can('academics.write');
+  const academicsQuery = useAcademicsData(canRead);
+  const studentsQuery = useQuery({
+    queryKey: ['students-min'],
+    queryFn: async () => (await apiRequest<{ students: Student[] }>('/students')).data!.students,
+    enabled: canRead,
+  });
+
+  const mutation = useMutation({
+    mutationFn: () =>
+      apiRequest('/enrollments', {
+        method: 'POST',
+        body: {
+          studentId,
+          batchId,
+          transferFromBatchId: transferFromBatchId || undefined,
+        },
+      }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message });
+      queryClient.invalidateQueries({ queryKey: ['academics'] });
+      queryClient.invalidateQueries({ queryKey: ['students'] });
+      setOpen(false);
+    },
+    onError: (err: Error) => notify({ variant: 'error', title: 'Enrollment failed', description: err.message }),
+  });
+
+  if (!canRead) return <AccessRestrictedPanel />;
+
+  const enrollments = academicsQuery.data?.enrollments || [];
+  const batchMap = new Map((academicsQuery.data?.batches || []).map((b) => [b.batchId, b.name]));
+  const studentMap = new Map((studentsQuery.data || []).map((s) => [s.studentId, s.fullName]));
+
+  return (
+    <div>
+      <PageHeader
+        title="Batch Enrollments & Transfers"
+        description="Assign students to multiple batches or perform auditable batch transfers."
+        actions={
+          canWrite && (
+            <Button size="sm" onClick={() => setOpen(true)}>
+              <ArrowRightLeft className="h-4 w-4" />
+              Enroll / Transfer Student
+            </Button>
+          )
+        }
+      />
+
+      <Card className="overflow-hidden">
+        {academicsQuery.isLoading ? (
+          <LoadingSkeleton rows={5} />
+        ) : enrollments.length === 0 ? (
+          <EmptyState title="No enrollments recorded" />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-[13px]">
+              <thead>
+                <tr className="bg-[#F8FAFC] border-b border-[#E7EBF2] text-[12px] uppercase text-[#64748B]">
+                  <th className="px-4 py-3">Enrollment ID</th>
+                  <th className="px-4 py-3">Student</th>
+                  <th className="px-4 py-3">Batch</th>
+                  <th className="px-4 py-3">Enrolled Date</th>
+                  <th className="px-4 py-3">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E7EBF2]">
+                {enrollments.map((enr) => (
+                  <tr key={enr.enrollmentId} className="hover:bg-[#F8FAFC]">
+                    <td className="px-4 py-3 font-mono text-[12px] text-[#64748B]">{enr.enrollmentId}</td>
+                    <td className="px-4 py-3">
+                      <span className="font-mono font-semibold text-[#4263EB] mr-2">{enr.studentId}</span>
+                      <span className="font-medium text-[#172033]">{studentMap.get(enr.studentId) || ''}</span>
+                    </td>
+                    <td className="px-4 py-3 font-medium text-[#172033]">
+                      {batchMap.get(enr.batchId) || enr.batchId}
+                    </td>
+                    <td className="px-4 py-3">{enr.enrolledAt}</td>
+                    <td className="px-4 py-3"><StatusBadge status={enr.status} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      <Modal open={open} onClose={() => setOpen(false)} title="Assign or Transfer Batch">
+        <div className="space-y-4">
+          <Field label="Student" required>
+            <select value={studentId} onChange={(e) => setStudentId(e.target.value)} className={selectClass}>
+              <option value="">Select student</option>
+              {(studentsQuery.data || []).map((s) => (
+                <option key={s.studentId} value={s.studentId}>
+                  {s.studentId} — {s.fullName}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Target Batch" required>
+            <select value={batchId} onChange={(e) => setBatchId(e.target.value)} className={selectClass}>
+              <option value="">Select target batch</option>
+              {(academicsQuery.data?.batches || []).map((b) => (
+                <option key={b.batchId} value={b.batchId}>{b.name}</option>
+              ))}
+            </select>
+          </Field>
+          <Field
+            label="Transfer From Batch (Optional)"
+            helperText="Leave blank to add an additional batch enrollment."
+          >
+            <select
+              value={transferFromBatchId}
+              onChange={(e) => setTransferFromBatchId(e.target.value)}
+              className={selectClass}
+            >
+              <option value="">None (New Enrollment)</option>
+              {(academicsQuery.data?.batches || []).map((b) => (
+                <option key={b.batchId} value={b.batchId}>{b.name}</option>
+              ))}
+            </select>
+          </Field>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button onClick={() => mutation.mutate()} loading={mutation.isPending}>Save Enrollment</Button>
+          </div>
+        </div>
+      </Modal>
+    </div>
+  );
+}

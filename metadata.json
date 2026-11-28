@@ -1,0 +1,6 @@
+{
+  "name": "Mentorium Management System (MMS)",
+  "description": "Centralized academic, financial, QR attendance, and administrative management system for Mentorium: Institute of Excellence.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

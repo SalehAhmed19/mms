@@ -1,0 +1,1845 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type {
+  AcademicSession,
+  AttendanceEvent,
+  AttendanceSession,
+  AuditLog,
+  BackupRecord,
+  Batch,
+  CharityLedgerEntry,
+  Course,
+  DiscountRecord,
+  Enrollment,
+  FeeObligation,
+  FeeStructure,
+  FinancialLedgerEntry,
+  FineExemption,
+  GoogleSyncLog,
+  LateFineRecord,
+  Payment,
+  PaymentApplication,
+  QRToken,
+  RevenueAllocation,
+  StaffMember,
+  Student,
+  Subject,
+  SystemSettings,
+  Teacher,
+  TeacherAssignment,
+  TeacherSalaryRecord,
+  TeacherSettlement,
+  UserRecord,
+} from '../../src/types/mms';
+import {
+  calculateMonthlyFineAndStatus,
+  calculateRevenueDistribution,
+  getDhakaDateString,
+} from '../../src/lib/businessRules';
+
+export interface MmsDatabaseSchema {
+  version: number;
+  bootstrapped: boolean;
+  users: UserRecord[];
+  students: Student[];
+  teachers: Teacher[];
+  staff: StaffMember[];
+  courses: Course[];
+  subjects: Subject[];
+  academicSessions: AcademicSession[];
+  batches: Batch[];
+  enrollments: Enrollment[];
+  teacherAssignments: TeacherAssignment[];
+  feeStructures: FeeStructure[];
+  discounts: DiscountRecord[];
+  feeObligations: FeeObligation[];
+  payments: Payment[];
+  financialLedger: FinancialLedgerEntry[];
+  lateFines: LateFineRecord[];
+  paymentApplications: PaymentApplication[];
+  fineExemptions: FineExemption[];
+  revenueAllocations: RevenueAllocation[];
+  teacherSettlements: TeacherSettlement[];
+  teacherSalaries: TeacherSalaryRecord[];
+  charityLedger: CharityLedgerEntry[];
+  qrTokens: QRToken[];
+  attendanceSessions: AttendanceSession[];
+  attendanceEvents: AttendanceEvent[];
+  googleSyncLogs: GoogleSyncLog[];
+  idCounters: {
+    student: number;
+    teacher: number;
+    staff: number;
+    payment: number;
+    obligation: number;
+  };
+  auditLogs: AuditLog[];
+  systemSettings: SystemSettings;
+  backups: BackupRecord[];
+}
+
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+const STORE_PATH = path.join(DATA_DIR, 'mms-store.json');
+const BACKUP_DIR = path.join(DATA_DIR, 'backups');
+
+function daysAgoDhaka(days: number, baseDate: Date = new Date()): string {
+  const d = new Date(baseDate.getTime() - days * 24 * 60 * 60 * 1000);
+  return getDhakaDateString(d);
+}
+
+function buildDemoSeed(): MmsDatabaseSchema {
+  const now = new Date();
+  const todayDhaka = getDhakaDateString(now);
+  const [yearStr, monthStr] = todayDhaka.split('-');
+  const currentYear = Number(yearStr);
+  const currentMonth = Number(monthStr);
+  const prevMonth = currentMonth === 1 ? 12 : currentMonth - 1;
+  const prevYear = currentMonth === 1 ? currentYear - 1 : currentYear;
+  const prev2Month = prevMonth === 1 ? 12 : prevMonth - 1;
+  const prev2Year = prevMonth === 1 ? prevYear - 1 : prevYear;
+
+  const isoNow = now.toISOString();
+  const currentMonthStr = String(currentMonth).padStart(2, '0');
+  const prevMonthStr = String(prevMonth).padStart(2, '0');
+  const prev2MonthStr = String(prev2Month).padStart(2, '0');
+
+  const academicSessions: AcademicSession[] = [
+    {
+      sessionId: 'SES-2026',
+      name: 'Academic Session 2026',
+      startDate: '2026-01-01',
+      endDate: '2026-12-31',
+      isCurrent: true,
+      status: 'Active',
+    },
+    {
+      sessionId: 'SES-2025',
+      name: 'Academic Session 2025',
+      startDate: '2025-01-01',
+      endDate: '2025-12-31',
+      isCurrent: false,
+      status: 'Closed',
+    },
+  ];
+
+  const subjects: Subject[] = [
+    {
+      subjectId: 'SUB-001',
+      code: 'MATH',
+      name: 'General Mathematics',
+      category: 'Core Science',
+      academicLevels: ['Class 9-10', 'SSC'],
+      courseIds: ['CRS-001', 'CRS-003'],
+      defaultSubjectFee: 800,
+      status: 'Active',
+    },
+    {
+      subjectId: 'SUB-002',
+      code: 'PHY',
+      name: 'Physics',
+      category: 'Core Science',
+      academicLevels: ['Class 9-10', 'Class 11-12'],
+      courseIds: ['CRS-001', 'CRS-003'],
+      defaultSubjectFee: 900,
+      status: 'Active',
+    },
+    {
+      subjectId: 'SUB-003',
+      code: 'CHEM',
+      name: 'Chemistry',
+      category: 'Core Science',
+      academicLevels: ['Class 9-10', 'Class 11-12'],
+      courseIds: ['CRS-001'],
+      defaultSubjectFee: 900,
+      status: 'Active',
+    },
+    {
+      subjectId: 'SUB-004',
+      code: 'ICT',
+      name: 'HSC ICT',
+      category: 'Technology',
+      academicLevels: ['Class 11-12', 'HSC'],
+      courseIds: ['CRS-002'],
+      defaultSubjectFee: 1200,
+      status: 'Active',
+    },
+    {
+      subjectId: 'SUB-005',
+      code: 'ENG',
+      name: 'English 1st & 2nd Paper',
+      category: 'Language',
+      academicLevels: ['Class 6-8', 'Class 9-10', 'Class 11-12'],
+      courseIds: ['CRS-001', 'CRS-004'],
+      defaultSubjectFee: 750,
+      status: 'Active',
+    },
+  ];
+
+  const courses: Course[] = [
+    {
+      courseId: 'CRS-001',
+      name: 'Class 9–10 Science Comprehensive',
+      category: 'Class 9–10',
+      academicLevel: 'Secondary',
+      defaultFee: 2500,
+      subjectIds: ['SUB-001', 'SUB-002', 'SUB-003', 'SUB-005'],
+      teacherIds: ['MIE-T001', 'MIE-T003'],
+      description: 'Complete board curriculum coverage with weekly model tests.',
+      status: 'Active',
+      createdAt: '2026-01-05T04:00:00.000Z',
+    },
+    {
+      courseId: 'CRS-002',
+      name: 'HSC ICT Intensive Program',
+      category: 'HSC ICT',
+      academicLevel: 'Higher Secondary',
+      defaultFee: 1500,
+      subjectIds: ['SUB-004'],
+      teacherIds: ['MIE-T002'],
+      description: 'C programming, HTML, database, and digital logic mastery.',
+      status: 'Active',
+      createdAt: '2026-01-06T04:00:00.000Z',
+    },
+    {
+      courseId: 'CRS-003',
+      name: 'SSC Special Preparation Cohort',
+      category: 'SSC Special Preparation',
+      academicLevel: 'Secondary',
+      defaultFee: 3000,
+      subjectIds: ['SUB-001', 'SUB-002'],
+      teacherIds: ['MIE-T001'],
+      description: 'Exam-focused revision and past paper drills for SSC candidates.',
+      status: 'Active',
+      createdAt: '2026-01-08T04:00:00.000Z',
+    },
+    {
+      courseId: 'CRS-004',
+      name: 'Class 6–8 Foundation Track',
+      category: 'Class 6–8',
+      academicLevel: 'Junior Secondary',
+      defaultFee: 1800,
+      subjectIds: ['SUB-001', 'SUB-005'],
+      teacherIds: ['MIE-T003'],
+      description: 'Strong conceptual foundation in Mathematics and English.',
+      status: 'Active',
+      createdAt: '2026-01-10T04:00:00.000Z',
+    },
+  ];
+
+  const teachers: Teacher[] = [
+    {
+      internalId: 'tch-uuid-001',
+      teacherId: 'MIE-T001',
+      fullName: 'Dr. Mahmudul Hasan (Demo)',
+      phone: '01700001001',
+      whatsapp: '01700001001',
+      email: 'mahmudul.demo@mentorium.example',
+      qualification: 'M.Sc in Physics, University of Dhaka',
+      specialization: 'Physics & General Math',
+      subjectIds: ['SUB-001', 'SUB-002'],
+      courseIds: ['CRS-001', 'CRS-003'],
+      batchIds: ['BAT-001', 'BAT-003'],
+      joiningDate: '2025-01-15',
+      status: 'Active',
+      compensationCategory: 'REVENUE_SHARING',
+      fixedSalary: 0,
+      revenueSharePercent: 66,
+      mentoriumSharePercent: 33,
+      charitySharePercent: 1,
+      effectiveDate: '2026-01-01',
+      qrTokenId: 'QRT-T001',
+      createdAt: '2026-01-01T04:00:00.000Z',
+      updatedAt: isoNow,
+    },
+    {
+      internalId: 'tch-uuid-002',
+      teacherId: 'MIE-T002',
+      fullName: 'Farzana Yasmin (Demo)',
+      phone: '01700001002',
+      whatsapp: '01700001002',
+      email: 'farzana.demo@mentorium.example',
+      qualification: 'B.Sc in CSE, BUET',
+      specialization: 'HSC ICT & Programming',
+      subjectIds: ['SUB-004'],
+      courseIds: ['CRS-002'],
+      batchIds: ['BAT-002'],
+      joiningDate: '2025-06-01',
+      status: 'Active',
+      compensationCategory: 'REVENUE_SHARING',
+      fixedSalary: 0,
+      revenueSharePercent: 66,
+      mentoriumSharePercent: 33,
+      charitySharePercent: 1,
+      effectiveDate: '2026-01-01',
+      qrTokenId: 'QRT-T002',
+      createdAt: '2026-01-01T04:00:00.000Z',
+      updatedAt: isoNow,
+    },
+    {
+      internalId: 'tch-uuid-003',
+      teacherId: 'MIE-T003',
+      fullName: 'Kamrul Islam Chowdhury (Demo)',
+      phone: '01700001003',
+      whatsapp: '01700001003',
+      email: 'kamrul.demo@mentorium.example',
+      qualification: 'M.A in English Literature',
+      specialization: 'English Grammar & Composition',
+      subjectIds: ['SUB-005', 'SUB-003'],
+      courseIds: ['CRS-001', 'CRS-004'],
+      batchIds: ['BAT-001', 'BAT-004'],
+      joiningDate: '2025-03-10',
+      status: 'Active',
+      compensationCategory: 'FIXED_SALARY',
+      fixedSalary: 28000,
+      revenueSharePercent: 0,
+      mentoriumSharePercent: 100,
+      charitySharePercent: 0,
+      effectiveDate: '2026-01-01',
+      qrTokenId: 'QRT-T003',
+      createdAt: '2026-01-01T04:00:00.000Z',
+      updatedAt: isoNow,
+    },
+  ];
+
+  const staff: StaffMember[] = [
+    {
+      internalId: 'stf-uuid-001',
+      staffId: 'MIE-ST001',
+      fullName: 'Rafiqul Alam (Demo)',
+      phone: '01700002001',
+      designation: 'Front Desk & Attendance Operator',
+      joiningDate: '2025-02-01',
+      status: 'Active',
+      monthlySalary: 14000,
+      attendanceEligible: true,
+      qrTokenId: 'QRT-ST001',
+      createdAt: '2026-01-01T04:00:00.000Z',
+      updatedAt: isoNow,
+    },
+    {
+      internalId: 'stf-uuid-002',
+      staffId: 'MIE-ST002',
+      fullName: 'Nusrat Jahan Office Coordinator (Demo)',
+      phone: '01700002002',
+      designation: 'Academic Coordinator',
+      joiningDate: '2025-04-15',
+      status: 'Active',
+      monthlySalary: 18000,
+      attendanceEligible: true,
+      qrTokenId: 'QRT-ST002',
+      createdAt: '2026-01-01T04:00:00.000Z',
+      updatedAt: isoNow,
+    },
+  ];
+
+  const batches: Batch[] = [
+    {
+      batchId: 'BAT-001',
+      name: 'SSC-27 Morning Science A',
+      category: 'Regular Batch',
+      sessionId: 'SES-2026',
+      courseId: 'CRS-001',
+      className: 'Class 10',
+      subjectIds: ['SUB-001', 'SUB-002', 'SUB-003'],
+      teacherIds: ['MIE-T001', 'MIE-T003'],
+      schedule: 'Sun, Tue, Thu · 08:00 AM – 10:00 AM',
+      startDate: '2026-01-10',
+      feeType: 'BATCH_BASED',
+      monthlyFee: 2500,
+      visibility: 'PUBLIC',
+      revenueSharingEnabled: true,
+      revenueTeacherId: 'MIE-T001',
+      status: 'Active',
+      createdAt: '2026-01-05T04:00:00.000Z',
+    },
+    {
+      batchId: 'BAT-002',
+      name: 'HSC-26 ICT Afternoon Pro',
+      category: 'Subject-Specific Batch',
+      sessionId: 'SES-2026',
+      courseId: 'CRS-002',
+      className: 'Class 12',
+      subjectIds: ['SUB-004'],
+      teacherIds: ['MIE-T002'],
+      schedule: 'Sat, Mon, Wed · 04:00 PM – 05:30 PM',
+      startDate: '2026-01-15',
+      feeType: 'PER_SUBJECT',
+      monthlyFee: 1500,
+      visibility: 'PUBLIC',
+      revenueSharingEnabled: true,
+      revenueTeacherId: 'MIE-T002',
+      status: 'Active',
+      createdAt: '2026-01-06T04:00:00.000Z',
+    },
+    {
+      batchId: 'BAT-003',
+      name: 'SSC Executive Private Mentorship',
+      category: 'Private Batch',
+      sessionId: 'SES-2026',
+      courseId: 'CRS-003',
+      className: 'Class 10',
+      subjectIds: ['SUB-001', 'SUB-002'],
+      teacherIds: ['MIE-T001'],
+      schedule: 'Fri, Sat · 06:30 PM – 08:30 PM',
+      startDate: '2026-02-01',
+      feeType: 'CUSTOM',
+      monthlyFee: 4000,
+      visibility: 'PRIVATE',
+      revenueSharingEnabled: true,
+      revenueTeacherId: 'MIE-T001',
+      status: 'Active',
+      createdAt: '2026-01-20T04:00:00.000Z',
+    },
+    {
+      batchId: 'BAT-004',
+      name: 'Class 8 Foundation Evening',
+      category: 'Regular Batch',
+      sessionId: 'SES-2026',
+      courseId: 'CRS-004',
+      className: 'Class 8',
+      subjectIds: ['SUB-001', 'SUB-005'],
+      teacherIds: ['MIE-T003'],
+      schedule: 'Sun, Tue, Thu · 03:30 PM – 05:00 PM',
+      startDate: '2026-01-12',
+      feeType: 'FLAT_MONTHLY',
+      monthlyFee: 1800,
+      visibility: 'PUBLIC',
+      revenueSharingEnabled: false,
+      status: 'Active',
+      createdAt: '2026-01-08T04:00:00.000Z',
+    },
+  ];
+
+  const teacherAssignments: TeacherAssignment[] = [
+    {
+      assignmentId: 'TAS-001',
+      teacherId: 'MIE-T001',
+      batchId: 'BAT-001',
+      subjectId: 'SUB-002',
+      revenueEligible: true,
+      teacherSharePercent: 66,
+      mentoriumSharePercent: 33,
+      charitySharePercent: 1,
+      effectiveDate: '2026-01-10',
+      status: 'Active',
+    },
+    {
+      assignmentId: 'TAS-002',
+      teacherId: 'MIE-T002',
+      batchId: 'BAT-002',
+      subjectId: 'SUB-004',
+      revenueEligible: true,
+      teacherSharePercent: 66,
+      mentoriumSharePercent: 33,
+      charitySharePercent: 1,
+      effectiveDate: '2026-01-15',
+      status: 'Active',
+    },
+    {
+      assignmentId: 'TAS-003',
+      teacherId: 'MIE-T001',
+      batchId: 'BAT-003',
+      subjectId: 'SUB-001',
+      revenueEligible: true,
+      teacherSharePercent: 66,
+      mentoriumSharePercent: 33,
+      charitySharePercent: 1,
+      effectiveDate: '2026-02-01',
+      status: 'Active',
+    },
+    {
+      assignmentId: 'TAS-004',
+      teacherId: 'MIE-T003',
+      batchId: 'BAT-004',
+      subjectId: 'SUB-005',
+      revenueEligible: false,
+      teacherSharePercent: 0,
+      mentoriumSharePercent: 100,
+      charitySharePercent: 0,
+      effectiveDate: '2026-01-12',
+      status: 'Active',
+    },
+  ];
+
+  const students: Student[] = [
+    {
+      internalId: 'std-uuid-001',
+      studentId: 'MIE-S001',
+      fullName: 'Arafat Rahman (Demo)',
+      dateOfBirth: '2010-04-12',
+      gender: 'Male',
+      bloodGroup: 'B+',
+      presentAddress: 'House 14, Road 6, Dhanmondi, Dhaka',
+      institution: 'Dhaka Residential Model College',
+      academicLevel: 'Secondary',
+      currentClass: 'Class 10',
+      sessionId: 'SES-2026',
+      academicGroup: 'Science',
+      courseIds: ['CRS-001'],
+      subjectIds: ['SUB-001', 'SUB-002', 'SUB-003'],
+      batchIds: ['BAT-001'],
+      guardianName: 'Mizanur Rahman',
+      guardianRelationship: 'Father',
+      guardianPhone: '01700000001',
+      guardianWhatsapp: '01700000001',
+      admissionDate: '2026-01-10',
+      status: 'Active',
+      monthlyFeeOverride: 2500,
+      discountType: 'NONE',
+      discountValue: 0,
+      waiverAmount: 0,
+      qrTokenId: 'QRT-S001',
+      createdAt: '2026-01-10T04:00:00.000Z',
+      updatedAt: isoNow,
+    },
+    {
+      internalId: 'std-uuid-002',
+      studentId: 'MIE-S002',
+      fullName: 'Tasnim Tabassum (Demo)',
+      dateOfBirth: '2008-08-21',
+      gender: 'Female',
+      bloodGroup: 'O+',
+      presentAddress: 'Sector 7, Uttara, Dhaka',
+      institution: 'Viqarunnisa Noon School & College',
+      academicLevel: 'Higher Secondary',
+      currentClass: 'Class 12',
+      sessionId: 'SES-2026',
+      academicGroup: 'Science',
+      courseIds: ['CRS-002'],
+      subjectIds: ['SUB-004'],
+      batchIds: ['BAT-002'],
+      guardianName: 'Salma Begum',
+      guardianRelationship: 'Mother',
+      guardianPhone: '01700000002',
+      guardianWhatsapp: '01700000002',
+      admissionDate: '2026-01-15',
+      status: 'Active',
+      monthlyFeeOverride: 1500,
+      discountType: 'NONE',
+      discountValue: 0,
+      waiverAmount: 0,
+      qrTokenId: 'QRT-S002',
+      createdAt: '2026-01-15T04:00:00.000Z',
+      updatedAt: isoNow,
+    },
+    {
+      internalId: 'std-uuid-003',
+      studentId: 'MIE-S003',
+      fullName: 'Nafis Iqbal (Demo)',
+      dateOfBirth: '2010-11-03',
+      gender: 'Male',
+      bloodGroup: 'A+',
+      presentAddress: 'Block C, Lalmatia, Dhaka',
+      institution: 'Ideal School and College',
+      academicLevel: 'Secondary',
+      currentClass: 'Class 10',
+      sessionId: 'SES-2026',
+      academicGroup: 'Science',
+      courseIds: ['CRS-001', 'CRS-003'],
+      subjectIds: ['SUB-001', 'SUB-002', 'SUB-003'],
+      batchIds: ['BAT-001', 'BAT-003'],
+      guardianName: 'Tariqul Iqbal',
+      guardianRelationship: 'Father',
+      guardianPhone: '01700000003',
+      guardianWhatsapp: '01700000003',
+      admissionDate: '2026-02-02',
+      status: 'Active',
+      monthlyFeeOverride: 3000,
+      discountType: 'FIXED',
+      discountValue: 500,
+      waiverAmount: 0,
+      scholarshipInfo: 'Merit Top-3 Discount',
+      qrTokenId: 'QRT-S003',
+      createdAt: '2026-02-02T04:00:00.000Z',
+      updatedAt: isoNow,
+    },
+    {
+      internalId: 'std-uuid-004',
+      studentId: 'MIE-S004',
+      fullName: 'Maliha Chowdhury (Demo)',
+      dateOfBirth: '2008-02-17',
+      gender: 'Female',
+      bloodGroup: 'AB+',
+      presentAddress: 'Mirpur DOHS, Dhaka',
+      institution: 'Holy Cross College',
+      academicLevel: 'Higher Secondary',
+      currentClass: 'Class 12',
+      sessionId: 'SES-2026',
+      academicGroup: 'Science',
+      courseIds: ['CRS-002'],
+      subjectIds: ['SUB-004'],
+      batchIds: ['BAT-002'],
+      guardianName: 'Ashraf Chowdhury',
+      guardianRelationship: 'Father',
+      guardianPhone: '01700000004',
+      guardianWhatsapp: '01700000004',
+      admissionDate: '2026-03-04',
+      status: 'Active',
+      monthlyFeeOverride: 1500,
+      discountType: 'NONE',
+      discountValue: 0,
+      waiverAmount: 0,
+      qrTokenId: 'QRT-S004',
+      createdAt: '2026-03-04T04:00:00.000Z',
+      updatedAt: isoNow,
+    },
+    {
+      internalId: 'std-uuid-005',
+      studentId: 'MIE-S005',
+      fullName: 'Tahmidul Karim (Demo)',
+      dateOfBirth: '2012-06-19',
+      gender: 'Male',
+      bloodGroup: 'O+',
+      presentAddress: 'Banani, Road 11, Dhaka',
+      institution: 'Scholastica Senior Campus',
+      academicLevel: 'Junior Secondary',
+      currentClass: 'Class 8',
+      sessionId: 'SES-2026',
+      academicGroup: 'General',
+      courseIds: ['CRS-004'],
+      subjectIds: ['SUB-001', 'SUB-005'],
+      batchIds: ['BAT-004'],
+      guardianName: 'Rezaul Karim',
+      guardianRelationship: 'Father',
+      guardianPhone: '01700000005',
+      guardianWhatsapp: '01700000005',
+      admissionDate: `${currentYear}-${currentMonthStr}-02`,
+      status: 'Active',
+      monthlyFeeOverride: 1800,
+      discountType: 'NONE',
+      discountValue: 0,
+      waiverAmount: 0,
+      qrTokenId: 'QRT-S005',
+      createdAt: `${currentYear}-${currentMonthStr}-02T05:00:00.000Z`,
+      updatedAt: isoNow,
+    },
+    {
+      internalId: 'std-uuid-006',
+      studentId: 'MIE-S006',
+      fullName: 'Sadia Afrin (Demo)',
+      dateOfBirth: '2010-09-25',
+      gender: 'Female',
+      bloodGroup: 'B+',
+      presentAddress: 'Mohammadpur, Tajmahal Road, Dhaka',
+      institution: 'St. Francis Xavier Greenherald',
+      academicLevel: 'Secondary',
+      currentClass: 'Class 10',
+      sessionId: 'SES-2026',
+      academicGroup: 'Science',
+      courseIds: ['CRS-001'],
+      subjectIds: ['SUB-001', 'SUB-002', 'SUB-003'],
+      batchIds: ['BAT-001'],
+      guardianName: 'Nazma Akter',
+      guardianRelationship: 'Mother',
+      guardianPhone: '01700000006',
+      guardianWhatsapp: '01700000006',
+      admissionDate: `${currentYear}-${currentMonthStr}-04`,
+      status: 'Active',
+      monthlyFeeOverride: 2500,
+      discountType: 'PERCENTAGE',
+      discountValue: 20,
+      waiverAmount: 0,
+      scholarshipInfo: 'Sibling 20% Concession',
+      qrTokenId: 'QRT-S006',
+      createdAt: `${currentYear}-${currentMonthStr}-04T05:00:00.000Z`,
+      updatedAt: isoNow,
+    },
+  ];
+
+  const enrollments: Enrollment[] = [
+    { enrollmentId: 'ENR-001', studentId: 'MIE-S001', batchId: 'BAT-001', sessionId: 'SES-2026', enrolledAt: '2026-01-10', status: 'Active' },
+    { enrollmentId: 'ENR-002', studentId: 'MIE-S002', batchId: 'BAT-002', sessionId: 'SES-2026', enrolledAt: '2026-01-15', status: 'Active' },
+    { enrollmentId: 'ENR-003', studentId: 'MIE-S003', batchId: 'BAT-001', sessionId: 'SES-2026', enrolledAt: '2026-02-02', status: 'Active' },
+    { enrollmentId: 'ENR-004', studentId: 'MIE-S003', batchId: 'BAT-003', sessionId: 'SES-2026', enrolledAt: '2026-02-02', status: 'Active' },
+    { enrollmentId: 'ENR-005', studentId: 'MIE-S004', batchId: 'BAT-002', sessionId: 'SES-2026', enrolledAt: '2026-03-04', status: 'Active' },
+    { enrollmentId: 'ENR-006', studentId: 'MIE-S005', batchId: 'BAT-004', sessionId: 'SES-2026', enrolledAt: `${currentYear}-${currentMonthStr}-02`, status: 'Active' },
+    { enrollmentId: 'ENR-007', studentId: 'MIE-S006', batchId: 'BAT-001', sessionId: 'SES-2026', enrolledAt: `${currentYear}-${currentMonthStr}-04`, status: 'Active' },
+  ];
+
+  const feeStructures: FeeStructure[] = [
+    {
+      feeStructureId: 'FST-001',
+      name: 'Class 9–10 Science Monthly Tuition',
+      feeType: 'BATCH_BASED',
+      scope: 'BATCH',
+      targetId: 'BAT-001',
+      amount: 2500,
+      description: 'Standard monthly fee for Class 9–10 Science cohort',
+      status: 'Active',
+      createdAt: '2026-01-01T04:00:00.000Z',
+    },
+    {
+      feeStructureId: 'FST-002',
+      name: 'HSC ICT Per-Subject Tuition',
+      feeType: 'PER_SUBJECT',
+      scope: 'BATCH',
+      targetId: 'BAT-002',
+      amount: 1500,
+      description: 'Per-subject monthly fee for HSC ICT',
+      status: 'Active',
+      createdAt: '2026-01-01T04:00:00.000Z',
+    },
+    {
+      feeStructureId: 'FST-003',
+      name: 'Executive Private Mentorship Fee',
+      feeType: 'CUSTOM',
+      scope: 'BATCH',
+      targetId: 'BAT-003',
+      amount: 4000,
+      description: 'Custom restricted batch tuition',
+      status: 'Active',
+      createdAt: '2026-01-15T04:00:00.000Z',
+    },
+    {
+      feeStructureId: 'FST-004',
+      name: 'Class 6–8 Flat Monthly Tuition',
+      feeType: 'FLAT_MONTHLY',
+      scope: 'COURSE',
+      targetId: 'CRS-004',
+      amount: 1800,
+      description: 'Flat monthly foundation fee',
+      status: 'Active',
+      createdAt: '2026-01-08T04:00:00.000Z',
+    },
+  ];
+
+  const discounts: DiscountRecord[] = [
+    {
+      discountId: 'DSC-001',
+      studentId: 'MIE-S003',
+      feeType: 'Monthly Tuition',
+      discountType: 'FIXED',
+      discountValue: 500,
+      reason: 'Merit Top-3 Board Scholarship',
+      effectiveDate: '2026-02-01',
+      approvedBy: 'USR-SUPER-001',
+      createdAt: '2026-02-02T04:00:00.000Z',
+    },
+    {
+      discountId: 'DSC-002',
+      studentId: 'MIE-S006',
+      feeType: 'Monthly Tuition',
+      discountType: 'PERCENTAGE',
+      discountValue: 20,
+      reason: 'Sibling Concession Policy',
+      effectiveDate: `${currentYear}-${currentMonthStr}-01`,
+      approvedBy: 'USR-SUPER-001',
+      createdAt: `${currentYear}-${currentMonthStr}-04T05:00:00.000Z`,
+    },
+  ];
+
+  // Construct deterministic obligations across current month and previous 2 months
+  const evalDate = todayDhaka;
+  const makeObl = (params: {
+    id: string;
+    studentId: string;
+    batchId: string;
+    year: number;
+    month: number;
+    principal: number;
+    discount: number;
+    waiver: number;
+    paidPrincipal: number;
+    paidFine: number;
+    principalCompletedDate?: string;
+    appSubmitted: boolean;
+    appStatus: FeeObligation['applicationStatus'];
+    exStatus: FeeObligation['fineExemptionStatus'];
+    approvedExemption: number;
+  }): FeeObligation => {
+    const net = Math.max(0, params.principal - params.discount - params.waiver);
+    const calc = calculateMonthlyFineAndStatus({
+      billingYear: params.year,
+      billingMonth: params.month,
+      netPrincipal: net,
+      paidPrincipal: params.paidPrincipal,
+      paidFine: params.paidFine,
+      evaluationDateDhaka: evalDate,
+      principalCompletedDateDhaka: params.principalCompletedDate,
+      applicationSubmitted: params.appSubmitted,
+      applicationStatus: params.appStatus,
+      fineExemptionStatus: params.exStatus,
+      approvedExemptionAmount: params.approvedExemption,
+    });
+    return {
+      obligationId: params.id,
+      studentId: params.studentId,
+      batchId: params.batchId,
+      billingMonth: params.month,
+      billingYear: params.year,
+      principalAmount: params.principal,
+      discountAmount: params.discount,
+      waiverAmount: params.waiver,
+      netPrincipal: net,
+      paidPrincipal: params.paidPrincipal,
+      paidFine: params.paidFine,
+      outstandingPrincipal: calc.outstandingPrincipal,
+      paymentWindowStart: calc.paymentWindowStart,
+      dueDate: calc.dueDate,
+      chargeableLateDays: calc.chargeableLateDays,
+      originalFine: calc.originalFine,
+      approvedExemption: calc.approvedExemption,
+      finalFine: calc.finalFine,
+      fineProvisional: calc.fineProvisional,
+      totalOutstanding: calc.totalOutstanding,
+      paymentStatus: calc.paymentStatus,
+      applicationSubmitted: params.appSubmitted,
+      applicationStatus: params.appStatus,
+      fineExemptionStatus: params.exStatus,
+      principalCompletedDate: params.principalCompletedDate,
+      lastFineCalculatedDate: evalDate,
+      createdAt: `${params.year}-${String(params.month).padStart(2, '0')}-01T00:05:00.000Z`,
+      updatedAt: isoNow,
+    };
+  };
+
+  const feeObligations: FeeObligation[] = [
+    // Current month obligations (demonstrating every SRS scenario)
+    // 1. Paid on time (by 12th) -> 0 fine
+    makeObl({
+      id: 'OBL-001',
+      studentId: 'MIE-S001',
+      batchId: 'BAT-001',
+      year: currentYear,
+      month: currentMonth,
+      principal: 2500,
+      discount: 0,
+      waiver: 0,
+      paidPrincipal: 2500,
+      paidFine: 0,
+      principalCompletedDate: `${currentYear}-${currentMonthStr}-12`,
+      appSubmitted: false,
+      appStatus: 'Not Submitted',
+      exStatus: 'Not Applicable',
+      approvedExemption: 0,
+    }),
+    // 2. Paid late on 19th (4 days = ৳200 fine) with partial exemption (৳100 approved, ৳100 paid)
+    makeObl({
+      id: 'OBL-002',
+      studentId: 'MIE-S002',
+      batchId: 'BAT-002',
+      year: currentYear,
+      month: currentMonth,
+      principal: 1500,
+      discount: 0,
+      waiver: 0,
+      paidPrincipal: 1500,
+      paidFine: 100,
+      principalCompletedDate: `${currentYear}-${currentMonthStr}-19`,
+      appSubmitted: true,
+      appStatus: 'Approved',
+      exStatus: 'Approved',
+      approvedExemption: 100,
+    }),
+    // 3. Partial payment after 15th (৳1500 paid of ৳2500 net) -> fine continues while principal unpaid!
+    makeObl({
+      id: 'OBL-003',
+      studentId: 'MIE-S003',
+      batchId: 'BAT-001',
+      year: currentYear,
+      month: currentMonth,
+      principal: 3000,
+      discount: 500,
+      waiver: 0,
+      paidPrincipal: 1500,
+      paidFine: 0,
+      appSubmitted: false,
+      appStatus: 'Not Submitted',
+      exStatus: 'Not Applicable',
+      approvedExemption: 0,
+    }),
+    // 4. Unpaid with Application Submitted (Under Review) -> Provisional fine!
+    makeObl({
+      id: 'OBL-004',
+      studentId: 'MIE-S004',
+      batchId: 'BAT-002',
+      year: currentYear,
+      month: currentMonth,
+      principal: 1500,
+      discount: 0,
+      waiver: 0,
+      paidPrincipal: 0,
+      paidFine: 0,
+      appSubmitted: true,
+      appStatus: 'Under Review',
+      exStatus: 'Pending',
+      approvedExemption: 0,
+    }),
+    // 5. Overdue without application -> full ৳50/day fine applies!
+    makeObl({
+      id: 'OBL-005',
+      studentId: 'MIE-S005',
+      batchId: 'BAT-004',
+      year: currentYear,
+      month: currentMonth,
+      principal: 1800,
+      discount: 0,
+      waiver: 0,
+      paidPrincipal: 0,
+      paidFine: 0,
+      appSubmitted: false,
+      appStatus: 'Not Submitted',
+      exStatus: 'Not Applicable',
+      approvedExemption: 0,
+    }),
+    // 6. Paid on time (by 14th) with 20% sibling discount
+    makeObl({
+      id: 'OBL-006',
+      studentId: 'MIE-S006',
+      batchId: 'BAT-001',
+      year: currentYear,
+      month: currentMonth,
+      principal: 2500,
+      discount: 500,
+      waiver: 0,
+      paidPrincipal: 2000,
+      paidFine: 0,
+      principalCompletedDate: `${currentYear}-${currentMonthStr}-14`,
+      appSubmitted: false,
+      appStatus: 'Not Submitted',
+      exStatus: 'Not Applicable',
+      approvedExemption: 0,
+    }),
+    // Previous month obligations (for historical chart & unpaid previous-month fine persistence)
+    makeObl({
+      id: 'OBL-007',
+      studentId: 'MIE-S001',
+      batchId: 'BAT-001',
+      year: prevYear,
+      month: prevMonth,
+      principal: 2500,
+      discount: 0,
+      waiver: 0,
+      paidPrincipal: 2500,
+      paidFine: 0,
+      principalCompletedDate: `${prevYear}-${prevMonthStr}-10`,
+      appSubmitted: false,
+      appStatus: 'Not Submitted',
+      exStatus: 'Not Applicable',
+      approvedExemption: 0,
+    }),
+    makeObl({
+      id: 'OBL-008',
+      studentId: 'MIE-S002',
+      batchId: 'BAT-002',
+      year: prevYear,
+      month: prevMonth,
+      principal: 1500,
+      discount: 0,
+      waiver: 0,
+      paidPrincipal: 1500,
+      paidFine: 250,
+      principalCompletedDate: `${prevYear}-${prevMonthStr}-20`,
+      appSubmitted: false,
+      appStatus: 'Not Submitted',
+      exStatus: 'Not Applicable',
+      approvedExemption: 0,
+    }),
+    makeObl({
+      id: 'OBL-009',
+      studentId: 'MIE-S003',
+      batchId: 'BAT-001',
+      year: prevYear,
+      month: prevMonth,
+      principal: 3000,
+      discount: 500,
+      waiver: 0,
+      paidPrincipal: 2500,
+      paidFine: 0,
+      principalCompletedDate: `${prevYear}-${prevMonthStr}-15`,
+      appSubmitted: false,
+      appStatus: 'Not Submitted',
+      exStatus: 'Not Applicable',
+      approvedExemption: 0,
+    }),
+    makeObl({
+      id: 'OBL-010',
+      studentId: 'MIE-S004',
+      batchId: 'BAT-002',
+      year: prevYear,
+      month: prevMonth,
+      principal: 1500,
+      discount: 0,
+      waiver: 0,
+      paidPrincipal: 500,
+      paidFine: 0,
+      appSubmitted: true,
+      appStatus: 'Rejected',
+      exStatus: 'Rejected',
+      approvedExemption: 0,
+    }),
+    // Two months ago obligations (for clean multi-month financial chart)
+    makeObl({
+      id: 'OBL-011',
+      studentId: 'MIE-S001',
+      batchId: 'BAT-001',
+      year: prev2Year,
+      month: prev2Month,
+      principal: 2500,
+      discount: 0,
+      waiver: 0,
+      paidPrincipal: 2500,
+      paidFine: 0,
+      principalCompletedDate: `${prev2Year}-${prev2MonthStr}-11`,
+      appSubmitted: false,
+      appStatus: 'Not Submitted',
+      exStatus: 'Not Applicable',
+      approvedExemption: 0,
+    }),
+    makeObl({
+      id: 'OBL-012',
+      studentId: 'MIE-S002',
+      batchId: 'BAT-002',
+      year: prev2Year,
+      month: prev2Month,
+      principal: 1500,
+      discount: 0,
+      waiver: 0,
+      paidPrincipal: 1500,
+      paidFine: 0,
+      principalCompletedDate: `${prev2Year}-${prev2MonthStr}-14`,
+      appSubmitted: false,
+      appStatus: 'Not Submitted',
+      exStatus: 'Not Applicable',
+      approvedExemption: 0,
+    }),
+  ];
+
+  const payments: Payment[] = [
+    {
+      paymentId: 'PAY-001',
+      obligationId: 'OBL-001',
+      studentId: 'MIE-S001',
+      batchId: 'BAT-001',
+      billingMonth: currentMonth,
+      billingYear: currentYear,
+      principalPaid: 2500,
+      finePaid: 0,
+      totalAmount: 2500,
+      paymentDate: `${currentYear}-${currentMonthStr}-12`,
+      paymentMethod: 'Mobile Financial Services',
+      referenceNo: 'BKASH-88412A',
+      receivedBy: 'Super Administrator',
+      remarks: 'Paid within 5th–15th window',
+      status: 'Completed',
+      createdAt: `${currentYear}-${currentMonthStr}-12T06:15:00.000Z`,
+    },
+    {
+      paymentId: 'PAY-002',
+      obligationId: 'OBL-002',
+      studentId: 'MIE-S002',
+      batchId: 'BAT-002',
+      billingMonth: currentMonth,
+      billingYear: currentYear,
+      principalPaid: 1500,
+      finePaid: 100,
+      totalAmount: 1600,
+      paymentDate: `${currentYear}-${currentMonthStr}-19`,
+      paymentMethod: 'Cash',
+      referenceNo: 'RCPT-2026-019',
+      receivedBy: 'Super Administrator',
+      remarks: 'Paid after partial exemption approval (৳100 waived, ৳100 paid)',
+      status: 'Completed',
+      createdAt: `${currentYear}-${currentMonthStr}-19T08:40:00.000Z`,
+    },
+    {
+      paymentId: 'PAY-003',
+      obligationId: 'OBL-003',
+      studentId: 'MIE-S003',
+      batchId: 'BAT-001',
+      billingMonth: currentMonth,
+      billingYear: currentYear,
+      principalPaid: 1500,
+      finePaid: 0,
+      totalAmount: 1500,
+      paymentDate: `${currentYear}-${currentMonthStr}-14`,
+      paymentMethod: 'Bank Transfer',
+      referenceNo: 'EFT-90441',
+      receivedBy: 'Super Administrator',
+      remarks: 'Partial principal payment; remaining ৳1,000 overdue',
+      status: 'Completed',
+      createdAt: `${currentYear}-${currentMonthStr}-14T09:10:00.000Z`,
+    },
+    {
+      paymentId: 'PAY-004',
+      obligationId: 'OBL-006',
+      studentId: 'MIE-S006',
+      batchId: 'BAT-001',
+      billingMonth: currentMonth,
+      billingYear: currentYear,
+      principalPaid: 2000,
+      finePaid: 0,
+      totalAmount: 2000,
+      paymentDate: `${currentYear}-${currentMonthStr}-14`,
+      paymentMethod: 'Cash',
+      referenceNo: 'RCPT-2026-014',
+      receivedBy: 'Super Administrator',
+      remarks: 'Paid on time with 20% sibling discount',
+      status: 'Completed',
+      createdAt: `${currentYear}-${currentMonthStr}-14T11:25:00.000Z`,
+    },
+    {
+      paymentId: 'PAY-005',
+      obligationId: 'OBL-007',
+      studentId: 'MIE-S001',
+      batchId: 'BAT-001',
+      billingMonth: prevMonth,
+      billingYear: prevYear,
+      principalPaid: 2500,
+      finePaid: 0,
+      totalAmount: 2500,
+      paymentDate: `${prevYear}-${prevMonthStr}-10`,
+      paymentMethod: 'Cash',
+      receivedBy: 'Super Administrator',
+      status: 'Completed',
+      createdAt: `${prevYear}-${prevMonthStr}-10T06:00:00.000Z`,
+    },
+    {
+      paymentId: 'PAY-006',
+      obligationId: 'OBL-008',
+      studentId: 'MIE-S002',
+      batchId: 'BAT-002',
+      billingMonth: prevMonth,
+      billingYear: prevYear,
+      principalPaid: 1500,
+      finePaid: 250,
+      totalAmount: 1750,
+      paymentDate: `${prevYear}-${prevMonthStr}-20`,
+      paymentMethod: 'Mobile Financial Services',
+      referenceNo: 'NAGAD-55120',
+      receivedBy: 'Super Administrator',
+      remarks: '5 chargeable late days (16th–20th) × ৳50 = ৳250 fine',
+      status: 'Completed',
+      createdAt: `${prevYear}-${prevMonthStr}-20T10:00:00.000Z`,
+    },
+    {
+      paymentId: 'PAY-007',
+      obligationId: 'OBL-009',
+      studentId: 'MIE-S003',
+      batchId: 'BAT-001',
+      billingMonth: prevMonth,
+      billingYear: prevYear,
+      principalPaid: 2500,
+      finePaid: 0,
+      totalAmount: 2500,
+      paymentDate: `${prevYear}-${prevMonthStr}-15`,
+      paymentMethod: 'Cash',
+      receivedBy: 'Super Administrator',
+      status: 'Completed',
+      createdAt: `${prevYear}-${prevMonthStr}-15T07:30:00.000Z`,
+    },
+    {
+      paymentId: 'PAY-008',
+      obligationId: 'OBL-010',
+      studentId: 'MIE-S004',
+      batchId: 'BAT-002',
+      billingMonth: prevMonth,
+      billingYear: prevYear,
+      principalPaid: 500,
+      finePaid: 0,
+      totalAmount: 500,
+      paymentDate: `${prevYear}-${prevMonthStr}-12`,
+      paymentMethod: 'Cash',
+      receivedBy: 'Super Administrator',
+      remarks: 'Partial payment before 15th; balance remained unpaid',
+      status: 'Completed',
+      createdAt: `${prevYear}-${prevMonthStr}-12T08:00:00.000Z`,
+    },
+    {
+      paymentId: 'PAY-009',
+      obligationId: 'OBL-011',
+      studentId: 'MIE-S001',
+      batchId: 'BAT-001',
+      billingMonth: prev2Month,
+      billingYear: prev2Year,
+      principalPaid: 2500,
+      finePaid: 0,
+      totalAmount: 2500,
+      paymentDate: `${prev2Year}-${prev2MonthStr}-11`,
+      paymentMethod: 'Cash',
+      receivedBy: 'Super Administrator',
+      status: 'Completed',
+      createdAt: `${prev2Year}-${prev2MonthStr}-11T06:00:00.000Z`,
+    },
+    {
+      paymentId: 'PAY-010',
+      obligationId: 'OBL-012',
+      studentId: 'MIE-S002',
+      batchId: 'BAT-002',
+      billingMonth: prev2Month,
+      billingYear: prev2Year,
+      principalPaid: 1500,
+      finePaid: 0,
+      totalAmount: 1500,
+      paymentDate: `${prev2Year}-${prev2MonthStr}-14`,
+      paymentMethod: 'Cash',
+      receivedBy: 'Super Administrator',
+      status: 'Completed',
+      createdAt: `${prev2Year}-${prev2MonthStr}-14T06:00:00.000Z`,
+    },
+  ];
+
+  // Build authoritative 66:33:1 Revenue Allocations ONLY for eligible collected principal from revenue-sharing batches
+  const revenueAllocations: RevenueAllocation[] = [];
+  const charityLedger: CharityLedgerEntry[] = [];
+  let charityRunningBalance = 0;
+
+  payments.forEach((pay, idx) => {
+    const batch = batches.find((b) => b.batchId === pay.batchId);
+    if (!batch || !batch.revenueSharingEnabled || !batch.revenueTeacherId) return;
+    const dist = calculateRevenueDistribution(pay.principalPaid);
+    const allocId = `REV-${String(idx + 1).padStart(3, '0')}`;
+    const period = `${pay.billingYear}-${String(pay.billingMonth).padStart(2, '0')}`;
+    revenueAllocations.push({
+      allocationId: allocId,
+      paymentId: pay.paymentId,
+      studentId: pay.studentId,
+      batchId: batch.batchId,
+      teacherId: batch.revenueTeacherId,
+      allocationPeriod: period,
+      eligibleRevenue: dist.eligibleRevenue,
+      teacherPercent: dist.teacherPercent,
+      mentoriumPercent: dist.mentoriumPercent,
+      charityPercent: dist.charityPercent,
+      teacherShare: dist.teacherShare,
+      mentoriumShare: dist.mentoriumShare,
+      charityShare: dist.charityShare,
+      isReversal: false,
+      createdAt: pay.createdAt,
+    });
+
+    charityRunningBalance = Math.round((charityRunningBalance + dist.charityShare) * 100) / 100;
+    charityLedger.push({
+      charityId: `CHR-${String(charityLedger.length + 1).padStart(3, '0')}`,
+      entryType: 'ALLOCATION',
+      sourcePaymentId: pay.paymentId,
+      sourceAllocationId: allocId,
+      amount: dist.charityShare,
+      balanceAfter: charityRunningBalance,
+      purpose: `1% charity allocation from ${pay.paymentId} (${pay.studentId})`,
+      date: pay.paymentDate,
+      recordedBy: 'System Revenue Engine',
+      createdAt: pay.createdAt,
+    });
+  });
+
+  // Add one verified Charity disbursement entry
+  if (charityRunningBalance >= 100) {
+    charityRunningBalance = Math.round((charityRunningBalance - 100) * 100) / 100;
+    charityLedger.push({
+      charityId: `CHR-${String(charityLedger.length + 1).padStart(3, '0')}`,
+      entryType: 'DISBURSEMENT',
+      amount: -100,
+      balanceAfter: charityRunningBalance,
+      beneficiary: 'Student Textbook Assistance Grant (Demo)',
+      purpose: 'SSC Model Test workbook support for underprivileged learner',
+      date: `${currentYear}-${currentMonthStr}-18`,
+      recordedBy: 'Super Administrator',
+      createdAt: `${currentYear}-${currentMonthStr}-18T10:00:00.000Z`,
+    });
+  }
+
+  // Build Teacher Settlements from allocations
+  const curPeriod = `${currentYear}-${currentMonthStr}`;
+  const prevPeriod = `${prevYear}-${prevMonthStr}`;
+
+  const sumAlloc = (teacherId: string, period: string) =>
+    revenueAllocations
+      .filter((a) => a.teacherId === teacherId && a.allocationPeriod === period)
+      .reduce(
+        (acc, a) => ({
+          rev: acc.rev + a.eligibleRevenue,
+          share: acc.share + a.teacherShare,
+        }),
+        { rev: 0, share: 0 }
+      );
+
+  const t1Prev = sumAlloc('MIE-T001', prevPeriod);
+  const t1Cur = sumAlloc('MIE-T001', curPeriod);
+  const t2Cur = sumAlloc('MIE-T002', curPeriod);
+
+  const teacherSettlements: TeacherSettlement[] = [
+    {
+      settlementId: 'SET-001',
+      teacherId: 'MIE-T001',
+      period: prevPeriod,
+      batchIds: ['BAT-001'],
+      eligibleCollectedRevenue: t1Prev.rev,
+      teacherShare: t1Prev.share,
+      previousOutstanding: 0,
+      paidAmount: t1Prev.share,
+      currentPayable: 0,
+      settlementDate: `${prevYear}-${prevMonthStr}-28`,
+      paymentMethod: 'Bank Transfer',
+      referenceNo: 'STL-PREV-001',
+      status: 'Settled',
+      remarks: 'Previous month 66% cohort settlement completed',
+      processedBy: 'Super Administrator',
+      createdAt: `${prevYear}-${prevMonthStr}-28T11:00:00.000Z`,
+      updatedAt: `${prevYear}-${prevMonthStr}-28T11:00:00.000Z`,
+    },
+    {
+      settlementId: 'SET-002',
+      teacherId: 'MIE-T001',
+      period: curPeriod,
+      batchIds: ['BAT-001', 'BAT-003'],
+      eligibleCollectedRevenue: t1Cur.rev,
+      teacherShare: t1Cur.share,
+      previousOutstanding: 0,
+      paidAmount: 2000,
+      currentPayable: Math.max(0, t1Cur.share - 2000),
+      settlementDate: `${currentYear}-${currentMonthStr}-20`,
+      paymentMethod: 'Bank Transfer',
+      referenceNo: 'STL-CUR-001',
+      status: t1Cur.share > 2000 ? 'Partially Settled' : 'Settled',
+      remarks: 'Partial advance settlement paid',
+      processedBy: 'Super Administrator',
+      createdAt: `${currentYear}-${currentMonthStr}-20T10:00:00.000Z`,
+      updatedAt: isoNow,
+    },
+    {
+      settlementId: 'SET-003',
+      teacherId: 'MIE-T002',
+      period: curPeriod,
+      batchIds: ['BAT-002'],
+      eligibleCollectedRevenue: t2Cur.rev,
+      teacherShare: t2Cur.share,
+      previousOutstanding: 0,
+      paidAmount: 0,
+      currentPayable: t2Cur.share,
+      status: 'Pending',
+      remarks: 'Awaiting month-end settlement disbursement',
+      processedBy: 'Super Administrator',
+      createdAt: `${currentYear}-${currentMonthStr}-20T10:15:00.000Z`,
+      updatedAt: isoNow,
+    },
+  ];
+
+  const teacherSalaries: TeacherSalaryRecord[] = [
+    {
+      salaryId: 'SAL-001',
+      teacherId: 'MIE-T003',
+      period: prevPeriod,
+      baseSalary: 28000,
+      paidAmount: 28000,
+      outstandingAmount: 0,
+      paymentDate: `${prevYear}-${prevMonthStr}-29`,
+      status: 'Paid',
+      processedBy: 'Super Administrator',
+      createdAt: `${prevYear}-${prevMonthStr}-29T09:00:00.000Z`,
+    },
+    {
+      salaryId: 'SAL-002',
+      teacherId: 'MIE-T003',
+      period: curPeriod,
+      baseSalary: 28000,
+      paidAmount: 0,
+      outstandingAmount: 28000,
+      status: 'Pending',
+      processedBy: 'Super Administrator',
+      createdAt: `${currentYear}-${currentMonthStr}-01T09:00:00.000Z`,
+    },
+  ];
+
+  const paymentApplications: PaymentApplication[] = [
+    {
+      applicationId: 'APP-001',
+      studentId: 'MIE-S002',
+      obligationId: 'OBL-002',
+      billingMonth: currentMonth,
+      billingYear: currentYear,
+      submitted: true,
+      submissionDate: `${currentYear}-${currentMonthStr}-16`,
+      referenceNumber: 'MIE-APP-2026-001',
+      reason: 'Guardian medical travel; requested partial late fine exemption.',
+      reviewStatus: 'Approved',
+      reviewedBy: 'Super Administrator',
+      reviewDate: `${currentYear}-${currentMonthStr}-18`,
+      adminComments: 'Approved ৳100 partial exemption after reviewing written request.',
+      createdAt: `${currentYear}-${currentMonthStr}-16T06:00:00.000Z`,
+      updatedAt: `${currentYear}-${currentMonthStr}-18T08:00:00.000Z`,
+    },
+    {
+      applicationId: 'APP-002',
+      studentId: 'MIE-S004',
+      obligationId: 'OBL-004',
+      billingMonth: currentMonth,
+      billingYear: currentYear,
+      submitted: true,
+      submissionDate: `${currentYear}-${currentMonthStr}-17`,
+      referenceNumber: 'MIE-APP-2026-002',
+      reason: 'Salary disbursement delay at guardian workplace; requested extension.',
+      reviewStatus: 'Under Review',
+      adminComments: 'Pending administrative decision; fine remains provisional.',
+      createdAt: `${currentYear}-${currentMonthStr}-17T07:00:00.000Z`,
+      updatedAt: isoNow,
+    },
+    {
+      applicationId: 'APP-003',
+      studentId: 'MIE-S004',
+      obligationId: 'OBL-010',
+      billingMonth: prevMonth,
+      billingYear: prevYear,
+      submitted: true,
+      submissionDate: `${prevYear}-${prevMonthStr}-22`,
+      referenceNumber: 'MIE-APP-2026-000',
+      reason: 'Verbal delay request submitted after 7 days overdue.',
+      reviewStatus: 'Rejected',
+      reviewedBy: 'Super Administrator',
+      reviewDate: `${prevYear}-${prevMonthStr}-24`,
+      adminComments: 'Submitted past acceptable window without supporting note; fine applies.',
+      createdAt: `${prevYear}-${prevMonthStr}-22T07:00:00.000Z`,
+      updatedAt: `${prevYear}-${prevMonthStr}-24T07:00:00.000Z`,
+    },
+  ];
+
+  const fineExemptions: FineExemption[] = [
+    {
+      exemptionId: 'EXM-001',
+      studentId: 'MIE-S002',
+      obligationId: 'OBL-002',
+      applicationId: 'APP-001',
+      exemptionType: 'PARTIAL',
+      originalFineSnapshot: 200,
+      exemptionAmount: 100,
+      finalFineAfterExemption: 100,
+      approvedPeriod: `${currentYear}-${currentMonthStr}-16 to ${currentYear}-${currentMonthStr}-17`,
+      reason: 'Verified guardian medical emergency; 2 days exempted.',
+      approvedBy: 'Super Administrator',
+      approvedDate: `${currentYear}-${currentMonthStr}-18`,
+      status: 'Approved',
+      createdAt: `${currentYear}-${currentMonthStr}-18T08:05:00.000Z`,
+    },
+  ];
+
+  const lateFines: LateFineRecord[] = feeObligations
+    .filter((o) => o.originalFine > 0)
+    .map((o, idx) => ({
+      fineId: `FIN-${String(idx + 1).padStart(3, '0')}`,
+      studentId: o.studentId,
+      obligationId: o.obligationId,
+      billingPeriod: `${o.billingYear}-${String(o.billingMonth).padStart(2, '0')}`,
+      fineDate: evalDate,
+      dailyRate: 50,
+      chargeableDayCount: o.chargeableLateDays,
+      calculatedAmount: o.originalFine,
+      exemptedAmount: o.approvedExemption,
+      finalAmount: o.finalFine,
+      fineStatus: o.fineProvisional
+        ? 'Provisional'
+        : o.approvedExemption > 0 && o.finalFine === 0
+          ? 'Exempted'
+          : o.approvedExemption > 0
+            ? 'Partially Exempted'
+            : o.paidFine >= o.finalFine && o.finalFine > 0
+              ? 'Paid'
+              : 'Applicable',
+      calculationTimestamp: isoNow,
+      remarks: o.fineProvisional
+        ? 'Application under review — provisional fine retained until admin decision.'
+        : undefined,
+    }));
+
+  const financialLedger: FinancialLedgerEntry[] = [];
+  feeObligations.forEach((o, idx) => {
+    financialLedger.push({
+      ledgerId: `LDG-OBL-${String(idx + 1).padStart(3, '0')}`,
+      studentId: o.studentId,
+      obligationId: o.obligationId,
+      entryType: 'MONTHLY_FEE',
+      debit: o.netPrincipal,
+      credit: 0,
+      openingBalance: 0,
+      closingBalance: o.netPrincipal,
+      description: `Monthly fee obligation (${o.billingYear}-${String(o.billingMonth).padStart(2, '0')})`,
+      referenceId: o.obligationId,
+      actorId: 'System Billing Engine',
+      createdAt: o.createdAt,
+    });
+  });
+  payments.forEach((p, idx) => {
+    financialLedger.push({
+      ledgerId: `LDG-PAY-${String(idx + 1).padStart(3, '0')}`,
+      studentId: p.studentId,
+      obligationId: p.obligationId,
+      paymentId: p.paymentId,
+      entryType: 'PAYMENT',
+      debit: 0,
+      credit: p.totalAmount,
+      openingBalance: p.totalAmount,
+      closingBalance: 0,
+      description: `Payment received via ${p.paymentMethod} (Principal ৳${p.principalPaid}, Fine ৳${p.finePaid})`,
+      referenceId: p.paymentId,
+      actorId: p.receivedBy,
+      createdAt: p.createdAt,
+    });
+  });
+
+  // Opaque QR tokens (zero PII inside token value)
+  const qrTokens: QRToken[] = [
+    ...students.map((s, i) => ({
+      qrTokenId: `QRT-S00${i + 1}`,
+      tokenValue: `MIEQR-S${i + 1}-${crypto.createHash('sha256').update(`demo-seed-${s.studentId}`).digest('hex').slice(0, 12).toUpperCase()}`,
+      personId: s.studentId,
+      personType: 'STUDENT' as const,
+      status: 'Active' as const,
+      issuedAt: s.createdAt,
+      issuedBy: 'USR-SUPER-001',
+    })),
+    ...teachers.map((t, i) => ({
+      qrTokenId: `QRT-T00${i + 1}`,
+      tokenValue: `MIEQR-T${i + 1}-${crypto.createHash('sha256').update(`demo-seed-${t.teacherId}`).digest('hex').slice(0, 12).toUpperCase()}`,
+      personId: t.teacherId,
+      personType: 'TEACHER' as const,
+      status: 'Active' as const,
+      issuedAt: t.createdAt,
+      issuedBy: 'USR-SUPER-001',
+    })),
+    ...staff.map((st, i) => ({
+      qrTokenId: `QRT-ST00${i + 1}`,
+      tokenValue: `MIEQR-ST${i + 1}-${crypto.createHash('sha256').update(`demo-seed-${st.staffId}`).digest('hex').slice(0, 12).toUpperCase()}`,
+      personId: st.staffId,
+      personType: 'STAFF' as const,
+      status: 'Active' as const,
+      issuedAt: st.createdAt,
+      issuedBy: 'USR-SUPER-001',
+    })),
+  ];
+
+  // 7-day attendance sessions & events (including today)
+  const attendanceSessions: AttendanceSession[] = [];
+  const attendanceEvents: AttendanceEvent[] = [];
+
+  for (let d = 6; d >= 0; d--) {
+    const dateStr = daysAgoDhaka(d, now);
+    const presentCount = d === 0 ? 4 : d % 2 === 0 ? 5 : 4;
+    students.slice(0, presentCount).forEach((s, idx) => {
+      const attId = `ATT-${dateStr.replace(/-/g, '')}-${s.studentId}`;
+      const entryIso = `${dateStr}T02:0${idx}:00.000Z`; // 08:0x AM Asia/Dhaka
+      const isIncompleteToday = d === 0 && idx === presentCount - 1;
+      const exitIso = isIncompleteToday ? undefined : `${dateStr}T04:0${idx}:00.000Z`;
+      attendanceSessions.push({
+        attendanceId: attId,
+        personId: s.studentId,
+        personName: s.fullName,
+        personType: 'STUDENT',
+        batchId: s.batchIds[0],
+        date: dateStr,
+        entryTimestamp: entryIso,
+        exitTimestamp: exitIso,
+        durationMinutes: exitIso ? 120 : undefined,
+        status: isIncompleteToday ? 'Incomplete Session' : idx === 2 ? 'Late' : 'Present',
+        entryOperatorId: 'MIE-ST001',
+        exitOperatorId: exitIso ? 'MIE-ST001' : undefined,
+        qrTokenId: s.qrTokenId ?? 'QRT-S001',
+        createdAt: entryIso,
+        updatedAt: exitIso ?? entryIso,
+      });
+      attendanceEvents.push({
+        attendanceEventId: `AEV-${attId}-IN`,
+        attendanceId: attId,
+        personId: s.studentId,
+        personType: 'STUDENT',
+        qrTokenId: s.qrTokenId ?? 'QRT-S001',
+        eventType: 'ENTRY',
+        eventTimestamp: entryIso,
+        operatorId: 'MIE-ST001',
+        deviceReference: 'Reception Gate Tablet',
+        status: 'Recorded',
+        createdAt: entryIso,
+      });
+      if (exitIso) {
+        attendanceEvents.push({
+          attendanceEventId: `AEV-${attId}-OUT`,
+          attendanceId: attId,
+          personId: s.studentId,
+          personType: 'STUDENT',
+          qrTokenId: s.qrTokenId ?? 'QRT-S001',
+          eventType: 'EXIT',
+          eventTimestamp: exitIso,
+          operatorId: 'MIE-ST001',
+          deviceReference: 'Reception Gate Tablet',
+          status: 'Recorded',
+          createdAt: exitIso,
+        });
+      }
+    });
+  }
+
+  // Add today's teacher attendance
+  const tAttId = `ATT-${todayDhaka.replace(/-/g, '')}-MIE-T001`;
+  attendanceSessions.push({
+    attendanceId: tAttId,
+    personId: 'MIE-T001',
+    personName: teachers[0].fullName,
+    personType: 'TEACHER',
+    batchId: 'BAT-001',
+    date: todayDhaka,
+    entryTimestamp: `${todayDhaka}T01:50:00.000Z`,
+    status: 'Incomplete Session',
+    entryOperatorId: 'MIE-ST001',
+    qrTokenId: 'QRT-T001',
+    createdAt: `${todayDhaka}T01:50:00.000Z`,
+    updatedAt: `${todayDhaka}T01:50:00.000Z`,
+  });
+
+  const googleSyncLogs: GoogleSyncLog[] = [
+    {
+      syncLogId: 'SYN-001',
+      sourceRecordId: attendanceSessions[attendanceSessions.length - 1]?.attendanceId ?? 'ATT-001',
+      destination: 'TeacherAttendance',
+      operationType: 'CREATE',
+      status: 'Synced',
+      attemptCount: 1,
+      lastAttemptAt: isoNow,
+      payloadSummary: 'MIE-T001 ENTRY recorded',
+      createdAt: isoNow,
+    },
+    {
+      syncLogId: 'SYN-002',
+      sourceRecordId: `ATT-${todayDhaka.replace(/-/g, '')}-MIE-S001`,
+      destination: 'StudentAttendance',
+      operationType: 'UPDATE',
+      status: 'Synced',
+      attemptCount: 1,
+      lastAttemptAt: isoNow,
+      payloadSummary: 'MIE-S001 ENTRY/EXIT session synced',
+      createdAt: isoNow,
+    },
+    {
+      syncLogId: 'SYN-003',
+      sourceRecordId: `ATT-${todayDhaka.replace(/-/g, '')}-MIE-S004`,
+      destination: 'StudentAttendance',
+      operationType: 'CREATE',
+      status: 'Failed',
+      attemptCount: 2,
+      lastAttemptAt: isoNow,
+      errorCode: 'APPS_SCRIPT_NOT_DEPLOYED',
+      errorMessage: 'Awaiting institutional Google Apps Script deployment URL configuration.',
+      payloadSummary: 'MIE-S004 ENTRY queued for Google Sheets sync',
+      createdAt: isoNow,
+    },
+  ];
+
+  const auditLogs: AuditLog[] = [
+    {
+      auditId: 'AUD-001',
+      userId: 'USR-SUPER-001',
+      userName: 'Super Administrator',
+      userRole: 'SUPER_ADMIN',
+      actionType: 'EXEMPTION_APPROVED',
+      affectedEntity: 'FineExemption',
+      affectedRecordId: 'EXM-001',
+      previousValue: { finalFine: 200 },
+      updatedValue: { approvedExemption: 100, finalFine: 100 },
+      timestamp: `${currentYear}-${currentMonthStr}-18T08:05:00.000Z`,
+      requestId: 'req-seed-001',
+    },
+    {
+      auditId: 'AUD-002',
+      userId: 'USR-SUPER-001',
+      userName: 'Super Administrator',
+      userRole: 'SUPER_ADMIN',
+      actionType: 'PAYMENT_RECORDED',
+      affectedEntity: 'Payment',
+      affectedRecordId: 'PAY-002',
+      updatedValue: { studentId: 'MIE-S002', principalPaid: 1500, finePaid: 100 },
+      timestamp: `${currentYear}-${currentMonthStr}-19T08:40:00.000Z`,
+      requestId: 'req-seed-002',
+    },
+    {
+      auditId: 'AUD-003',
+      userId: 'USR-SUPER-001',
+      userName: 'Super Administrator',
+      userRole: 'SUPER_ADMIN',
+      actionType: 'SETTLEMENT_UPDATED',
+      affectedEntity: 'TeacherSettlement',
+      affectedRecordId: 'SET-002',
+      updatedValue: { teacherId: 'MIE-T001', paidAmount: 2000 },
+      timestamp: `${currentYear}-${currentMonthStr}-20T10:00:00.000Z`,
+      requestId: 'req-seed-003',
+    },
+  ];
+
+  return {
+    version: 1,
+    bootstrapped: false,
+    users: [],
+    students,
+    teachers,
+    staff,
+    courses,
+    subjects,
+    academicSessions,
+    batches,
+    enrollments,
+    teacherAssignments,
+    feeStructures,
+    discounts,
+    feeObligations,
+    payments,
+    financialLedger,
+    lateFines,
+    paymentApplications,
+    fineExemptions,
+    revenueAllocations,
+    teacherSettlements,
+    teacherSalaries,
+    charityLedger,
+    qrTokens,
+    attendanceSessions,
+    attendanceEvents,
+    googleSyncLogs,
+    idCounters: {
+      student: students.length,
+      teacher: teachers.length,
+      staff: staff.length,
+      payment: payments.length,
+      obligation: feeObligations.length,
+    },
+    auditLogs,
+    systemSettings: {
+      institutionNameEn: 'Mentorium: Institute of Excellence',
+      institutionNameBn: 'মেন্টোরিয়াম: ইনস্টিটিউট অফ এক্সিলেন্স',
+      currency: 'BDT',
+      currencySymbol: '৳',
+      timezone: 'Asia/Dhaka',
+      defaultLanguage: 'en',
+      paymentWindowStartDay: 5,
+      paymentWindowEndDay: 15,
+      lateFineStartDay: 16,
+      dailyLateFineBdt: 50,
+      revenueShareTeacherPct: 66,
+      revenueShareMentoriumPct: 33,
+      revenueShareCharityPct: 1,
+      googleSheetsConnected: false,
+      googleIntegrationMode: 'LOCAL_STORAGE_ADAPTER',
+      spreadsheetMaskedId: 'Not connected — deploy apps-script/ first',
+      demoMode: true,
+    },
+    backups: [],
+  };
+}
+
+class MmsRepository {
+  private db: MmsDatabaseSchema | null = null;
+  private writeQueue: Promise<void> = Promise.resolve();
+
+  private ensureDirs() {
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    if (!fs.existsSync(BACKUP_DIR)) fs.mkdirSync(BACKUP_DIR, { recursive: true });
+  }
+
+  public load(): MmsDatabaseSchema {
+    if (this.db) return this.db;
+    this.ensureDirs();
+    if (fs.existsSync(STORE_PATH)) {
+      try {
+        const raw = fs.readFileSync(STORE_PATH, 'utf8');
+        this.db = JSON.parse(raw) as MmsDatabaseSchema;
+        return this.db;
+      } catch {
+        // Fallback to fresh seed if store was corrupted
+      }
+    }
+    this.db = buildDemoSeed();
+    this.persistSync();
+    return this.db;
+  }
+
+  private persistSync() {
+    if (!this.db) return;
+    this.ensureDirs();
+    const tmpPath = `${STORE_PATH}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(this.db, null, 2), 'utf8');
+    fs.renameSync(tmpPath, STORE_PATH);
+  }
+
+  /**
+   * Serialized write lock (analogous to Apps Script LockService.getScriptLock())
+   * to prevent concurrent ID counter collisions, duplicate payments, and torn updates.
+   */
+  public async withWriteLock<T>(fn: (db: MmsDatabaseSchema) => T | Promise<T>): Promise<T> {
+    let release!: () => void;
+    const prev = this.writeQueue;
+    this.writeQueue = new Promise<void>((res) => {
+      release = res;
+    });
+    await prev;
+    try {
+      const db = this.load();
+      const result = await fn(db);
+      this.persistSync();
+      return result;
+    } finally {
+      release();
+    }
+  }
+
+  public createBackupFile(createdBy: string): BackupRecord {
+    this.ensureDirs();
+    const db = this.load();
+    const backupId = `BKP-${Date.now()}`;
+    const safeFileName = `mms-backup-${backupId}.json`;
+    const targetPath = path.resolve(BACKUP_DIR, safeFileName);
+    if (!targetPath.startsWith(BACKUP_DIR + path.sep)) {
+      throw new Error('Invalid backup path');
+    }
+    const payload = JSON.stringify(db, null, 2);
+    fs.writeFileSync(targetPath, payload, 'utf8');
+
+    // Verify integrity by re-parsing
+    const parsed = JSON.parse(fs.readFileSync(targetPath, 'utf8')) as MmsDatabaseSchema;
+    const totalRecords =
+      parsed.students.length +
+      parsed.teachers.length +
+      parsed.feeObligations.length +
+      parsed.payments.length +
+      parsed.attendanceSessions.length;
+
+    const record: BackupRecord = {
+      backupId,
+      timestamp: new Date().toISOString(),
+      source: 'MMS Primary Store (Local Adapter)',
+      fileName: safeFileName,
+      recordCount: totalRecords,
+      status: 'Verified',
+      verificationResult: `Verified JSON integrity (${parsed.students.length} students, ${parsed.payments.length} payments, ${parsed.financialLedger.length} ledger entries)`,
+      createdBy,
+    };
+    db.backups.unshift(record);
+    this.persistSync();
+    return record;
+  }
+
+  public restoreBackupFile(backupId: string, actor: string): { safetyBackupId: string; restoredBackupId: string } {
+    const db = this.load();
+    const target = db.backups.find((b) => b.backupId === backupId);
+    if (!target) {
+      throw new Error('Backup record not found');
+    }
+    const safeFileName = path.basename(target.fileName);
+    const targetPath = path.resolve(BACKUP_DIR, safeFileName);
+    if (!targetPath.startsWith(BACKUP_DIR + path.sep) || !fs.existsSync(targetPath)) {
+      throw new Error('Backup file unavailable');
+    }
+
+    // Never overwrite original workbook without retaining a recovery copy (Tech Arch §15.2)
+    const safety = this.createBackupFile(`${actor} (Pre-Restore Safety Copy)`);
+    const existingUsers = db.users;
+    const existingBootstrapped = db.bootstrapped;
+    const existingBackups = db.backups;
+
+    const restored = JSON.parse(fs.readFileSync(targetPath, 'utf8')) as MmsDatabaseSchema;
+    restored.users = existingUsers;
+    restored.bootstrapped = existingBootstrapped;
+    restored.backups = existingBackups;
+    this.db = restored;
+    this.persistSync();
+
+    return { safetyBackupId: safety.backupId, restoredBackupId: backupId };
+  }
+}
+
+export const mmsRepository = new MmsRepository();

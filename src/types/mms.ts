@@ -1,0 +1,693 @@
+export type UserRole = 'SUPER_ADMIN' | 'ADMIN' | 'ATTENDANCE_OPERATOR';
+
+export type Permission =
+  | 'dashboard.view'
+  | 'students.read'
+  | 'students.write'
+  | 'teachers.read'
+  | 'teachers.write'
+  | 'staff.read'
+  | 'staff.write'
+  | 'academics.read'
+  | 'academics.write'
+  | 'batches.private'
+  | 'finance.read'
+  | 'finance.write'
+  | 'payments.collect'
+  | 'payments.reverse'
+  | 'fines.manage'
+  | 'applications.review'
+  | 'exemptions.approve'
+  | 'revenue.manage'
+  | 'settlements.manage'
+  | 'charity.manage'
+  | 'attendance.scan'
+  | 'attendance.read'
+  | 'attendance.correct'
+  | 'communication.manage'
+  | 'reports.academic'
+  | 'reports.financial'
+  | 'reports.attendance'
+  | 'users.manage'
+  | 'roles.view'
+  | 'audit.read'
+  | 'sheets.manage'
+  | 'settings.manage'
+  | 'backups.manage';
+
+export interface ApiMeta {
+  requestId: string;
+  timestamp: string;
+  demoData?: boolean;
+}
+
+export interface ApiErrorDetail {
+  field?: string;
+  message: string;
+}
+
+export interface ApiResponse<T> {
+  success: boolean;
+  message: string;
+  data?: T;
+  error?: {
+    code:
+      | 'AUTH_REQUIRED'
+      | 'ACCESS_DENIED'
+      | 'VALIDATION_ERROR'
+      | 'RECORD_NOT_FOUND'
+      | 'DUPLICATE_RECORD'
+      | 'CONFLICT_ERROR'
+      | 'RATE_LIMITED'
+      | 'QUOTA_EXCEEDED'
+      | 'STORAGE_ERROR'
+      | 'INTERNAL_ERROR';
+    details?: ApiErrorDetail[];
+  };
+  meta: ApiMeta;
+}
+
+export interface UserRecord {
+  userId: string;
+  email: string;
+  fullName: string;
+  role: UserRole;
+  status: 'Active' | 'Inactive';
+  passwordHash: string;
+  passwordSalt: string;
+  preferredLanguage: 'en' | 'bn';
+  createdAt: string;
+  lastLoginAt?: string;
+}
+
+export type PublicUser = Omit<UserRecord, 'passwordHash' | 'passwordSalt'> & {
+  permissions: Permission[];
+};
+
+export type StudentStatus = 'Active' | 'Inactive' | 'Suspended' | 'Completed' | 'Withdrawn';
+
+export interface Student {
+  internalId: string;
+  studentId: string; // Permanent MIE-S001
+  fullName: string;
+  dateOfBirth: string;
+  gender?: 'Male' | 'Female' | 'Other';
+  bloodGroup?: string;
+  presentAddress: string;
+  permanentAddress?: string;
+  institution: string;
+  academicLevel: string;
+  currentClass: string;
+  sessionId: string;
+  academicGroup: 'Science' | 'Commerce' | 'Humanities' | 'General';
+  courseIds: string[];
+  subjectIds: string[];
+  batchIds: string[];
+  guardianName: string;
+  guardianRelationship: string;
+  guardianPhone: string;
+  guardianSecondaryPhone?: string;
+  guardianWhatsapp: string;
+  emergencyContact?: string;
+  admissionDate: string;
+  status: StudentStatus;
+  feeStructureId?: string;
+  monthlyFeeOverride?: number;
+  discountType?: 'NONE' | 'FIXED' | 'PERCENTAGE';
+  discountValue?: number;
+  waiverAmount?: number;
+  scholarshipInfo?: string;
+  remarks?: string;
+  qrTokenId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type CompensationCategory = 'FIXED_SALARY' | 'REVENUE_SHARING';
+
+export type TeacherStatus = 'Active' | 'Inactive' | 'Suspended' | 'Resigned' | 'Archived';
+
+export interface Teacher {
+  internalId: string;
+  teacherId: string; // Permanent MIE-T001
+  fullName: string;
+  dateOfBirth?: string;
+  phone: string;
+  whatsapp: string;
+  email?: string;
+  address?: string;
+  qualification: string;
+  specialization: string;
+  subjectIds: string[];
+  courseIds?: string[];
+  batchIds: string[];
+  joiningDate: string;
+  status: TeacherStatus;
+  compensationCategory: CompensationCategory;
+  fixedSalary: number;
+  revenueSharePercent: number; // Default 66 for revenue-sharing
+  mentoriumSharePercent: number; // Default 33
+  charitySharePercent: number; // Default 1
+  effectiveDate: string;
+  remarks?: string;
+  qrTokenId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type StaffStatus = 'Active' | 'Inactive' | 'Suspended' | 'Resigned';
+
+export interface StaffMember {
+  internalId: string;
+  staffId: string; // MIE-ST001
+  fullName: string;
+  phone: string;
+  designation: string;
+  joiningDate: string;
+  status: StaffStatus;
+  monthlySalary: number;
+  attendanceEligible: boolean;
+  qrTokenId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AcademicSession {
+  sessionId: string;
+  name: string;
+  startDate: string;
+  endDate: string;
+  isCurrent: boolean;
+  status: 'Active' | 'Closed';
+}
+
+export interface Course {
+  courseId: string;
+  name: string;
+  category: string;
+  academicLevel: string;
+  defaultFee: number;
+  subjectIds: string[];
+  teacherIds?: string[];
+  description?: string;
+  status: 'Active' | 'Inactive';
+  createdAt: string;
+}
+
+export interface Subject {
+  subjectId: string;
+  code: string;
+  name: string;
+  category: string;
+  academicLevels: string[];
+  courseIds: string[];
+  defaultSubjectFee: number;
+  status: 'Active' | 'Inactive';
+}
+
+export type BatchCategory =
+  | 'Regular Batch'
+  | 'Specialized Batch'
+  | 'Subject-Specific Batch'
+  | 'Examination Preparation Batch'
+  | 'Private Batch'
+  | 'Custom Batch';
+
+export type FeeType =
+  | 'FLAT_MONTHLY'
+  | 'PER_SUBJECT'
+  | 'BATCH_BASED'
+  | 'COURSE_BASED'
+  | 'CUSTOM'
+  | 'ONE_TIME';
+
+export interface Batch {
+  batchId: string;
+  name: string;
+  category: BatchCategory;
+  sessionId: string;
+  courseId: string;
+  className: string;
+  subjectIds: string[];
+  teacherIds: string[];
+  schedule: string;
+  startDate: string;
+  endDate?: string;
+  feeType: FeeType;
+  monthlyFee: number;
+  visibility: 'PUBLIC' | 'PRIVATE';
+  revenueSharingEnabled: boolean;
+  revenueTeacherId?: string;
+  status: 'Active' | 'Inactive' | 'Completed';
+  createdAt: string;
+}
+
+export interface Enrollment {
+  enrollmentId: string;
+  studentId: string;
+  batchId: string;
+  sessionId: string;
+  enrolledAt: string;
+  removedAt?: string;
+  transferredFromBatchId?: string;
+  status: 'Active' | 'Transferred' | 'Removed' | 'Completed';
+}
+
+export interface TeacherAssignment {
+  assignmentId: string;
+  teacherId: string;
+  batchId: string;
+  subjectId?: string;
+  revenueEligible: boolean;
+  teacherSharePercent: number; // Default 66
+  mentoriumSharePercent: number; // Default 33
+  charitySharePercent: number; // Default 1
+  effectiveDate: string;
+  status: 'Active' | 'Ended';
+}
+
+export interface FeeStructure {
+  feeStructureId: string;
+  name: string;
+  feeType: FeeType;
+  scope: 'STUDENT' | 'BATCH' | 'SUBJECT' | 'COURSE' | 'SESSION';
+  targetId?: string;
+  amount: number;
+  description?: string;
+  status: 'Active' | 'Inactive';
+  createdAt: string;
+}
+
+export interface DiscountRecord {
+  discountId: string;
+  studentId: string;
+  feeType: string;
+  discountType: 'FIXED' | 'PERCENTAGE' | 'FULL_WAIVER' | 'PARTIAL_WAIVER' | 'SCHOLARSHIP';
+  discountValue: number;
+  reason: string;
+  effectiveDate: string;
+  expiryDate?: string;
+  approvedBy: string;
+  createdAt: string;
+}
+
+export type PaymentStatus = 'Paid' | 'Partial' | 'Unpaid' | 'Overdue' | 'Waived' | 'Refunded';
+export type ApplicationStatus = 'Not Submitted' | 'Submitted' | 'Under Review' | 'Approved' | 'Rejected';
+export type FineExemptionStatus = 'Not Applicable' | 'Pending' | 'Approved' | 'Rejected';
+
+export interface FeeObligation {
+  obligationId: string;
+  studentId: string;
+  batchId?: string;
+  billingMonth: number; // 1-12
+  billingYear: number;
+  principalAmount: number;
+  discountAmount: number;
+  waiverAmount: number;
+  netPrincipal: number;
+  paidPrincipal: number;
+  paidFine: number;
+  outstandingPrincipal: number;
+  paymentWindowStart: string; // YYYY-MM-05
+  dueDate: string; // YYYY-MM-15
+  chargeableLateDays: number;
+  originalFine: number;
+  approvedExemption: number;
+  finalFine: number;
+  fineProvisional: boolean;
+  totalOutstanding: number;
+  paymentStatus: PaymentStatus;
+  applicationSubmitted: boolean;
+  applicationStatus: ApplicationStatus;
+  fineExemptionStatus: FineExemptionStatus;
+  principalCompletedDate?: string; // YYYY-MM-DD (Asia/Dhaka)
+  lastFineCalculatedDate?: string; // YYYY-MM-DD (Asia/Dhaka)
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type PaymentMethod = 'Cash' | 'Bank Transfer' | 'Mobile Financial Services' | 'Other';
+
+export interface Payment {
+  paymentId: string;
+  receiptNumber?: string;
+  idempotencyKey?: string;
+  obligationId: string;
+  studentId: string;
+  batchId?: string;
+  billingMonth: number;
+  billingYear: number;
+  principalPaid: number;
+  finePaid: number;
+  totalAmount: number;
+  paymentDate: string; // YYYY-MM-DD (Asia/Dhaka)
+  paymentMethod: PaymentMethod;
+  referenceNo?: string;
+  receivedBy: string;
+  remarks?: string;
+  status: 'Completed' | 'Reversed';
+  reversedByPaymentId?: string;
+  reversalReason?: string;
+  createdAt: string;
+}
+
+export interface FinancialLedgerEntry {
+  ledgerId: string;
+  studentId: string;
+  obligationId?: string;
+  paymentId?: string;
+  entryType:
+    | 'MONTHLY_FEE'
+    | 'DISCOUNT'
+    | 'WAIVER'
+    | 'PAYMENT'
+    | 'LATE_FINE'
+    | 'FINE_EXEMPTION'
+    | 'REFUND'
+    | 'REVERSAL'
+    | 'ADJUSTMENT';
+  debit: number;
+  credit: number;
+  openingBalance: number;
+  closingBalance: number;
+  description: string;
+  referenceId: string;
+  actorId: string;
+  createdAt: string;
+}
+
+export interface LateFineRecord {
+  fineId: string;
+  studentId: string;
+  obligationId: string;
+  billingPeriod: string; // YYYY-MM
+  fineDate: string; // YYYY-MM-DD (unique per obligationId + fineDate)
+  dailyRate: number; // 50
+  chargeableDayCount: number;
+  calculatedAmount: number;
+  exemptedAmount: number;
+  finalAmount: number;
+  fineStatus: 'Applicable' | 'Provisional' | 'Exempted' | 'Partially Exempted' | 'Paid' | 'Adjusted';
+  administrativeDecision?: string;
+  decisionTimestamp?: string;
+  administratorId?: string;
+  remarks?: string;
+  calculationTimestamp: string;
+}
+
+export interface PaymentApplication {
+  applicationId: string;
+  studentId: string;
+  obligationId: string;
+  billingMonth: number;
+  billingYear: number;
+  submitted: boolean;
+  submissionDate: string;
+  referenceNumber?: string;
+  documentName?: string;
+  reason: string;
+  reviewStatus: ApplicationStatus;
+  reviewedBy?: string;
+  reviewDate?: string;
+  adminComments?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FineExemption {
+  exemptionId: string;
+  studentId: string;
+  obligationId: string;
+  applicationId?: string;
+  exemptionType: 'FULL' | 'PARTIAL';
+  originalFineSnapshot: number;
+  exemptionAmount: number;
+  finalFineAfterExemption: number;
+  approvedPeriod?: string;
+  reason: string;
+  approvedBy: string;
+  approvedDate: string;
+  status: 'Approved' | 'Rejected' | 'Reversed';
+  reversedBy?: string;
+  reversalReason?: string;
+  createdAt: string;
+}
+
+export interface RevenueAllocation {
+  allocationId: string;
+  paymentId: string;
+  studentId: string;
+  enrollmentId?: string;
+  batchId: string;
+  subjectId?: string;
+  teacherId: string;
+  allocationPeriod: string; // YYYY-MM
+  eligibleRevenue: number;
+  teacherPercent: number; // 66
+  mentoriumPercent: number; // 33
+  charityPercent: number; // 1
+  teacherShare: number;
+  mentoriumShare: number;
+  charityShare: number;
+  isReversal: boolean;
+  reversesAllocationId?: string;
+  createdAt: string;
+}
+
+export type SettlementStatus = 'Pending' | 'Partially Settled' | 'Settled' | 'Adjusted' | 'Reversed';
+
+export interface TeacherSettlement {
+  settlementId: string;
+  receiptNumber?: string;
+  teacherId: string;
+  period: string; // YYYY-MM
+  batchIds: string[];
+  eligibleCollectedRevenue: number;
+  teacherShare: number;
+  previousOutstanding: number;
+  paidAmount: number;
+  lastPaymentAmount?: number;
+  currentPayable: number;
+  settlementDate?: string;
+  paymentMethod?: PaymentMethod;
+  referenceNo?: string;
+  status: SettlementStatus;
+  remarks?: string;
+  processedBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TeacherSalaryRecord {
+  salaryId: string;
+  receiptNumber?: string;
+  teacherId: string;
+  period: string; // YYYY-MM
+  baseSalary: number;
+  paidAmount: number;
+  lastPaymentAmount?: number;
+  outstandingAmount: number;
+  paymentDate?: string;
+  paymentMethod?: PaymentMethod;
+  referenceNo?: string;
+  status: 'Paid' | 'Partial' | 'Pending';
+  processedBy: string;
+  createdAt: string;
+}
+
+export interface CharityLedgerEntry {
+  charityId: string;
+  entryType: 'ALLOCATION' | 'DISBURSEMENT' | 'REVERSAL';
+  sourcePaymentId?: string;
+  sourceAllocationId?: string;
+  amount: number; // positive for allocation, negative for disbursement/reversal
+  balanceAfter: number;
+  beneficiary?: string;
+  purpose: string;
+  date: string;
+  recordedBy: string;
+  createdAt: string;
+}
+
+export interface QRToken {
+  qrTokenId: string;
+  tokenValue: string; // Opaque random token, zero PII
+  personId: string; // MIE-S001, MIE-T001, MIE-ST001
+  personType: 'STUDENT' | 'TEACHER' | 'STAFF';
+  status: 'Active' | 'Revoked';
+  issuedAt: string;
+  revokedAt?: string;
+  issuedBy: string;
+}
+
+export type AttendanceStatus =
+  | 'Present'
+  | 'Absent'
+  | 'Late'
+  | 'Left Early'
+  | 'Incomplete Session'
+  | 'Excused';
+
+export interface AttendanceSession {
+  attendanceId: string;
+  personId: string;
+  personName: string;
+  personType: 'STUDENT' | 'TEACHER' | 'STAFF';
+  batchId?: string;
+  date: string; // YYYY-MM-DD (Asia/Dhaka)
+  entryTimestamp?: string;
+  exitTimestamp?: string;
+  durationMinutes?: number;
+  status: AttendanceStatus;
+  entryOperatorId?: string;
+  exitOperatorId?: string;
+  qrTokenId: string;
+  correctionReason?: string;
+  correctedBy?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AttendanceEvent {
+  attendanceEventId: string;
+  attendanceId: string;
+  personId: string;
+  personType: 'STUDENT' | 'TEACHER' | 'STAFF';
+  qrTokenId: string;
+  eventType: 'ENTRY' | 'EXIT';
+  eventTimestamp: string;
+  operatorId: string;
+  deviceReference: string;
+  status: 'Recorded' | 'Corrected';
+  createdAt: string;
+}
+
+export type SyncStatus = 'Pending' | 'Processing' | 'Synced' | 'Failed' | 'Retry Scheduled';
+
+export interface GoogleSyncLog {
+  syncLogId: string;
+  sourceRecordId: string;
+  destination: 'StudentAttendance' | 'TeacherAttendance' | 'StaffAttendance' | 'AttendanceEvents' | 'FinancialLedger';
+  operationType: 'CREATE' | 'UPDATE';
+  status: SyncStatus;
+  attemptCount: number;
+  lastAttemptAt?: string;
+  errorCode?: string;
+  errorMessage?: string;
+  payloadSummary: string;
+  createdAt: string;
+}
+
+export interface AuditLog {
+  auditId: string;
+  userId: string;
+  userName: string;
+  userRole: UserRole;
+  actionType: string;
+  affectedEntity: string;
+  affectedRecordId: string;
+  previousValue?: unknown;
+  updatedValue?: unknown;
+  timestamp: string;
+  requestId: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface BackupRecord {
+  backupId: string;
+  timestamp: string;
+  source: string;
+  fileName: string;
+  recordCount: number;
+  status: 'Verified' | 'Created' | 'Failed';
+  verificationResult: string;
+  createdBy: string;
+}
+
+export interface SystemSettings {
+  institutionNameEn: string;
+  institutionNameBn: string;
+  currency: 'BDT';
+  currencySymbol: '৳';
+  timezone: 'Asia/Dhaka';
+  defaultLanguage: 'en' | 'bn';
+  paymentWindowStartDay: number; // 5
+  paymentWindowEndDay: number; // 15
+  lateFineStartDay: number; // 16
+  dailyLateFineBdt: number; // 50
+  revenueShareTeacherPct: number; // 66
+  revenueShareMentoriumPct: number; // 33
+  revenueShareCharityPct: number; // 1
+  googleSheetsConnected: boolean;
+  googleIntegrationMode: 'LOCAL_STORAGE_ADAPTER' | 'APPS_SCRIPT_HTML_SERVICE' | 'APPS_SCRIPT_WEB_APP';
+  spreadsheetMaskedId: string;
+  demoMode: boolean;
+}
+
+export interface DashboardSummary {
+  demoData: boolean;
+  currentDateDhaka: string;
+  kpis: {
+    totalStudents: number;
+    activeStudents: number;
+    newAdmissionsThisMonth: number;
+    monthlyCollection: number;
+    previousMonthCollection: number;
+    outstandingPrincipal: number;
+    studentsWithOutstanding: number;
+    todayPresentStudents: number;
+    todayAttendancePercent: number;
+    todayEntryEvents: number;
+    todayExitEvents: number;
+    totalTeachers: number;
+    totalStaff: number;
+    pendingFeeApplications: number;
+    pendingFineExemptions: number;
+    totalLateFines: number;
+    charityBalance: number;
+    teacherSettlementDue: number;
+  };
+  financialOverview: Array<{
+    month: string;
+    label: string;
+    collectedPrincipal: number;
+    outstandingPrincipal: number;
+    lateFineCollected: number;
+  }>;
+  revenueDistribution: {
+    eligibleRevenue: number;
+    teacherShare: number;
+    mentoriumShare: number;
+    charityShare: number;
+  };
+  attendanceOverview: {
+    presentToday: number;
+    absentToday: number;
+    lateToday: number;
+    incompleteSessions: number;
+    entryCount: number;
+    exitCount: number;
+    sevenDayTrend: Array<{
+      date: string;
+      label: string;
+      present: number;
+      absent: number;
+      rate: number;
+    }>;
+  };
+  recentActivities: Array<{
+    id: string;
+    type: string;
+    title: string;
+    entity: string;
+    actor: string;
+    timestamp: string;
+  }>;
+  pendingActions: Array<{
+    id: string;
+    category: 'applications' | 'exemptions' | 'obligations' | 'sync' | 'settlements';
+    count: number;
+    route: string;
+    severity: 'warning' | 'danger' | 'info';
+  }>;
+}

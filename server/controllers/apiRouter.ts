@@ -1,0 +1,974 @@
+import crypto from 'node:crypto';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import { z } from 'zod';
+import type { ApiResponse, Permission, PublicUser } from '../../src/types/mms';
+import { hasPermission, ROLE_PERMISSIONS } from '../../src/lib/businessRules';
+import { authService } from '../services/authService';
+import { mmsService } from '../services/mmsService';
+import { mmsRepository } from '../repositories/mmsRepository';
+
+interface AuthenticatedRequest extends Request {
+  user?: PublicUser;
+  token?: string;
+  requestId: string;
+}
+
+function sendOk<T>(req: AuthenticatedRequest, res: Response, message: string, data: T, status = 200) {
+  const demoMode = mmsRepository.load().systemSettings.demoMode;
+  const payload: ApiResponse<T> = {
+    success: true,
+    message,
+    data,
+    meta: {
+      requestId: req.requestId,
+      timestamp: new Date().toISOString(),
+      demoData: demoMode,
+    },
+  };
+  res.status(status).json(payload);
+}
+
+function sendErr(
+  req: AuthenticatedRequest,
+  res: Response,
+  status: number,
+  code: NonNullable<ApiResponse<never>['error']>['code'],
+  message: string,
+  details?: Array<{ field?: string; message: string }>
+) {
+  const payload: ApiResponse<never> = {
+    success: false,
+    message,
+    error: { code, details },
+    meta: {
+      requestId: req.requestId,
+      timestamp: new Date().toISOString(),
+    },
+  };
+  res.status(status).json(payload);
+}
+
+function handleError(req: AuthenticatedRequest, res: Response, err: unknown) {
+  if (err instanceof z.ZodError) {
+    return sendErr(
+      req,
+      res,
+      400,
+      'VALIDATION_ERROR',
+      'Validation failed. Please check the highlighted fields.',
+      err.issues.map((i) => ({ field: i.path.join('.'), message: i.message }))
+    );
+  }
+  const e = err as { status?: number; code?: NonNullable<ApiResponse<never>['error']>['code']; message?: string };
+  if (e && typeof e.status === 'number' && e.code) {
+    return sendErr(req, res, e.status, e.code, e.message || 'Request could not be completed.');
+  }
+  return sendErr(req, res, 500, 'INTERNAL_ERROR', 'Unable to process the request at this time.');
+}
+
+function requireAuth(req: Request, res: Response, next: NextFunction) {
+  const areq = req as AuthenticatedRequest;
+  const authHeader = req.headers.authorization;
+  const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
+  const user = authService.verifySession(token);
+  if (!user) {
+    return sendErr(areq, res, 401, 'AUTH_REQUIRED', 'Authentication required. Please sign in.');
+  }
+  areq.user = user;
+  areq.token = token;
+  next();
+}
+
+function requirePermission(permission: Permission) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const areq = req as AuthenticatedRequest;
+    if (!areq.user) {
+      return sendErr(areq, res, 401, 'AUTH_REQUIRED', 'Authentication required.');
+    }
+    if (!hasPermission(areq.user.role, permission)) {
+      return sendErr(
+        areq,
+        res,
+        403,
+        'ACCESS_DENIED',
+        `Your role (${areq.user.role}) does not have permission for this operation.`
+      );
+    }
+    next();
+  };
+}
+
+export function createApiRouter() {
+  const router = express.Router();
+
+  // Attach unique requestId to every API request
+  router.use((req, _res, next) => {
+    (req as AuthenticatedRequest).requestId = `req-${crypto.randomBytes(6).toString('hex')}`;
+    next();
+  });
+
+  // ======================= PUBLIC HEALTH & AUTH BOOTSTRAP =======================
+  router.get('/system/health', (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    sendOk(areq, res, 'MMS Backend operational', {
+      status: 'healthy',
+      timezone: 'Asia/Dhaka',
+      currency: 'BDT',
+      storageAdapter: mmsRepository.load().systemSettings.googleIntegrationMode,
+    });
+  });
+
+  router.get('/auth/bootstrap-status', (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    sendOk(areq, res, 'Bootstrap status retrieved', authService.getBootstrapStatus());
+  });
+
+  const bootstrapSchema = z.object({
+    fullName: z.string().min(2, 'Full name must be at least 2 characters').max(120),
+    email: z.string().email('Enter a valid email address'),
+    password: z.string().min(8, 'Password must be at least 8 characters').max(128),
+  });
+
+  router.post('/auth/bootstrap', async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = bootstrapSchema.parse(req.body);
+      const result = await authService.bootstrapSuperAdmin({
+        ...parsed,
+        requestId: areq.requestId,
+      });
+      sendOk(areq, res, 'Super Administrator account created and signed in.', result, 201);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  const loginSchema = z.object({
+    email: z.string().email('Valid email required'),
+    password: z.string().min(1, 'Password is required'),
+  });
+
+  router.post('/auth/login', async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = loginSchema.parse(req.body);
+      const result = await authService.login({
+        email: parsed.email,
+        password: parsed.password,
+        ip: req.ip || 'unknown',
+        requestId: areq.requestId,
+      });
+      sendOk(areq, res, 'Signed in successfully', result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/auth/logout', requireAuth, (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    authService.logout(areq.token);
+    sendOk(areq, res, 'Signed out successfully', { loggedOut: true });
+  });
+
+  router.get('/auth/me', requireAuth, (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    sendOk(areq, res, 'Authenticated user profile', { user: areq.user });
+  });
+
+  router.patch('/auth/language', requireAuth, async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const { language } = z.object({ language: z.enum(['en', 'bn']) }).parse(req.body);
+      const user = await authService.updateLanguage(areq.user!.userId, language);
+      sendOk(areq, res, 'Language preference saved', { user });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  // ======================= DASHBOARD =======================
+  router.get('/reports/dashboard', requireAuth, (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const summary = mmsService.getDashboard(areq.user!);
+      sendOk(areq, res, 'Dashboard data retrieved', summary);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  // ======================= STUDENTS =======================
+  router.get('/students', requireAuth, requirePermission('students.read'), (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    const list = mmsService.listStudents(areq.user!, {
+      search: String(req.query.search || ''),
+      className: String(req.query.className || 'ALL'),
+      batchId: String(req.query.batchId || 'ALL'),
+      status: String(req.query.status || 'ALL'),
+    });
+    sendOk(areq, res, 'Students listed', { students: list });
+  });
+
+  router.get('/students/:id', requireAuth, requirePermission('students.read'), (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const detail = mmsService.getStudentDetail(areq.user!, String(req.params.id));
+      sendOk(areq, res, 'Student profile retrieved', detail);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  const createStudentSchema = z.object({
+    fullName: z.string().min(2).max(120),
+    dateOfBirth: z.string().min(4),
+    gender: z.enum(['Male', 'Female', 'Other']).optional(),
+    bloodGroup: z.string().optional(),
+    presentAddress: z.string().min(2),
+    permanentAddress: z.string().optional(),
+    institution: z.string().min(2),
+    academicLevel: z.string().min(2),
+    currentClass: z.string().min(1),
+    sessionId: z.string().min(1),
+    academicGroup: z.enum(['Science', 'Commerce', 'Humanities', 'General']),
+    courseIds: z.array(z.string()).default([]),
+    subjectIds: z.array(z.string()).default([]),
+    batchIds: z.array(z.string()).default([]),
+    guardianName: z.string().min(2),
+    guardianRelationship: z.string().min(2),
+    guardianPhone: z.string().min(8).max(20),
+    guardianSecondaryPhone: z.string().optional(),
+    guardianWhatsapp: z.string().min(8).max(20),
+    emergencyContact: z.string().optional(),
+    admissionDate: z.string().min(8),
+    status: z.enum(['Active', 'Inactive', 'Suspended', 'Completed', 'Withdrawn']).default('Active'),
+    monthlyFeeOverride: z.coerce.number().min(0).optional(),
+    discountType: z.enum(['NONE', 'FIXED', 'PERCENTAGE']).default('NONE'),
+    discountValue: z.coerce.number().min(0).default(0),
+    waiverAmount: z.coerce.number().min(0).default(0),
+    scholarshipInfo: z.string().optional(),
+    remarks: z.string().optional(),
+  });
+
+  router.post('/students', requireAuth, requirePermission('students.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = createStudentSchema.parse(req.body);
+      const created = await mmsService.createStudent(areq.user!, parsed, areq.requestId);
+      sendOk(areq, res, `Student ${created.student.studentId} registered successfully.`, created, 201);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.patch('/students/:id', requireAuth, requirePermission('students.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const updated = await mmsService.updateStudent(areq.user!, String(req.params.id), req.body, areq.requestId);
+      sendOk(areq, res, 'Student profile updated', { student: updated });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.patch('/students/:id/status', requireAuth, requirePermission('students.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const { status } = z
+        .object({ status: z.enum(['Active', 'Inactive', 'Suspended', 'Completed', 'Withdrawn']) })
+        .parse(req.body);
+      const updated = await mmsService.updateStudentStatus(areq.user!, String(req.params.id), status, areq.requestId);
+      sendOk(areq, res, 'Student status updated', { student: updated });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  // ======================= TEACHERS & STAFF =======================
+  router.get('/teachers', requireAuth, requirePermission('teachers.read'), (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    sendOk(areq, res, 'Teachers and staff retrieved', mmsService.listTeachersAndStaff());
+  });
+
+  router.get('/teachers/:id', requireAuth, requirePermission('teachers.read'), (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const detail = mmsService.getTeacherDetail(areq.user!, String(req.params.id));
+      sendOk(areq, res, 'Teacher profile retrieved', detail);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  const createTeacherSchema = z.object({
+    fullName: z.string().min(2),
+    dateOfBirth: z.string().optional(),
+    phone: z.string().min(8),
+    whatsapp: z.string().min(8),
+    email: z.string().email().optional().or(z.literal('')),
+    address: z.string().optional(),
+    qualification: z.string().min(2),
+    specialization: z.string().min(2),
+    subjectIds: z.array(z.string()).default([]),
+    courseIds: z.array(z.string()).default([]),
+    batchIds: z.array(z.string()).default([]),
+    joiningDate: z.string().min(8),
+    status: z.enum(['Active', 'Inactive', 'Suspended', 'Resigned', 'Archived']).default('Active'),
+    compensationCategory: z.enum(['FIXED_SALARY', 'REVENUE_SHARING']),
+    fixedSalary: z.coerce.number().min(0).default(0),
+    revenueSharePercent: z.coerce.number().default(66),
+    mentoriumSharePercent: z.coerce.number().default(33),
+    charitySharePercent: z.coerce.number().default(1),
+    effectiveDate: z.string().min(8),
+    remarks: z.string().optional(),
+  });
+
+  const updateTeacherSchema = createTeacherSchema.partial();
+
+  router.post('/teachers', requireAuth, requirePermission('teachers.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = createTeacherSchema.parse(req.body);
+      const created = await mmsService.createTeacher(areq.user!, parsed, areq.requestId);
+      sendOk(areq, res, `Teacher ${created.teacher.teacherId} registered successfully.`, created, 201);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.patch('/teachers/:id', requireAuth, requirePermission('teachers.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = updateTeacherSchema.parse(req.body);
+      const updated = await mmsService.updateTeacher(areq.user!, String(req.params.id), parsed, areq.requestId);
+      sendOk(areq, res, 'Teacher profile updated successfully', { teacher: updated });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.patch('/teachers/:id/status', requireAuth, requirePermission('teachers.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const { status } = z
+        .object({ status: z.enum(['Active', 'Inactive', 'Suspended', 'Resigned', 'Archived']) })
+        .parse(req.body);
+      const updated = await mmsService.updateTeacherStatus(areq.user!, String(req.params.id), status, areq.requestId);
+      sendOk(areq, res, `Teacher ${updated.teacherId} status updated to ${updated.status}`, { teacher: updated });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  const createStaffSchema = z.object({
+    fullName: z.string().min(2),
+    phone: z.string().min(8),
+    designation: z.string().min(2),
+    joiningDate: z.string().min(8),
+    status: z.enum(['Active', 'Inactive', 'Suspended', 'Resigned']).default('Active'),
+    monthlySalary: z.coerce.number().min(0).default(0),
+    attendanceEligible: z.boolean().default(true),
+  });
+
+  router.post('/staff', requireAuth, requirePermission('staff.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = createStaffSchema.parse(req.body);
+      const created = await mmsService.createStaff(areq.user!, parsed, areq.requestId);
+      sendOk(areq, res, `Staff ${created.staff.staffId} registered successfully.`, created, 201);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.patch('/staff/:id/status', requireAuth, requirePermission('staff.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const { status } = z
+        .object({ status: z.enum(['Active', 'Inactive', 'Suspended', 'Resigned']) })
+        .parse(req.body);
+      const updated = await mmsService.updateStaffStatus(areq.user!, String(req.params.id), status, areq.requestId);
+      sendOk(areq, res, `Staff ${updated.staffId} status updated to ${updated.status}`, { staff: updated });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/teachers/salary-payment', requireAuth, requirePermission('finance.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z.object({
+        teacherId: z.string().min(1),
+        period: z.string().regex(/^\d{4}-\d{2}$/),
+        amount: z.coerce.number().positive(),
+        paymentMethod: z.enum(['Cash', 'Bank Transfer', 'Mobile Financial Services', 'Other']).optional(),
+        referenceNo: z.string().optional(),
+      }).parse(req.body);
+      const record = await mmsService.recordTeacherSalaryPayment(areq.user!, parsed, areq.requestId);
+      sendOk(areq, res, `Teacher salary payment recorded (${record.receiptNumber}).`, { salary: record });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  // ======================= ACADEMICS =======================
+  router.get('/academics', requireAuth, requirePermission('academics.read'), (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    sendOk(areq, res, 'Academic structures retrieved', mmsService.getAcademics(areq.user!));
+  });
+
+  const courseSchema = z.object({
+    name: z.string().min(2),
+    category: z.string().min(2),
+    academicLevel: z.string().min(2),
+    defaultFee: z.coerce.number().min(0),
+    subjectIds: z.array(z.string()).default([]),
+    teacherIds: z.array(z.string()).default([]),
+    description: z.string().optional(),
+    status: z.enum(['Active', 'Inactive']).default('Active'),
+  });
+
+  router.post('/courses', requireAuth, requirePermission('academics.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = courseSchema.parse(req.body);
+      const course = await mmsService.createCourse(areq.user!, parsed, areq.requestId);
+      sendOk(areq, res, 'Course created successfully', { course }, 201);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.patch('/courses/:id', requireAuth, requirePermission('academics.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = courseSchema.partial().parse(req.body);
+      const course = await mmsService.updateCourse(areq.user!, String(req.params.id), parsed, areq.requestId);
+      sendOk(areq, res, 'Course updated successfully', { course });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.delete('/courses/:id', requireAuth, requirePermission('academics.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const result = await mmsService.deleteCourse(areq.user!, String(req.params.id), areq.requestId);
+      sendOk(areq, res, 'Course deleted successfully', result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/courses/:id/teachers', requireAuth, requirePermission('academics.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const { teacherId } = z.object({ teacherId: z.string().min(1) }).parse(req.body);
+      const course = await mmsService.assignTeacherToCourse(
+        areq.user!,
+        String(req.params.id),
+        teacherId,
+        areq.requestId
+      );
+      sendOk(areq, res, 'Teacher assigned to course', { course });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.delete('/courses/:id/teachers/:teacherId', requireAuth, requirePermission('academics.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const course = await mmsService.removeTeacherFromCourse(
+        areq.user!,
+        String(req.params.id),
+        String(req.params.teacherId),
+        areq.requestId
+      );
+      sendOk(areq, res, 'Teacher removed from course', { course });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/subjects', requireAuth, requirePermission('academics.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z.object({
+        code: z.string().min(2).max(12),
+        name: z.string().min(2),
+        category: z.string().min(2),
+        academicLevels: z.array(z.string()).default(['Class 9-10']),
+        courseIds: z.array(z.string()).default([]),
+        defaultSubjectFee: z.coerce.number().min(0).default(800),
+        status: z.enum(['Active', 'Inactive']).default('Active'),
+      }).parse(req.body);
+      const subject = await mmsService.createSubject(areq.user!, parsed, areq.requestId);
+      sendOk(areq, res, 'Subject created successfully', { subject }, 201);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  const batchSchema = z.object({
+    name: z.string().min(2),
+    category: z.enum([
+      'Regular Batch',
+      'Specialized Batch',
+      'Subject-Specific Batch',
+      'Examination Preparation Batch',
+      'Private Batch',
+      'Custom Batch',
+    ]),
+    sessionId: z.string().default('SES-2026'),
+    courseId: z.string().default(''),
+    className: z.string().min(1),
+    subjectIds: z.array(z.string()).default([]),
+    teacherIds: z.array(z.string()).default([]),
+    schedule: z.string().min(2),
+    startDate: z.string().min(8),
+    endDate: z.string().optional(),
+    feeType: z.enum(['FLAT_MONTHLY', 'PER_SUBJECT', 'BATCH_BASED', 'COURSE_BASED', 'CUSTOM', 'ONE_TIME']).default('BATCH_BASED'),
+    monthlyFee: z.coerce.number().min(0),
+    visibility: z.enum(['PUBLIC', 'PRIVATE']).default('PUBLIC'),
+    revenueSharingEnabled: z.boolean().default(false),
+    revenueTeacherId: z.string().optional(),
+    status: z.enum(['Active', 'Inactive', 'Completed']).default('Active'),
+  });
+
+  router.post('/batches', requireAuth, requirePermission('academics.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = batchSchema.parse(req.body);
+      const batch = await mmsService.createBatch(areq.user!, parsed, areq.requestId);
+      sendOk(areq, res, 'Batch created successfully', { batch }, 201);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.patch('/batches/:id', requireAuth, requirePermission('academics.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = batchSchema.partial().parse(req.body);
+      const batch = await mmsService.updateBatch(areq.user!, String(req.params.id), parsed, areq.requestId);
+      sendOk(areq, res, 'Batch updated successfully', { batch });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.delete('/batches/:id', requireAuth, requirePermission('academics.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const result = await mmsService.deleteBatch(areq.user!, String(req.params.id), areq.requestId);
+      sendOk(areq, res, 'Batch deleted successfully', result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/batches/:id/teachers', requireAuth, requirePermission('academics.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z.object({
+        teacherId: z.string().min(1),
+        setAsRevenueTeacher: z.boolean().optional().default(false),
+      }).parse(req.body);
+      const batch = await mmsService.assignTeacherToBatch(
+        areq.user!,
+        String(req.params.id),
+        parsed.teacherId,
+        parsed.setAsRevenueTeacher,
+        areq.requestId
+      );
+      sendOk(areq, res, 'Teacher assigned to batch', { batch });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.delete('/batches/:id/teachers/:teacherId', requireAuth, requirePermission('academics.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const batch = await mmsService.removeTeacherFromBatch(
+        areq.user!,
+        String(req.params.id),
+        String(req.params.teacherId),
+        areq.requestId
+      );
+      sendOk(areq, res, 'Teacher removed from batch', { batch });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/enrollments', requireAuth, requirePermission('academics.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z.object({
+        studentId: z.string().min(1),
+        batchId: z.string().min(1),
+        transferFromBatchId: z.string().optional(),
+      }).parse(req.body);
+      const enrollment = await mmsService.assignStudentToBatch(areq.user!, parsed, areq.requestId);
+      sendOk(areq, res, 'Student batch enrollment updated', { enrollment }, 201);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  // ======================= FINANCE & FEES =======================
+  router.get('/finance/overview', requireAuth, requirePermission('finance.read'), (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    sendOk(areq, res, 'Financial records retrieved', mmsService.getFinanceOverview());
+  });
+
+  const feeStructureSchema = z.object({
+    name: z.string().min(2),
+    feeType: z.enum(['FLAT_MONTHLY', 'PER_SUBJECT', 'BATCH_BASED', 'COURSE_BASED', 'CUSTOM', 'ONE_TIME']),
+    scope: z.enum(['STUDENT', 'BATCH', 'SUBJECT', 'COURSE', 'SESSION']),
+    targetId: z.string().optional(),
+    amount: z.coerce.number().min(0),
+    description: z.string().optional(),
+    status: z.enum(['Active', 'Inactive']).default('Active'),
+  });
+
+  router.post('/fee-structures', requireAuth, requirePermission('finance.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = feeStructureSchema.parse(req.body);
+      const created = await mmsService.createFeeStructure(areq.user!, parsed, areq.requestId);
+      sendOk(areq, res, 'Fee structure created', { feeStructure: created }, 201);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.patch('/fee-structures/:id', requireAuth, requirePermission('finance.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = feeStructureSchema.partial().parse(req.body);
+      const updated = await mmsService.updateFeeStructure(areq.user!, String(req.params.id), parsed, areq.requestId);
+      sendOk(areq, res, 'Fee structure updated successfully', { feeStructure: updated });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.delete('/fee-structures/:id', requireAuth, requirePermission('finance.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const result = await mmsService.deleteFeeStructure(areq.user!, String(req.params.id), areq.requestId);
+      sendOk(areq, res, 'Fee structure deleted successfully', result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.patch('/obligations/:id', requireAuth, requirePermission('finance.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z.object({
+        principalAmount: z.coerce.number().min(0),
+        discountAmount: z.coerce.number().min(0).default(0),
+        waiverAmount: z.coerce.number().min(0).default(0),
+        reason: z.string().min(3, 'Please provide a brief adjustment reason'),
+      }).parse(req.body);
+      const updated = await mmsService.updateFeeObligation(areq.user!, String(req.params.id), parsed, areq.requestId);
+      sendOk(areq, res, `Fee obligation ${updated.obligationId} updated successfully`, { obligation: updated });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/monthly-fees/generate', requireAuth, requirePermission('finance.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z.object({
+        billingMonth: z.coerce.number().int().min(1).max(12),
+        billingYear: z.coerce.number().int().min(2024).max(2035),
+      }).parse(req.body);
+      const result = await mmsService.generateMonthlyObligations(areq.user!, parsed, areq.requestId);
+      sendOk(areq, res, `Generated ${result.createdCount} obligations (${result.skippedCount} existing skipped).`, result, 201);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/payments', requireAuth, requirePermission('payments.collect'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z.object({
+        obligationId: z.string().min(1),
+        principalPaid: z.coerce.number().min(0),
+        finePaid: z.coerce.number().min(0).default(0),
+        paymentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        paymentMethod: z.enum(['Cash', 'Bank Transfer', 'Mobile Financial Services', 'Other']),
+        referenceNo: z.string().optional(),
+        remarks: z.string().optional(),
+        idempotencyKey: z.string().optional(),
+      }).parse(req.body);
+      const result = await mmsService.recordPayment(areq.user!, parsed, areq.requestId);
+      sendOk(areq, res, `Payment ${result.payment.paymentId} recorded successfully.`, result, 201);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/payments/:id/reverse', requireAuth, requirePermission('payments.reverse'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const { reason } = z.object({ reason: z.string().min(3) }).parse(req.body);
+      const result = await mmsService.reversePayment(areq.user!, String(req.params.id), reason, areq.requestId);
+      sendOk(areq, res, 'Payment reversed with traceable audit entries.', result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/late-fines/calculate', requireAuth, requirePermission('fines.manage'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z.object({ evaluationDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).parse(req.body || {});
+      const result = await mmsService.recalculateDailyFines(areq.user!, parsed.evaluationDate, areq.requestId);
+      sendOk(areq, res, `Daily fines evaluated (${result.newFineEntries} new, ${result.duplicatesPrevented} duplicate entries prevented).`, result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/payment-applications', requireAuth, requirePermission('applications.review'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z.object({
+        obligationId: z.string().min(1),
+        referenceNumber: z.string().optional(),
+        reason: z.string().min(3),
+        submissionDate: z.string().optional(),
+      }).parse(req.body);
+      const result = await mmsService.submitPaymentApplication(areq.user!, parsed, areq.requestId);
+      sendOk(areq, res, 'Delay application recorded. Fine remains provisional until approved.', result, 201);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.patch('/payment-applications/:id', requireAuth, requirePermission('applications.review'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z.object({
+        reviewStatus: z.enum(['Not Submitted', 'Submitted', 'Under Review', 'Approved', 'Rejected']),
+        adminComments: z.string().optional(),
+      }).parse(req.body);
+      const result = await mmsService.reviewPaymentApplication(areq.user!, String(req.params.id), parsed, areq.requestId);
+      sendOk(areq, res, 'Application status updated.', result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/fine-exemptions', requireAuth, requirePermission('exemptions.approve'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z.object({
+        obligationId: z.string().min(1),
+        applicationId: z.string().optional(),
+        decision: z.enum(['APPROVE_FULL', 'APPROVE_PARTIAL', 'REJECT']),
+        exemptionAmount: z.coerce.number().min(0).optional(),
+        approvedPeriod: z.string().optional(),
+        reason: z.string().min(3),
+      }).parse(req.body);
+      const result = await mmsService.decideFineExemption(areq.user!, parsed, areq.requestId);
+      sendOk(areq, res, 'Fine exemption decision recorded and audited.', result, 201);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/settlements/:id/pay', requireAuth, requirePermission('settlements.manage'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z.object({
+        amount: z.coerce.number().positive(),
+        paymentMethod: z.enum(['Cash', 'Bank Transfer', 'Mobile Financial Services', 'Other']),
+        referenceNo: z.string().optional(),
+        remarks: z.string().optional(),
+      }).parse(req.body);
+      const result = await mmsService.payTeacherSettlement(areq.user!, String(req.params.id), parsed, areq.requestId);
+      sendOk(areq, res, 'Teacher settlement disbursement recorded.', { settlement: result });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/charity/disburse', requireAuth, requirePermission('charity.manage'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z.object({
+        amount: z.coerce.number().positive(),
+        beneficiary: z.string().min(2),
+        purpose: z.string().min(3),
+        date: z.string().optional(),
+      }).parse(req.body);
+      const entry = await mmsService.recordCharityDisbursement(areq.user!, parsed, areq.requestId);
+      sendOk(areq, res, 'Charity disbursement recorded.', { entry }, 201);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  // ======================= QR ATTENDANCE =======================
+  router.get('/attendance', requireAuth, requirePermission('attendance.read'), (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    const date = typeof req.query.date === 'string' && req.query.date ? req.query.date : undefined;
+    sendOk(areq, res, 'Attendance records retrieved', mmsService.getAttendanceData(date));
+  });
+
+  router.post('/attendance/scan', requireAuth, requirePermission('attendance.scan'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z.object({
+        tokenValue: z.string().min(4),
+        eventType: z.enum(['ENTRY', 'EXIT']),
+        deviceReference: z.string().optional(),
+      }).parse(req.body);
+      const result = await mmsService.scanQrAttendance(areq.user!, parsed, areq.requestId);
+      sendOk(
+        areq,
+        res,
+        `${parsed.eventType} recorded for ${result.session.personName} (${result.session.personId}).`,
+        result,
+        201
+      );
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/qr/:personId/regenerate', requireAuth, requirePermission('students.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const { personType } = z.object({ personType: z.enum(['STUDENT', 'TEACHER', 'STAFF']) }).parse(req.body);
+      const token = await mmsService.regenerateQrToken(areq.user!, String(req.params.personId), personType, areq.requestId);
+      sendOk(areq, res, 'Previous QR token revoked and new opaque token issued.', { qrToken: token });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.patch('/attendance/:id', requireAuth, requirePermission('attendance.correct'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z.object({
+        status: z.enum(['Present', 'Absent', 'Late', 'Left Early', 'Incomplete Session', 'Excused']),
+        exitTimestamp: z.string().optional(),
+        correctionReason: z.string().min(3),
+      }).parse(req.body);
+      const updated = await mmsService.correctAttendanceSession(areq.user!, String(req.params.id), parsed, areq.requestId);
+      sendOk(areq, res, 'Attendance session corrected and logged.', { session: updated });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  // ======================= GOOGLE SHEETS INTEGRATION =======================
+  router.get('/integrations/google/status', requireAuth, requirePermission('sheets.manage'), (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    sendOk(areq, res, 'Google Sheets sync status retrieved', mmsService.getGoogleSyncStatus());
+  });
+
+  router.post('/integrations/google/retry', requireAuth, requirePermission('sheets.manage'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const { syncLogId } = z.object({ syncLogId: z.string().optional() }).parse(req.body || {});
+      const result = await mmsService.retryGoogleSync(areq.user!, syncLogId, areq.requestId);
+      sendOk(areq, res, 'Sync retry processed', result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  // ======================= SYSTEM, USERS, ROLES, AUDIT, BACKUPS =======================
+  router.get('/system/users', requireAuth, requirePermission('users.manage'), (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    sendOk(areq, res, 'System users retrieved', { users: authService.listUsers() });
+  });
+
+  router.post('/system/users', requireAuth, requirePermission('users.manage'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z.object({
+        fullName: z.string().min(2),
+        email: z.string().email(),
+        password: z.string().min(8),
+        role: z.enum(['SUPER_ADMIN', 'ADMIN', 'ATTENDANCE_OPERATOR']),
+      }).parse(req.body);
+      const user = await authService.createUser(areq.user!, parsed, areq.requestId);
+      sendOk(areq, res, 'User account created', { user }, 201);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.patch('/system/users/:id/status', requireAuth, requirePermission('users.manage'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const { status } = z.object({ status: z.enum(['Active', 'Inactive']) }).parse(req.body);
+      const user = await authService.toggleUserStatus(areq.user!, String(req.params.id), status, areq.requestId);
+      sendOk(areq, res, 'User account status updated', { user });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.get('/system/roles', requireAuth, requirePermission('roles.view'), (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    sendOk(areq, res, 'Role permission matrix retrieved', { roles: ROLE_PERMISSIONS });
+  });
+
+  router.get('/system/overview', requireAuth, requirePermission('audit.read'), (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    sendOk(areq, res, 'System overview retrieved', mmsService.getSettingsAndSystem());
+  });
+
+  router.patch('/system/settings', requireAuth, requirePermission('settings.manage'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z.object({
+        institutionNameEn: z.string().min(2).optional(),
+        institutionNameBn: z.string().min(2).optional(),
+        defaultLanguage: z.enum(['en', 'bn']).optional(),
+        dailyLateFineBdt: z.coerce.number().min(0).optional(),
+        googleIntegrationMode: z.enum(['LOCAL_STORAGE_ADAPTER', 'APPS_SCRIPT_HTML_SERVICE', 'APPS_SCRIPT_WEB_APP']).optional(),
+        demoMode: z.boolean().optional(),
+      }).parse(req.body);
+      const updated = await mmsService.updateSettings(areq.user!, parsed, areq.requestId);
+      sendOk(areq, res, 'System settings updated', { settings: updated });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/system/backups', requireAuth, requirePermission('backups.manage'), (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const backup = mmsService.createBackup(areq.user!, areq.requestId);
+      sendOk(areq, res, 'Verified backup snapshot created.', { backup }, 201);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/system/backups/:id/restore', requireAuth, requirePermission('backups.manage'), (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const result = mmsService.restoreBackup(areq.user!, String(req.params.id), areq.requestId);
+      sendOk(areq, res, 'Backup restored safely (pre-restore safety copy retained).', result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  return router;
+}

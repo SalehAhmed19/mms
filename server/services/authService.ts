@@ -1,0 +1,356 @@
+import crypto from 'node:crypto';
+import type { PublicUser, UserRecord, UserRole } from '../../src/types/mms';
+import { ROLE_PERMISSIONS } from '../../src/lib/businessRules';
+import { mmsRepository } from '../repositories/mmsRepository';
+
+interface SessionRecord {
+  token: string;
+  userId: string;
+  role: UserRole;
+  createdAt: number;
+  expiresAt: number;
+}
+
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
+const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+const RATE_LIMIT_MAX_ATTEMPTS = 12;
+
+const sessions = new Map<string, SessionRecord>();
+const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+
+export function hashPassword(password: string, existingSalt?: string): { hash: string; salt: string } {
+  const salt = existingSalt ?? crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+  return { hash, salt };
+}
+
+export function verifyPassword(password: string, storedHash: string, salt: string): boolean {
+  const derived = crypto.scryptSync(password, salt, 64);
+  const expected = Buffer.from(storedHash, 'hex');
+  if (derived.length !== expected.length) return false;
+  return crypto.timingSafeEqual(derived, expected);
+}
+
+export function toPublicUser(u: UserRecord): PublicUser {
+  return {
+    userId: u.userId,
+    email: u.email,
+    fullName: u.fullName,
+    role: u.role,
+    status: u.status,
+    preferredLanguage: u.preferredLanguage,
+    createdAt: u.createdAt,
+    lastLoginAt: u.lastLoginAt,
+    permissions: ROLE_PERMISSIONS[u.role] ?? [],
+  };
+}
+
+function issueSession(user: UserRecord): { token: string; expiresAt: string } {
+  const token = crypto.randomBytes(32).toString('hex');
+  const now = Date.now();
+  const expiresAt = now + SESSION_TTL_MS;
+  sessions.set(token, {
+    token,
+    userId: user.userId,
+    role: user.role,
+    createdAt: now,
+    expiresAt,
+  });
+  return { token, expiresAt: new Date(expiresAt).toISOString() };
+}
+
+export const authService = {
+  /**
+   * Synchronize optional env-configured MMS_ADMIN_PASSWORD if present.
+   * Never creates hardcoded fallback passwords or plaintext credential files.
+   */
+  async ensureEnvAdminSync(): Promise<void> {
+    const envPass = process.env.MMS_ADMIN_PASSWORD?.trim();
+    if (!envPass) return;
+
+    await mmsRepository.withWriteLock((db) => {
+      const { hash, salt } = hashPassword(envPass);
+      const existing = db.users.find((u) => u.role === 'SUPER_ADMIN');
+      if (existing) {
+        existing.passwordHash = hash;
+        existing.passwordSalt = salt;
+        existing.status = 'Active';
+      } else {
+        db.users.push({
+          userId: 'USR-SUPER-001',
+          email: 'admin@mentorium.edu.bd',
+          fullName: 'Super Administrator',
+          role: 'SUPER_ADMIN',
+          status: 'Active',
+          passwordHash: hash,
+          passwordSalt: salt,
+          preferredLanguage: 'en',
+          createdAt: new Date().toISOString(),
+        });
+      }
+      db.bootstrapped = true;
+    });
+  },
+
+  getBootstrapStatus(): { needsSetup: boolean; envConfigured: boolean } {
+    const envConfigured = Boolean(process.env.MMS_ADMIN_PASSWORD?.trim());
+    const db = mmsRepository.load();
+    const hasSuperAdmin = db.users.some((u) => u.role === 'SUPER_ADMIN');
+    return {
+      needsSetup: !envConfigured && !hasSuperAdmin,
+      envConfigured,
+    };
+  },
+
+  /**
+   * One-time atomic first-run Super Admin setup/claim.
+   * Locks permanently once a Super Admin exists or MMS_ADMIN_PASSWORD is set.
+   */
+  async bootstrapSuperAdmin(params: {
+    fullName: string;
+    email: string;
+    password: string;
+    requestId: string;
+  }): Promise<{ user: PublicUser; token: string; expiresAt: string }> {
+    if (process.env.MMS_ADMIN_PASSWORD?.trim()) {
+      throw Object.assign(new Error('Super Administrator is configured via environment variables.'), {
+        code: 'CONFLICT_ERROR',
+        status: 409,
+      });
+    }
+
+    return mmsRepository.withWriteLock((db) => {
+      if (db.users.some((u) => u.role === 'SUPER_ADMIN')) {
+        throw Object.assign(new Error('Initial Super Administrator setup has already been completed.'), {
+          code: 'CONFLICT_ERROR',
+          status: 409,
+        });
+      }
+
+      const normalizedEmail = params.email.trim().toLowerCase();
+      const { hash, salt } = hashPassword(params.password);
+      const nowIso = new Date().toISOString();
+
+      const superAdmin: UserRecord = {
+        userId: 'USR-SUPER-001',
+        email: normalizedEmail,
+        fullName: params.fullName.trim(),
+        role: 'SUPER_ADMIN',
+        status: 'Active',
+        passwordHash: hash,
+        passwordSalt: salt,
+        preferredLanguage: 'en',
+        createdAt: nowIso,
+        lastLoginAt: nowIso,
+      };
+      db.users.push(superAdmin);
+      db.bootstrapped = true;
+
+      db.auditLogs.unshift({
+        auditId: `AUD-${Date.now()}`,
+        userId: superAdmin.userId,
+        userName: superAdmin.fullName,
+        userRole: superAdmin.role,
+        actionType: 'SUPER_ADMIN_CLAIMED',
+        affectedEntity: 'User',
+        affectedRecordId: superAdmin.userId,
+        updatedValue: { email: superAdmin.email, role: superAdmin.role },
+        timestamp: nowIso,
+        requestId: params.requestId,
+      });
+
+      const session = issueSession(superAdmin);
+      return {
+        user: toPublicUser(superAdmin),
+        token: session.token,
+        expiresAt: session.expiresAt,
+      };
+    });
+  },
+
+  async login(params: {
+    email: string;
+    password: string;
+    ip: string;
+    requestId: string;
+  }): Promise<{ user: PublicUser; token: string; expiresAt: string }> {
+    const normalizedEmail = params.email.trim().toLowerCase();
+    const rateKey = `${params.ip}:${normalizedEmail}`;
+    const now = Date.now();
+    const attempt = loginAttempts.get(rateKey);
+
+    if (attempt && attempt.resetAt > now && attempt.count >= RATE_LIMIT_MAX_ATTEMPTS) {
+      throw Object.assign(
+        new Error('Too many login attempts. Please try again in 15 minutes.'),
+        { code: 'RATE_LIMITED', status: 429 }
+      );
+    }
+
+    const db = mmsRepository.load();
+    const user = db.users.find((u) => u.email.toLowerCase() === normalizedEmail);
+
+    const isValid =
+      user &&
+      user.status === 'Active' &&
+      verifyPassword(params.password, user.passwordHash, user.passwordSalt);
+
+    if (!isValid || !user) {
+      const nextCount = attempt && attempt.resetAt > now ? attempt.count + 1 : 1;
+      loginAttempts.set(rateKey, { count: nextCount, resetAt: now + RATE_LIMIT_WINDOW_MS });
+      throw Object.assign(new Error('Invalid email or password.'), {
+        code: 'AUTH_REQUIRED',
+        status: 401,
+      });
+    }
+
+    loginAttempts.delete(rateKey);
+
+    await mmsRepository.withWriteLock((store) => {
+      const target = store.users.find((u) => u.userId === user.userId);
+      if (target) {
+        target.lastLoginAt = new Date().toISOString();
+      }
+      store.auditLogs.unshift({
+        auditId: `AUD-${Date.now()}`,
+        userId: user.userId,
+        userName: user.fullName,
+        userRole: user.role,
+        actionType: 'USER_LOGIN',
+        affectedEntity: 'Session',
+        affectedRecordId: user.userId,
+        timestamp: new Date().toISOString(),
+        requestId: params.requestId,
+      });
+    });
+
+    const session = issueSession(user);
+    return {
+      user: toPublicUser(user),
+      token: session.token,
+      expiresAt: session.expiresAt,
+    };
+  },
+
+  verifySession(token: string | undefined): PublicUser | null {
+    if (!token) return null;
+    const sess = sessions.get(token);
+    if (!sess) return null;
+    if (Date.now() > sess.expiresAt) {
+      sessions.delete(token);
+      return null;
+    }
+    const db = mmsRepository.load();
+    const user = db.users.find((u) => u.userId === sess.userId);
+    if (!user || user.status !== 'Active') {
+      sessions.delete(token);
+      return null;
+    }
+    return toPublicUser(user);
+  },
+
+  logout(token: string | undefined): void {
+    if (token) sessions.delete(token);
+  },
+
+  async createUser(
+    actor: PublicUser,
+    input: {
+      fullName: string;
+      email: string;
+      password: string;
+      role: UserRole;
+    },
+    requestId: string
+  ): Promise<PublicUser> {
+    return mmsRepository.withWriteLock((db) => {
+      const email = input.email.trim().toLowerCase();
+      if (db.users.some((u) => u.email.toLowerCase() === email)) {
+        throw Object.assign(new Error('A user with this email already exists.'), {
+          code: 'DUPLICATE_RECORD',
+          status: 409,
+        });
+      }
+      const { hash, salt } = hashPassword(input.password);
+      const nowIso = new Date().toISOString();
+      const newUser: UserRecord = {
+        userId: `USR-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+        email,
+        fullName: input.fullName.trim(),
+        role: input.role,
+        status: 'Active',
+        passwordHash: hash,
+        passwordSalt: salt,
+        preferredLanguage: 'en',
+        createdAt: nowIso,
+      };
+      db.users.push(newUser);
+      db.auditLogs.unshift({
+        auditId: `AUD-${Date.now()}`,
+        userId: actor.userId,
+        userName: actor.fullName,
+        userRole: actor.role,
+        actionType: 'USER_CREATED',
+        affectedEntity: 'User',
+        affectedRecordId: newUser.userId,
+        updatedValue: { email: newUser.email, role: newUser.role },
+        timestamp: nowIso,
+        requestId,
+      });
+      return toPublicUser(newUser);
+    });
+  },
+
+  async toggleUserStatus(
+    actor: PublicUser,
+    targetUserId: string,
+    status: 'Active' | 'Inactive',
+    requestId: string
+  ): Promise<PublicUser> {
+    return mmsRepository.withWriteLock((db) => {
+      const target = db.users.find((u) => u.userId === targetUserId);
+      if (!target) {
+        throw Object.assign(new Error('User not found.'), { code: 'RECORD_NOT_FOUND', status: 404 });
+      }
+      if (target.userId === actor.userId && status === 'Inactive') {
+        throw Object.assign(new Error('You cannot deactivate your own active Super Admin account.'), {
+          code: 'CONFLICT_ERROR',
+          status: 409,
+        });
+      }
+      const prev = target.status;
+      target.status = status;
+      if (status === 'Inactive') {
+        for (const [tok, sess] of sessions.entries()) {
+          if (sess.userId === target.userId) sessions.delete(tok);
+        }
+      }
+      db.auditLogs.unshift({
+        auditId: `AUD-${Date.now()}`,
+        userId: actor.userId,
+        userName: actor.fullName,
+        userRole: actor.role,
+        actionType: 'USER_STATUS_CHANGED',
+        affectedEntity: 'User',
+        affectedRecordId: target.userId,
+        previousValue: { status: prev },
+        updatedValue: { status },
+        timestamp: new Date().toISOString(),
+        requestId,
+      });
+      return toPublicUser(target);
+    });
+  },
+
+  async updateLanguage(userId: string, language: 'en' | 'bn'): Promise<PublicUser | null> {
+    return mmsRepository.withWriteLock((db) => {
+      const target = db.users.find((u) => u.userId === userId);
+      if (!target) return null;
+      target.preferredLanguage = language;
+      return toPublicUser(target);
+    });
+  },
+
+  listUsers(): PublicUser[] {
+    return mmsRepository.load().users.map(toPublicUser);
+  },
+};

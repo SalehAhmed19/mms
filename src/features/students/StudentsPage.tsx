@@ -1,0 +1,733 @@
+import React, { useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { flexRender, type SortingState } from '@tanstack/react-table';
+import {
+  useLegacyTable,
+  getCoreRowModel,
+  getSortedRowModel,
+  legacyCreateColumnHelper,
+  type LegacyColumnDef,
+} from '@tanstack/react-table/legacy';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { z } from 'zod';
+import { useTranslation } from 'react-i18next';
+import {
+  Plus,
+  Search,
+  QrCode,
+  Eye,
+  Download,
+  ArrowUpDown,
+  MessageCircle,
+  UserCheck,
+} from 'lucide-react';
+import { apiRequest } from '../../services/api/apiClient';
+import { useAuth } from '../../contexts/AuthContext';
+import type { Batch, Course, Student, StudentStatus, Subject } from '../../types/mms';
+import {
+  AccessRestrictedPanel,
+  Button,
+  Card,
+  EmptyState,
+  Field,
+  LoadingSkeleton,
+  Modal,
+  PageHeader,
+  StatusBadge,
+  inputClass,
+  selectClass,
+} from '../../components/ui/primitives';
+import { QrIdCardModal } from '../../components/ui/QrIdCardModal';
+import { buildWhatsAppLink, exportToCsv, exportToXlsx, formatBdt } from '../../lib/utils';
+import { getDhakaDateString } from '../../lib/businessRules';
+
+type StudentRow = Student & {
+  latestPaymentStatus: string;
+  totalOutstanding: number;
+  activeQrToken?: string;
+};
+
+const addStudentSchema = z.object({
+  fullName: z.string().min(2, 'Full name is required'),
+  dateOfBirth: z.string().min(4, 'Date of birth is required'),
+  gender: z.enum(['Male', 'Female', 'Other']),
+  presentAddress: z.string().min(2, 'Address is required'),
+  institution: z.string().min(2, 'School/College name is required'),
+  academicLevel: z.string().min(2, 'Academic level is required'),
+  currentClass: z.string().min(1, 'Class is required'),
+  sessionId: z.string().min(1),
+  academicGroup: z.enum(['Science', 'Commerce', 'Humanities', 'General']),
+  batchId: z.string().optional(),
+  guardianName: z.string().min(2, 'Guardian name is required'),
+  guardianRelationship: z.string().min(2, 'Relationship is required'),
+  guardianPhone: z.string().min(8, 'Valid guardian phone required'),
+  guardianWhatsapp: z.string().min(8, 'Valid WhatsApp number required'),
+  admissionDate: z.string().min(8),
+  monthlyFeeOverride: z.string().optional(),
+  discountType: z.enum(['NONE', 'FIXED', 'PERCENTAGE']),
+  discountValue: z.coerce.number().min(0),
+  waiverAmount: z.coerce.number().min(0),
+  scholarshipInfo: z.string().optional(),
+  remarks: z.string().optional(),
+});
+
+type AddStudentForm = z.infer<typeof addStudentSchema>;
+
+const colHelper = legacyCreateColumnHelper<StudentRow>();
+
+export function StudentsPage() {
+  const { t } = useTranslation();
+  const { can, notify } = useAuth();
+  const queryClient = useQueryClient();
+  const [searchParams] = useSearchParams();
+
+  const [search, setSearch] = useState(searchParams.get('search') || '');
+  const [classFilter, setClassFilter] = useState('ALL');
+  const [batchFilter, setBatchFilter] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [sorting, setSorting] = useState<SortingState>([]);
+  const [addOpen, setAddOpen] = useState(searchParams.get('action') === 'add');
+  const [qrTarget, setQrTarget] = useState<StudentRow | null>(null);
+
+  const canRead = can('students.read');
+  const canWrite = can('students.write');
+
+  const studentsQuery = useQuery({
+    queryKey: ['students', search, classFilter, batchFilter, statusFilter],
+    queryFn: async () => {
+      const qs = new URLSearchParams({
+        search,
+        className: classFilter,
+        batchId: batchFilter,
+        status: statusFilter,
+      }).toString();
+      const res = await apiRequest<{ students: StudentRow[] }>(`/students?${qs}`);
+      return res.data!.students;
+    },
+    enabled: canRead,
+  });
+
+  const academicsQuery = useQuery({
+    queryKey: ['academics'],
+    queryFn: async () => {
+      const res = await apiRequest<{
+        courses: Course[];
+        subjects: Subject[];
+        batches: Batch[];
+        sessions: Array<{ sessionId: string; name: string }>;
+      }>('/academics');
+      return res.data!;
+    },
+    enabled: canRead,
+  });
+
+  const batchMap = useMemo(() => {
+    const map = new Map<string, Batch>();
+    (academicsQuery.data?.batches || []).forEach((b) => map.set(b.batchId, b));
+    return map;
+  }, [academicsQuery.data]);
+
+  const form = useForm<AddStudentForm>({
+    resolver: zodResolver(addStudentSchema) as never,
+    defaultValues: {
+      fullName: '',
+      dateOfBirth: '2010-05-15',
+      gender: 'Male',
+      presentAddress: '',
+      institution: '',
+      academicLevel: 'Secondary (SSC)',
+      currentClass: 'Class 10',
+      sessionId: 'SES-2026',
+      academicGroup: 'Science',
+      batchId: '',
+      guardianName: '',
+      guardianRelationship: 'Father',
+      guardianPhone: '017',
+      guardianWhatsapp: '017',
+      admissionDate: getDhakaDateString(),
+      monthlyFeeOverride: '',
+      discountType: 'NONE',
+      discountValue: 0,
+      waiverAmount: 0,
+      scholarshipInfo: '',
+      remarks: '',
+    },
+  });
+
+  const createMutation = useMutation({
+    mutationFn: async (values: AddStudentForm) => {
+      const batch = values.batchId ? batchMap.get(values.batchId) : undefined;
+      const res = await apiRequest<{ student: Student; qrToken: { tokenValue: string } }>('/students', {
+        method: 'POST',
+        body: {
+          fullName: values.fullName,
+          dateOfBirth: values.dateOfBirth,
+          gender: values.gender,
+          presentAddress: values.presentAddress,
+          institution: values.institution,
+          academicLevel: values.academicLevel,
+          currentClass: values.currentClass,
+          sessionId: values.sessionId,
+          academicGroup: values.academicGroup,
+          courseIds: batch ? [batch.courseId] : [],
+          subjectIds: batch ? batch.subjectIds : [],
+          batchIds: values.batchId ? [values.batchId] : [],
+          guardianName: values.guardianName,
+          guardianRelationship: values.guardianRelationship,
+          guardianPhone: values.guardianPhone,
+          guardianWhatsapp: values.guardianWhatsapp,
+          admissionDate: values.admissionDate,
+          status: 'Active',
+          monthlyFeeOverride: values.monthlyFeeOverride ? Number(values.monthlyFeeOverride) : undefined,
+          discountType: values.discountType,
+          discountValue: values.discountValue,
+          waiverAmount: values.waiverAmount,
+          scholarshipInfo: values.scholarshipInfo || undefined,
+          remarks: values.remarks || undefined,
+        },
+      });
+      return res;
+    },
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message });
+      queryClient.invalidateQueries({ queryKey: ['students'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      setAddOpen(false);
+      form.reset();
+    },
+    onError: (err: Error) => {
+      notify({ variant: 'error', title: 'Registration failed', description: err.message });
+    },
+  });
+
+  const statusMutation = useMutation({
+    mutationFn: async ({ id, status }: { id: string; status: StudentStatus }) => {
+      return apiRequest(`/students/${id}/status`, { method: 'PATCH', body: { status } });
+    },
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message });
+      queryClient.invalidateQueries({ queryKey: ['students'] });
+    },
+    onError: (err: Error) => {
+      notify({ variant: 'error', title: 'Status update failed', description: err.message });
+    },
+  });
+
+  const regenQrMutation = useMutation({
+    mutationFn: async (personId: string) => {
+      const res = await apiRequest<{ qrToken: { tokenValue: string } }>(`/qr/${personId}/regenerate`, {
+        method: 'POST',
+        body: { personType: 'STUDENT' },
+      });
+      return res.data!.qrToken;
+    },
+    onSuccess: (qrToken) => {
+      notify({ variant: 'success', title: 'New QR token generated and previous token revoked.' });
+      setQrTarget((prev) => (prev ? { ...prev, activeQrToken: qrToken.tokenValue } : null));
+      queryClient.invalidateQueries({ queryKey: ['students'] });
+    },
+    onError: (err: Error) => {
+      notify({ variant: 'error', title: 'QR regeneration failed', description: err.message });
+    },
+  });
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const columns = useMemo<LegacyColumnDef<StudentRow, any>[]>(
+    () => [
+      colHelper.accessor('studentId', {
+        header: 'Student ID',
+        cell: (info) => (
+          <Link
+            to={`/students/${info.getValue()}`}
+            className="font-mono text-[13px] font-semibold text-[#4263EB] hover:underline"
+          >
+            {info.getValue()}
+          </Link>
+        ),
+      }),
+      colHelper.accessor('fullName', {
+        header: 'Student Name',
+        cell: (info) => (
+          <div>
+            <Link
+              to={`/students/${info.row.original.studentId}`}
+              className="font-semibold text-[#172033] hover:text-[#4263EB]"
+            >
+              {info.getValue()}
+            </Link>
+            <div className="text-[12px] text-[#64748B]">{info.row.original.institution}</div>
+          </div>
+        ),
+      }),
+      colHelper.accessor('currentClass', {
+        header: 'Class & Batch',
+        cell: (info) => (
+          <div>
+            <div className="text-[13px] font-medium text-[#172033]">{info.getValue()}</div>
+            <div className="text-[12px] text-[#64748B] truncate max-w-[200px]">
+              {info.row.original.batchIds
+                .map((bid) => batchMap.get(bid)?.name || bid)
+                .join(', ') || 'Unassigned'}
+            </div>
+          </div>
+        ),
+      }),
+      colHelper.accessor('guardianPhone', {
+        header: 'Guardian Contact',
+        cell: (info) => (
+          <div>
+            <div className="text-[13px] text-[#172033]">{info.row.original.guardianName}</div>
+            <div className="flex items-center gap-2 text-[12px] text-[#64748B] tabular-nums">
+              <span>{info.getValue()}</span>
+              <a
+                href={buildWhatsAppLink(
+                  info.row.original.guardianWhatsapp,
+                  `Assalamu Alaikum, this is Mentorium: Institute of Excellence regarding ${info.row.original.fullName} (${info.row.original.studentId}).`
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[#15966A] hover:underline inline-flex items-center gap-0.5"
+                title="Open WhatsApp"
+              >
+                <MessageCircle className="h-3.5 w-3.5" />
+              </a>
+            </div>
+          </div>
+        ),
+      }),
+      colHelper.accessor('latestPaymentStatus', {
+        header: 'Fee Status',
+        cell: (info) => (
+          <div className="space-y-0.5">
+            <StatusBadge status={info.getValue()} />
+            {info.row.original.totalOutstanding > 0 && (
+              <div className="text-[11px] font-medium text-[#D94848] tabular-nums">
+                Due: {formatBdt(info.row.original.totalOutstanding)}
+              </div>
+            )}
+          </div>
+        ),
+      }),
+      colHelper.accessor('status', {
+        header: 'Status',
+        cell: (info) => <StatusBadge status={info.getValue()} />,
+      }),
+      colHelper.display({
+        id: 'actions',
+        header: 'Actions',
+        cell: ({ row }) => (
+          <div className="flex items-center gap-1.5">
+            <Link
+              to={`/students/${row.original.studentId}`}
+              className="h-8 px-2.5 rounded-[8px] border border-[#E7EBF2] bg-white text-[12px] font-medium text-[#172033] hover:bg-[#F8FAFC] inline-flex items-center gap-1"
+            >
+              <Eye className="h-3.5 w-3.5 text-[#64748B]" />
+              Profile
+            </Link>
+            <button
+              type="button"
+              onClick={() => setQrTarget(row.original)}
+              className="h-8 w-8 rounded-[8px] border border-[#E7EBF2] bg-white flex items-center justify-center text-[#243B64] hover:bg-[#EEF2FF] hover:text-[#4263EB] cursor-pointer"
+              title="View QR Card"
+            >
+              <QrCode className="h-4 w-4" />
+            </button>
+            {canWrite && (
+              <select
+                aria-label={`Change status for ${row.original.studentId}`}
+                value={row.original.status}
+                onChange={(e) =>
+                  statusMutation.mutate({
+                    id: row.original.studentId,
+                    status: e.target.value as StudentStatus,
+                  })
+                }
+                className="h-8 px-2 text-[12px] border border-[#E7EBF2] rounded-[8px] bg-white text-[#172033]"
+              >
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
+                <option value="Suspended">Suspended</option>
+                <option value="Completed">Completed</option>
+                <option value="Withdrawn">Withdrawn</option>
+              </select>
+            )}
+          </div>
+        ),
+      }),
+    ],
+    [batchMap, canWrite, statusMutation]
+  );
+
+  const table = useLegacyTable({
+    data: studentsQuery.data || [],
+    columns,
+    state: { sorting },
+    onSortingChange: setSorting,
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+  });
+
+  if (!canRead) return <AccessRestrictedPanel />;
+
+  const students = studentsQuery.data || [];
+  const handleExportCsv = () => {
+    exportToCsv(
+      'mentorium-students',
+      students.map((s) => ({
+        StudentID: s.studentId,
+        FullName: s.fullName,
+        Class: s.currentClass,
+        Group: s.academicGroup,
+        Institution: s.institution,
+        GuardianName: s.guardianName,
+        GuardianPhone: s.guardianPhone,
+        WhatsApp: s.guardianWhatsapp,
+        Status: s.status,
+        FeeStatus: s.latestPaymentStatus,
+        TotalOutstandingBDT: s.totalOutstanding,
+      }))
+    );
+  };
+
+  const handleExportXlsx = () => {
+    exportToXlsx(
+      'mentorium-students',
+      'Students',
+      students.map((s) => ({
+        StudentID: s.studentId,
+        FullName: s.fullName,
+        Class: s.currentClass,
+        Group: s.academicGroup,
+        GuardianPhone: s.guardianPhone,
+        Status: s.status,
+        OutstandingBDT: s.totalOutstanding,
+      }))
+    );
+  };
+
+  return (
+    <div>
+      <PageHeader
+        title={t('students.title')}
+        description={t('students.subtitle')}
+        actions={
+          <>
+            <Button variant="outline" size="sm" onClick={handleExportCsv}>
+              <Download className="h-4 w-4" />
+              CSV
+            </Button>
+            <Button variant="outline" size="sm" onClick={handleExportXlsx}>
+              <Download className="h-4 w-4" />
+              Excel
+            </Button>
+            {canWrite && (
+              <Button size="sm" onClick={() => setAddOpen(true)}>
+                <Plus className="h-4 w-4" />
+                {t('students.addStudent')}
+              </Button>
+            )}
+          </>
+        }
+      />
+
+      {/* Filter Bar */}
+      <Card className="p-4 mb-5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="relative">
+            <Search className="h-4 w-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search ID, name, phone, school..."
+              className={`${inputClass} pl-9`}
+            />
+          </div>
+
+          <select
+            value={classFilter}
+            onChange={(e) => setClassFilter(e.target.value)}
+            className={selectClass}
+            aria-label="Filter by Class"
+          >
+            <option value="ALL">All Classes</option>
+            <option value="Class 8">Class 8</option>
+            <option value="Class 9">Class 9</option>
+            <option value="Class 10">Class 10</option>
+            <option value="HSC 1st Year">HSC 1st Year</option>
+            <option value="HSC 2nd Year">HSC 2nd Year</option>
+          </select>
+
+          <select
+            value={batchFilter}
+            onChange={(e) => setBatchFilter(e.target.value)}
+            className={selectClass}
+            aria-label="Filter by Batch"
+          >
+            <option value="ALL">All Batches</option>
+            {(academicsQuery.data?.batches || []).map((b) => (
+              <option key={b.batchId} value={b.batchId}>
+                {b.name} {b.visibility === 'PRIVATE' ? '(Private)' : ''}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className={selectClass}
+            aria-label="Filter by Status"
+          >
+            <option value="ALL">All Statuses</option>
+            <option value="Active">Active</option>
+            <option value="Inactive">Inactive</option>
+            <option value="Suspended">Suspended</option>
+            <option value="Completed">Completed</option>
+            <option value="Withdrawn">Withdrawn</option>
+          </select>
+        </div>
+      </Card>
+
+      {/* Desktop Data Table + Mobile Cards */}
+      <Card className="overflow-hidden">
+        {studentsQuery.isLoading ? (
+          <LoadingSkeleton rows={6} />
+        ) : students.length === 0 ? (
+          <EmptyState
+            title="No students match your filter"
+            description="Adjust search criteria or register a new student with an automatic institutional ID."
+            action={
+              canWrite && (
+                <Button size="sm" onClick={() => setAddOpen(true)}>
+                  <Plus className="h-4 w-4" />
+                  {t('students.addStudent')}
+                </Button>
+              )
+            }
+          />
+        ) : (
+          <>
+            {/* Desktop Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  {table.getHeaderGroups().map((hg) => (
+                    <tr key={hg.id} className="bg-[#F8FAFC] border-b border-[#E7EBF2]">
+                      {hg.headers.map((header) => (
+                        <th
+                          key={header.id}
+                          onClick={header.column.getToggleSortingHandler()}
+                          className="px-4 py-3 text-[12px] font-semibold uppercase tracking-[0.04em] text-[#64748B] cursor-pointer select-none whitespace-nowrap"
+                        >
+                          <div className="inline-flex items-center gap-1">
+                            {flexRender(header.column.columnDef.header, header.getContext())}
+                            {header.column.getCanSort() && (
+                              <ArrowUpDown className="h-3 w-3 text-[#94A3B8]" />
+                            )}
+                          </div>
+                        </th>
+                      ))}
+                    </tr>
+                  ))}
+                </thead>
+                <tbody className="divide-y divide-[#E7EBF2]">
+                  {table.getRowModel().rows.map((row) => (
+                    <tr key={row.id} className="hover:bg-[#F8FAFC] transition-colors">
+                      {row.getVisibleCells().map((cell) => (
+                        <td key={cell.id} className="px-4 py-3.5 text-[14px] align-middle">
+                          {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile Card View */}
+            <div className="md:hidden divide-y divide-[#E7EBF2]">
+              {students.map((s) => (
+                <div key={s.studentId} className="p-4 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <Link
+                        to={`/students/${s.studentId}`}
+                        className="text-[15px] font-semibold text-[#172033]"
+                      >
+                        {s.fullName}
+                      </Link>
+                      <div className="font-mono text-[12px] font-semibold text-[#4263EB]">
+                        {s.studentId} · {s.currentClass}
+                      </div>
+                    </div>
+                    <StatusBadge status={s.status} />
+                  </div>
+                  <div className="text-[12px] text-[#64748B]">
+                    Guardian: {s.guardianName} ({s.guardianPhone})
+                  </div>
+                  <div className="flex items-center justify-between pt-1">
+                    <div className="flex items-center gap-2">
+                      <StatusBadge status={s.latestPaymentStatus} />
+                      {s.totalOutstanding > 0 && (
+                        <span className="text-[12px] font-semibold text-[#D94848] tabular-nums">
+                          {formatBdt(s.totalOutstanding)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <Button size="sm" variant="outline" onClick={() => setQrTarget(s)}>
+                        <QrCode className="h-3.5 w-3.5" />
+                        QR
+                      </Button>
+                      <Link
+                        to={`/students/${s.studentId}`}
+                        className="h-8 px-3 rounded-[8px] bg-[#EEF2FF] text-[#4263EB] text-[12px] font-semibold inline-flex items-center"
+                      >
+                        Open
+                      </Link>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </Card>
+
+      {/* Register Student Modal */}
+      <Modal
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        title="Register New Student"
+        description="Institutional ID (MIE-SXXX) and opaque QR attendance token are assigned automatically."
+        size="lg"
+      >
+        <form onSubmit={form.handleSubmit((v) => createMutation.mutate(v))} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Field label="Student Full Name" required error={form.formState.errors.fullName?.message}>
+              <input {...form.register('fullName')} className={inputClass} placeholder="e.g. Nafisa Tabassum" />
+            </Field>
+            <Field label="Date of Birth" required error={form.formState.errors.dateOfBirth?.message}>
+              <input type="date" {...form.register('dateOfBirth')} className={inputClass} />
+            </Field>
+            <Field label="Gender" required>
+              <select {...form.register('gender')} className={selectClass}>
+                <option value="Male">Male</option>
+                <option value="Female">Female</option>
+                <option value="Other">Other</option>
+              </select>
+            </Field>
+            <Field label="School / College" required error={form.formState.errors.institution?.message}>
+              <input {...form.register('institution')} className={inputClass} placeholder="e.g. Viqarunnisa Noon School" />
+            </Field>
+            <Field label="Current Class" required error={form.formState.errors.currentClass?.message}>
+              <select {...form.register('currentClass')} className={selectClass}>
+                <option value="Class 8">Class 8</option>
+                <option value="Class 9">Class 9</option>
+                <option value="Class 10">Class 10</option>
+                <option value="HSC 1st Year">HSC 1st Year</option>
+                <option value="HSC 2nd Year">HSC 2nd Year</option>
+              </select>
+            </Field>
+            <Field label="Academic Group" required>
+              <select {...form.register('academicGroup')} className={selectClass}>
+                <option value="Science">Science</option>
+                <option value="Commerce">Commerce</option>
+                <option value="Humanities">Humanities</option>
+                <option value="General">General</option>
+              </select>
+            </Field>
+            <Field label="Assign Primary Batch">
+              <select {...form.register('batchId')} className={selectClass}>
+                <option value="">Select batch (optional)</option>
+                {(academicsQuery.data?.batches || []).map((b) => (
+                  <option key={b.batchId} value={b.batchId}>
+                    {b.name} — {formatBdt(b.monthlyFee)}/mo
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Admission Date" required>
+              <input type="date" {...form.register('admissionDate')} className={inputClass} />
+            </Field>
+          </div>
+
+          <Field label="Present Address" required error={form.formState.errors.presentAddress?.message}>
+            <input {...form.register('presentAddress')} className={inputClass} placeholder="House, Road, Area, Dhaka" />
+          </Field>
+
+          <div className="pt-2 border-t border-[#E7EBF2]">
+            <h3 className="text-[13px] font-semibold text-[#243B64] mb-3">Guardian Information</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <Field label="Guardian Name" required error={form.formState.errors.guardianName?.message}>
+                <input {...form.register('guardianName')} className={inputClass} placeholder="Father / Mother Name" />
+              </Field>
+              <Field label="Relationship" required>
+                <select {...form.register('guardianRelationship')} className={selectClass}>
+                  <option value="Father">Father</option>
+                  <option value="Mother">Mother</option>
+                  <option value="Brother">Brother</option>
+                  <option value="Guardian">Legal Guardian</option>
+                </select>
+              </Field>
+              <Field label="Guardian Mobile" required error={form.formState.errors.guardianPhone?.message}>
+                <input {...form.register('guardianPhone')} className={inputClass} placeholder="017XXXXXXXX" />
+              </Field>
+              <Field label="Guardian WhatsApp" required error={form.formState.errors.guardianWhatsapp?.message}>
+                <input {...form.register('guardianWhatsapp')} className={inputClass} placeholder="017XXXXXXXX" />
+              </Field>
+            </div>
+          </div>
+
+          <div className="pt-2 border-t border-[#E7EBF2]">
+            <h3 className="text-[13px] font-semibold text-[#243B64] mb-3">Fee & Discount Configuration (BDT)</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <Field label="Custom Fee Override (৳)">
+                <input type="number" {...form.register('monthlyFeeOverride')} className={inputClass} placeholder="Batch default" />
+              </Field>
+              <Field label="Discount Type">
+                <select {...form.register('discountType')} className={selectClass}>
+                  <option value="NONE">None</option>
+                  <option value="FIXED">Fixed (৳)</option>
+                  <option value="PERCENTAGE">Percentage (%)</option>
+                </select>
+              </Field>
+              <Field label="Discount Value">
+                <input type="number" {...form.register('discountValue')} className={inputClass} min={0} />
+              </Field>
+              <Field label="Waiver (৳)">
+                <input type="number" {...form.register('waiverAmount')} className={inputClass} min={0} />
+              </Field>
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-3 border-t border-[#E7EBF2]">
+            <Button variant="outline" onClick={() => setAddOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={createMutation.isPending}>
+              <UserCheck className="h-4 w-4" />
+              Register Student
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* QR Identity Card Modal */}
+      <QrIdCardModal
+        open={Boolean(qrTarget)}
+        onClose={() => setQrTarget(null)}
+        personId={qrTarget?.studentId || ''}
+        personName={qrTarget?.fullName || ''}
+        personType="STUDENT"
+        subtitle={qrTarget ? `${qrTarget.currentClass} · ${qrTarget.academicGroup}` : undefined}
+        tokenValue={qrTarget?.activeQrToken}
+        canRegenerate={canWrite}
+        regenerating={regenQrMutation.isPending}
+        onRegenerate={() => qrTarget && regenQrMutation.mutate(qrTarget.studentId)}
+      />
+    </div>
+  );
+}

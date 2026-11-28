@@ -1,0 +1,240 @@
+import type { Batch, Course, Enrollment, Student, Teacher, TeacherAssignment } from '../types/mms';
+
+/**
+ * Pure helper functions for deterministic course/batch editing, deletion,
+ * and teacher assignment synchronization across entities.
+ */
+
+export function uniqueIds(ids: string[]): string[] {
+  return Array.from(new Set(ids.filter((id) => Boolean(id && id.trim()))));
+}
+
+export function addId(list: string[] | undefined, id: string): string[] {
+  const current = list ?? [];
+  return current.includes(id) ? [...current] : [...current, id];
+}
+
+export function removeId(list: string[] | undefined, id: string): string[] {
+  return (list ?? []).filter((item) => item !== id);
+}
+
+/**
+ * Synchronizes a Course's assigned teachers with each Teacher's `courseIds`.
+ */
+export function syncCourseTeacherLinks(params: {
+  course: Course;
+  nextTeacherIds: string[];
+  teachers: Teacher[];
+}): { updatedTeacherIds: string[] } {
+  const { course, teachers } = params;
+  const validTeacherSet = new Set(teachers.map((t) => t.teacherId));
+  const nextIds = uniqueIds(params.nextTeacherIds).filter((tid) => validTeacherSet.has(tid));
+  const nextSet = new Set(nextIds);
+
+  course.teacherIds = nextIds;
+
+  for (const teacher of teachers) {
+    if (nextSet.has(teacher.teacherId)) {
+      teacher.courseIds = addId(teacher.courseIds, course.courseId);
+    } else if (teacher.courseIds?.includes(course.courseId)) {
+      teacher.courseIds = removeId(teacher.courseIds, course.courseId);
+    }
+  }
+
+  return { updatedTeacherIds: nextIds };
+}
+
+/**
+ * Synchronizes a Batch's assigned teachers with each Teacher's `batchIds`
+ * and keeps `TeacherAssignment` records up to date.
+ */
+export function syncBatchTeacherLinks(params: {
+  batch: Batch;
+  nextTeacherIds: string[];
+  teachers: Teacher[];
+  teacherAssignments: TeacherAssignment[];
+  effectiveDate: string;
+}): { updatedTeacherIds: string[] } {
+  const { batch, teachers, teacherAssignments, effectiveDate } = params;
+  const validTeacherSet = new Set(teachers.map((t) => t.teacherId));
+  const combined = [...params.nextTeacherIds];
+  if (batch.revenueSharingEnabled && batch.revenueTeacherId && validTeacherSet.has(batch.revenueTeacherId)) {
+    combined.push(batch.revenueTeacherId);
+  }
+  const nextIds = uniqueIds(combined).filter((tid) => validTeacherSet.has(tid));
+  const nextSet = new Set(nextIds);
+
+  batch.teacherIds = nextIds;
+
+  // If revenueTeacherId was removed from batch, clear it
+  if (batch.revenueTeacherId && !nextSet.has(batch.revenueTeacherId)) {
+    batch.revenueTeacherId = undefined;
+  }
+
+  for (const teacher of teachers) {
+    const isAssigned = nextSet.has(teacher.teacherId);
+    if (isAssigned) {
+      teacher.batchIds = addId(teacher.batchIds, batch.batchId);
+      const existingActive = teacherAssignments.find(
+        (ta) => ta.teacherId === teacher.teacherId && ta.batchId === batch.batchId && ta.status === 'Active'
+      );
+      if (!existingActive) {
+        teacherAssignments.push({
+          assignmentId: `TA-${batch.batchId}-${teacher.teacherId}-${Date.now()}`,
+          teacherId: teacher.teacherId,
+          batchId: batch.batchId,
+          revenueEligible:
+            batch.revenueSharingEnabled &&
+            teacher.compensationCategory === 'REVENUE_SHARING' &&
+            (!batch.revenueTeacherId || batch.revenueTeacherId === teacher.teacherId),
+          teacherSharePercent: teacher.revenueSharePercent,
+          mentoriumSharePercent: teacher.mentoriumSharePercent,
+          charitySharePercent: teacher.charitySharePercent,
+          effectiveDate,
+          status: 'Active',
+        });
+      } else {
+        existingActive.revenueEligible =
+          batch.revenueSharingEnabled &&
+          teacher.compensationCategory === 'REVENUE_SHARING' &&
+          (!batch.revenueTeacherId || batch.revenueTeacherId === teacher.teacherId);
+      }
+    } else {
+      if (teacher.batchIds.includes(batch.batchId)) {
+        teacher.batchIds = removeId(teacher.batchIds, batch.batchId);
+      }
+      for (const ta of teacherAssignments) {
+        if (ta.teacherId === teacher.teacherId && ta.batchId === batch.batchId && ta.status === 'Active') {
+          ta.status = 'Ended';
+        }
+      }
+    }
+  }
+
+  return { updatedTeacherIds: nextIds };
+}
+
+/**
+ * Cleans up cross-entity references when a Batch is deleted while preserving
+ * financial history (payments, fee obligations, ledger entries).
+ */
+export function cleanupDeletedBatchReferences(params: {
+  batchId: string;
+  students: Student[];
+  teachers: Teacher[];
+  enrollments: Enrollment[];
+  teacherAssignments: TeacherAssignment[];
+  removedDate: string;
+}): { affectedStudents: number; affectedTeachers: number; endedEnrollments: number } {
+  const { batchId, students, teachers, enrollments, teacherAssignments, removedDate } = params;
+  let affectedStudents = 0;
+  let affectedTeachers = 0;
+  let endedEnrollments = 0;
+
+  for (const s of students) {
+    if (s.batchIds.includes(batchId)) {
+      s.batchIds = removeId(s.batchIds, batchId);
+      affectedStudents += 1;
+    }
+  }
+
+  for (const t of teachers) {
+    if (t.batchIds.includes(batchId)) {
+      t.batchIds = removeId(t.batchIds, batchId);
+      affectedTeachers += 1;
+    }
+  }
+
+  for (const enr of enrollments) {
+    if (enr.batchId === batchId && enr.status === 'Active') {
+      enr.status = 'Removed';
+      enr.removedAt = removedDate;
+      endedEnrollments += 1;
+    }
+  }
+
+  for (const ta of teacherAssignments) {
+    if (ta.batchId === batchId && ta.status === 'Active') {
+      ta.status = 'Ended';
+    }
+  }
+
+  return { affectedStudents, affectedTeachers, endedEnrollments };
+}
+
+/**
+ * Cleans up cross-entity references when a Course is deleted.
+ */
+export function cleanupDeletedCourseReferences(params: {
+  courseId: string;
+  students: Student[];
+  teachers: Teacher[];
+  batches: Batch[];
+  subjects: Array<{ courseIds: string[] }>;
+}): { affectedBatches: number; affectedTeachers: number } {
+  const { courseId, students, teachers, batches, subjects } = params;
+  let affectedBatches = 0;
+  let affectedTeachers = 0;
+
+  for (const s of students) {
+    if (s.courseIds.includes(courseId)) {
+      s.courseIds = removeId(s.courseIds, courseId);
+    }
+  }
+
+  for (const t of teachers) {
+    if (t.courseIds?.includes(courseId)) {
+      t.courseIds = removeId(t.courseIds, courseId);
+      affectedTeachers += 1;
+    }
+  }
+
+  for (const b of batches) {
+    if (b.courseId === courseId) {
+      b.courseId = '';
+      affectedBatches += 1;
+    }
+  }
+
+  for (const sub of subjects) {
+    if (sub.courseIds.includes(courseId)) {
+      sub.courseIds = removeId(sub.courseIds, courseId);
+    }
+  }
+
+  return { affectedBatches, affectedTeachers };
+}
+
+export const TEACHER_STATUSES = ['Active', 'Inactive', 'Suspended', 'Resigned', 'Archived'] as const;
+export const STAFF_STATUSES = ['Active', 'Inactive', 'Suspended', 'Resigned'] as const;
+
+export function isTeacherActive(status: Teacher['status']): boolean {
+  return status === 'Active';
+}
+
+export function filterTeachers<T extends Pick<Teacher, 'teacherId' | 'fullName' | 'phone' | 'specialization' | 'qualification' | 'status' | 'compensationCategory'>>(
+  teachers: T[],
+  filters: { search?: string; status?: string; compensationCategory?: string }
+): T[] {
+  const q = filters.search?.trim().toLowerCase() ?? '';
+  return teachers.filter((t) => {
+    if (filters.status && filters.status !== 'ALL' && t.status !== filters.status) return false;
+    if (
+      filters.compensationCategory &&
+      filters.compensationCategory !== 'ALL' &&
+      t.compensationCategory !== filters.compensationCategory
+    ) {
+      return false;
+    }
+    if (q) {
+      const hit =
+        t.teacherId.toLowerCase().includes(q) ||
+        t.fullName.toLowerCase().includes(q) ||
+        t.phone.toLowerCase().includes(q) ||
+        t.specialization.toLowerCase().includes(q) ||
+        t.qualification.toLowerCase().includes(q);
+      if (!hit) return false;
+    }
+    return true;
+  });
+}

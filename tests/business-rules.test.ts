@@ -1,0 +1,785 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  calculateMonthlyFineAndStatus,
+  calculateNetMonthlyFee,
+  calculateRevenueDistribution,
+  canAccessPrivateBatch,
+  computeObligationFeeAdjustment,
+  formatInstitutionalId,
+  hasFineRecordForDate,
+  hasPermission,
+  validateAttendanceTransition,
+} from '../src/lib/businessRules';
+import {
+  buildStudentPaymentReceipt,
+  buildTeacherSalaryReceipt,
+  buildTeacherSettlementReceipt,
+  formatReceiptNumber,
+} from '../src/lib/receiptBuilder';
+import {
+  TEACHER_STATUSES,
+  cleanupDeletedBatchReferences,
+  cleanupDeletedCourseReferences,
+  filterTeachers,
+  isTeacherActive,
+  syncBatchTeacherLinks,
+  syncCourseTeacherLinks,
+} from '../src/lib/academicHelpers';
+import type { AttendanceSession, Batch, Course, Enrollment, Student, Teacher, TeacherAssignment } from '../src/types/mms';
+
+test('ID Generation: MIE-S001, MIE-T001, MIE-ST001 formats sequentially', () => {
+  assert.equal(formatInstitutionalId('STUDENT', 1), 'MIE-S001');
+  assert.equal(formatInstitutionalId('STUDENT', 42), 'MIE-S042');
+  assert.equal(formatInstitutionalId('STUDENT', 1005), 'MIE-S1005');
+  assert.equal(formatInstitutionalId('TEACHER', 1), 'MIE-T001');
+  assert.equal(formatInstitutionalId('STAFF', 3), 'MIE-ST003');
+  assert.throws(() => formatInstitutionalId('STUDENT', 0));
+});
+
+test('Fee Calculation: Discounts and waivers never produce negative fee', () => {
+  assert.deepEqual(
+    calculateNetMonthlyFee({ originalFee: 2500, discountType: 'FIXED', discountValue: 500, waiverAmount: 200 }),
+    { discountAmount: 500, waiverAmount: 200, netPrincipal: 1800 }
+  );
+  assert.deepEqual(
+    calculateNetMonthlyFee({ originalFee: 2000, discountType: 'PERCENTAGE', discountValue: 20, waiverAmount: 0 }),
+    { discountAmount: 400, waiverAmount: 0, netPrincipal: 1600 }
+  );
+  assert.deepEqual(
+    calculateNetMonthlyFee({ originalFee: 1000, discountType: 'FIXED', discountValue: 2000, waiverAmount: 500 }),
+    { discountAmount: 1000, waiverAmount: 0, netPrincipal: 0 }
+  );
+});
+
+// SRS §22.3 Mandatory 14 Fine Calculation Test Cases
+test('SRS §22.3 Test 01: Full payment on 15th -> No fine', () => {
+  const res = calculateMonthlyFineAndStatus({
+    billingYear: 2026,
+    billingMonth: 11,
+    netPrincipal: 1000,
+    paidPrincipal: 1000,
+    evaluationDateDhaka: '2026-11-25',
+    principalCompletedDateDhaka: '2026-11-15',
+    applicationSubmitted: false,
+    applicationStatus: 'Not Submitted',
+    fineExemptionStatus: 'Not Applicable',
+    approvedExemptionAmount: 0,
+  });
+  assert.equal(res.chargeableLateDays, 0);
+  assert.equal(res.originalFine, 0);
+  assert.equal(res.finalFine, 0);
+  assert.equal(res.paymentStatus, 'Paid');
+});
+
+test('SRS §22.3 Test 02: Full payment on 16th, no application -> ৳50 fine', () => {
+  const res = calculateMonthlyFineAndStatus({
+    billingYear: 2026,
+    billingMonth: 11,
+    netPrincipal: 1000,
+    paidPrincipal: 1000,
+    evaluationDateDhaka: '2026-11-25',
+    principalCompletedDateDhaka: '2026-11-16',
+    applicationSubmitted: false,
+    applicationStatus: 'Not Submitted',
+    fineExemptionStatus: 'Not Applicable',
+    approvedExemptionAmount: 0,
+  });
+  assert.equal(res.chargeableLateDays, 1);
+  assert.equal(res.originalFine, 50);
+  assert.equal(res.finalFine, 50);
+});
+
+test('SRS §22.3 Test 03: Full payment on 20th, no application -> ৳250 fine', () => {
+  const res = calculateMonthlyFineAndStatus({
+    billingYear: 2026,
+    billingMonth: 11,
+    netPrincipal: 1000,
+    paidPrincipal: 1000,
+    evaluationDateDhaka: '2026-11-25',
+    principalCompletedDateDhaka: '2026-11-20',
+    applicationSubmitted: false,
+    applicationStatus: 'Not Submitted',
+    fineExemptionStatus: 'Not Applicable',
+    approvedExemptionAmount: 0,
+  });
+  assert.equal(res.chargeableLateDays, 5);
+  assert.equal(res.originalFine, 250);
+  assert.equal(res.finalFine, 250);
+});
+
+test('SRS §22.3 Test 04: Full payment on 25th, no application -> ৳500 fine', () => {
+  const res = calculateMonthlyFineAndStatus({
+    billingYear: 2026,
+    billingMonth: 11,
+    netPrincipal: 1000,
+    paidPrincipal: 1000,
+    evaluationDateDhaka: '2026-11-25',
+    principalCompletedDateDhaka: '2026-11-25',
+    applicationSubmitted: false,
+    applicationStatus: 'Not Submitted',
+    fineExemptionStatus: 'Not Applicable',
+    approvedExemptionAmount: 0,
+  });
+  assert.equal(res.chargeableLateDays, 10);
+  assert.equal(res.originalFine, 500);
+  assert.equal(res.finalFine, 500);
+});
+
+test('SRS §22.3 Test 05-07: Application pending (provisional), full exemption waived, rejected payable', () => {
+  const pending = calculateMonthlyFineAndStatus({
+    billingYear: 2026,
+    billingMonth: 11,
+    netPrincipal: 1000,
+    paidPrincipal: 0,
+    evaluationDateDhaka: '2026-11-20',
+    applicationSubmitted: true,
+    applicationStatus: 'Under Review',
+    fineExemptionStatus: 'Pending',
+    approvedExemptionAmount: 0,
+  });
+  assert.equal(pending.fineProvisional, true);
+  assert.equal(pending.originalFine, 250);
+  assert.equal(pending.finalFine, 250);
+
+  const fullExempt = calculateMonthlyFineAndStatus({
+    billingYear: 2026,
+    billingMonth: 11,
+    netPrincipal: 1000,
+    paidPrincipal: 0,
+    evaluationDateDhaka: '2026-11-20',
+    applicationSubmitted: true,
+    applicationStatus: 'Approved',
+    fineExemptionStatus: 'Approved',
+    approvedExemptionAmount: 250,
+  });
+  assert.equal(fullExempt.fineProvisional, false);
+  assert.equal(fullExempt.originalFine, 250);
+  assert.equal(fullExempt.approvedExemption, 250);
+  assert.equal(fullExempt.finalFine, 0);
+
+  const partialExempt = calculateMonthlyFineAndStatus({
+    billingYear: 2026,
+    billingMonth: 11,
+    netPrincipal: 1000,
+    paidPrincipal: 0,
+    evaluationDateDhaka: '2026-11-20',
+    applicationSubmitted: true,
+    applicationStatus: 'Approved',
+    fineExemptionStatus: 'Approved',
+    approvedExemptionAmount: 100,
+  });
+  assert.equal(partialExempt.finalFine, 150);
+
+  const rejected = calculateMonthlyFineAndStatus({
+    billingYear: 2026,
+    billingMonth: 11,
+    netPrincipal: 1000,
+    paidPrincipal: 0,
+    evaluationDateDhaka: '2026-11-20',
+    applicationSubmitted: true,
+    applicationStatus: 'Rejected',
+    fineExemptionStatus: 'Rejected',
+    approvedExemptionAmount: 0,
+  });
+  assert.equal(rejected.fineProvisional, false);
+  assert.equal(rejected.finalFine, 250);
+});
+
+test('SRS §22.3 Test 09-14: Partial payments, duplicate fine check, and previous month persistence', () => {
+  const partialBefore15 = calculateMonthlyFineAndStatus({
+    billingYear: 2026,
+    billingMonth: 11,
+    netPrincipal: 1000,
+    paidPrincipal: 500,
+    evaluationDateDhaka: '2026-11-12',
+    applicationSubmitted: false,
+    applicationStatus: 'Not Submitted',
+    fineExemptionStatus: 'Not Applicable',
+    approvedExemptionAmount: 0,
+  });
+  assert.equal(partialBefore15.outstandingPrincipal, 500);
+  assert.equal(partialBefore15.originalFine, 0);
+  assert.equal(partialBefore15.paymentStatus, 'Partial');
+
+  const partialAfter15 = calculateMonthlyFineAndStatus({
+    billingYear: 2026,
+    billingMonth: 11,
+    netPrincipal: 1000,
+    paidPrincipal: 500,
+    evaluationDateDhaka: '2026-11-20',
+    applicationSubmitted: false,
+    applicationStatus: 'Not Submitted',
+    fineExemptionStatus: 'Not Applicable',
+    approvedExemptionAmount: 0,
+  });
+  assert.equal(partialAfter15.outstandingPrincipal, 500);
+  assert.equal(partialAfter15.originalFine, 250);
+  assert.equal(partialAfter15.totalOutstanding, 750);
+
+  // Duplicate fine check for same obligation and date
+  const fines = [{ obligationId: 'OBL-001', fineDate: '2026-11-20' }];
+  assert.equal(hasFineRecordForDate(fines, 'OBL-001', '2026-11-20'), true);
+  assert.equal(hasFineRecordForDate(fines, 'OBL-001', '2026-11-21'), false);
+
+  // Previous month unpaid retains full month fine (October has 31 days: 16..31 = 16 days = ৳800)
+  const prevMonth = calculateMonthlyFineAndStatus({
+    billingYear: 2026,
+    billingMonth: 10,
+    netPrincipal: 1500,
+    paidPrincipal: 0,
+    evaluationDateDhaka: '2026-11-28',
+    applicationSubmitted: false,
+    applicationStatus: 'Not Submitted',
+    fineExemptionStatus: 'Not Applicable',
+    approvedExemptionAmount: 0,
+  });
+  assert.equal(prevMonth.chargeableLateDays, 16);
+  assert.equal(prevMonth.originalFine, 800);
+});
+
+test('SRS §8 Revenue Sharing: 66% Teacher, 33% Mentorium, 1% Charity reconciles to 100%', () => {
+  const exact = calculateRevenueDistribution(10000);
+  assert.equal(exact.teacherShare, 6600);
+  assert.equal(exact.mentoriumShare, 3300);
+  assert.equal(exact.charityShare, 100);
+  assert.equal(exact.teacherShare + exact.mentoriumShare + exact.charityShare, 10000);
+
+  // Odd amount rounding reconciliation check
+  const odd = calculateRevenueDistribution(1333);
+  const sum = Math.round((odd.teacherShare + odd.mentoriumShare + odd.charityShare) * 100) / 100;
+  assert.equal(sum, 1333);
+});
+
+test('SRS §12 QR Attendance State Machine: Manual ENTRY/EXIT & duplicate/revoked protection', () => {
+  // Fresh ENTRY allowed
+  assert.equal(
+    validateAttendanceTransition({
+      eventType: 'ENTRY',
+      existingSessionForDate: null,
+      tokenStatus: 'Active',
+      personActive: true,
+    }).valid,
+    true
+  );
+
+  // EXIT without ENTRY rejected
+  const exitNoEntry = validateAttendanceTransition({
+    eventType: 'EXIT',
+    existingSessionForDate: null,
+    tokenStatus: 'Active',
+    personActive: true,
+  });
+  assert.equal(exitNoEntry.valid, false);
+
+  const openSession: AttendanceSession = {
+    attendanceId: 'ATT-1',
+    personId: 'MIE-S001',
+    personName: 'Demo',
+    personType: 'STUDENT',
+    date: '2026-11-28',
+    entryTimestamp: '2026-11-28T02:00:00.000Z',
+    status: 'Incomplete Session',
+    qrTokenId: 'QRT-1',
+    createdAt: '2026-11-28T02:00:00.000Z',
+    updatedAt: '2026-11-28T02:00:00.000Z',
+  };
+
+  // Duplicate ENTRY rejected
+  assert.equal(
+    validateAttendanceTransition({
+      eventType: 'ENTRY',
+      existingSessionForDate: openSession,
+      tokenStatus: 'Active',
+      personActive: true,
+    }).valid,
+    false
+  );
+
+  // Valid EXIT allowed
+  assert.equal(
+    validateAttendanceTransition({
+      eventType: 'EXIT',
+      existingSessionForDate: openSession,
+      tokenStatus: 'Active',
+      personActive: true,
+    }).valid,
+    true
+  );
+
+  // Duplicate EXIT rejected
+  assert.equal(
+    validateAttendanceTransition({
+      eventType: 'EXIT',
+      existingSessionForDate: { ...openSession, exitTimestamp: '2026-11-28T04:00:00.000Z' },
+      tokenStatus: 'Active',
+      personActive: true,
+    }).valid,
+    false
+  );
+
+  // Revoked QR token rejected
+  assert.equal(
+    validateAttendanceTransition({
+      eventType: 'ENTRY',
+      existingSessionForDate: null,
+      tokenStatus: 'Revoked',
+      personActive: true,
+    }).valid,
+    false
+  );
+});
+
+test('SRS §4 RBAC Matrix & Private Batch Access Control', () => {
+  assert.equal(hasPermission('SUPER_ADMIN', 'users.manage'), true);
+  assert.equal(hasPermission('SUPER_ADMIN', 'payments.reverse'), true);
+  assert.equal(canAccessPrivateBatch('SUPER_ADMIN'), true);
+
+  assert.equal(hasPermission('ADMIN', 'payments.collect'), true);
+  assert.equal(hasPermission('ADMIN', 'users.manage'), false);
+  assert.equal(canAccessPrivateBatch('ADMIN'), false);
+
+  assert.equal(hasPermission('ATTENDANCE_OPERATOR', 'attendance.scan'), true);
+  assert.equal(hasPermission('ATTENDANCE_OPERATOR', 'finance.read'), false);
+  assert.equal(hasPermission('ATTENDANCE_OPERATOR', 'students.read'), false);
+  assert.equal(canAccessPrivateBatch('ATTENDANCE_OPERATOR'), false);
+});
+
+test('Auto-Generated Receipts: Deterministic numbering & Student Payment Receipt breakdown', () => {
+  assert.equal(formatReceiptNumber('PAY', 'PAY-001'), 'RCP-PAY-001');
+  assert.equal(formatReceiptNumber('SAL', 'SAL-1732700000'), 'RCP-SAL-1732700000');
+  assert.equal(formatReceiptNumber('SET', 'SET-001'), 'RCP-SET-001');
+  assert.equal(formatReceiptNumber('PAY', 'RCP-PAY-001'), 'RCP-PAY-001');
+  assert.equal(formatReceiptNumber('PAY', '0042'), 'RCP-PAY-0042');
+
+  const receipt = buildStudentPaymentReceipt({
+    payment: {
+      paymentId: 'PAY-009',
+      receiptNumber: 'RCP-PAY-009',
+      studentId: 'MIE-S003',
+      obligationId: 'OBL-003',
+      billingYear: 2026,
+      billingMonth: 11,
+      principalPaid: 2000,
+      finePaid: 250,
+      totalAmount: 2250,
+      paymentDate: '2026-11-20',
+      paymentMethod: 'Mobile Financial Services',
+      referenceNo: 'BKX-88412',
+      receivedBy: 'Super Admin',
+      status: 'Completed',
+      createdAt: '2026-11-20T06:00:00.000Z',
+    },
+    obligation: {
+      obligationId: 'OBL-003',
+      studentId: 'MIE-S003',
+      batchId: 'BAT-001',
+      billingYear: 2026,
+      billingMonth: 11,
+      paymentWindowStart: '2026-11-05',
+      dueDate: '2026-11-15',
+      principalAmount: 2500,
+      discountAmount: 0,
+      waiverAmount: 0,
+      netPrincipal: 2500,
+      paidPrincipal: 2000,
+      outstandingPrincipal: 500,
+      chargeableLateDays: 5,
+      originalFine: 250,
+      approvedExemption: 0,
+      finalFine: 250,
+      paidFine: 250,
+      fineProvisional: false,
+      totalOutstanding: 500,
+      paymentStatus: 'Partial',
+      applicationSubmitted: false,
+      applicationStatus: 'Not Submitted',
+      fineExemptionStatus: 'Not Applicable',
+      createdAt: '2026-11-01T00:00:00.000Z',
+      updatedAt: '2026-11-20T06:00:00.000Z',
+    },
+    student: {
+      studentId: 'MIE-S003',
+      fullName: 'Nusrat Jahan',
+      currentClass: 'HSC 2nd Year',
+      guardianName: 'Kamrul Hasan',
+      guardianPhone: '01711000003',
+    },
+    batchName: 'HSC Physics Morning A',
+  });
+
+  assert.equal(receipt.kind, 'STUDENT_PAYMENT');
+  assert.equal(receipt.receiptNumber, 'RCP-PAY-009');
+  assert.equal(receipt.billingPeriodLabel, 'November 2026');
+  assert.equal(receipt.items.length, 2);
+  assert.equal(receipt.items[0].amount, 2000);
+  assert.equal(receipt.items[1].amount, 250);
+  assert.equal(receipt.totalPaid, 2250);
+  assert.equal(receipt.remainingPrincipal, 500);
+  assert.equal(receipt.remainingFine, 0);
+  assert.equal(receipt.totalOutstandingAfter, 500);
+});
+
+test('Auto-Generated Receipts: Teacher Fixed Salary & 66:33:1 Settlement Receipt calculations', () => {
+  const fixedReceipt = buildTeacherSalaryReceipt({
+    salary: {
+      salaryId: 'SAL-2026-11-T002',
+      receiptNumber: 'RCP-SAL-2026-11-T002',
+      teacherId: 'MIE-T002',
+      period: '2026-11',
+      baseSalary: 35000,
+      paidAmount: 25000,
+      lastPaymentAmount: 15000,
+      outstandingAmount: 10000,
+      paymentDate: '2026-11-28',
+      paymentMethod: 'Bank Transfer',
+      referenceNo: 'EFT-9091',
+      status: 'Partial',
+      processedBy: 'Super Admin',
+      createdAt: '2026-11-28T05:00:00.000Z',
+    },
+    teacher: {
+      teacherId: 'MIE-T002',
+      fullName: 'Farhana Yasmin',
+      specialization: 'Higher Mathematics',
+      phone: '01811000002',
+    },
+  });
+
+  assert.equal(fixedReceipt.kind, 'TEACHER_SALARY');
+  assert.equal(fixedReceipt.receiptNumber, 'RCP-SAL-2026-11-T002');
+  assert.equal(fixedReceipt.currentPaymentAmount, 15000);
+  assert.equal(fixedReceipt.totalPaidForPeriod, 25000);
+  assert.equal(fixedReceipt.remainingPayable, 10000);
+  assert.equal(fixedReceipt.paymentMethod, 'Bank Transfer');
+
+  const settlementReceipt = buildTeacherSettlementReceipt({
+    settlement: {
+      settlementId: 'SET-001',
+      teacherId: 'MIE-T001',
+      period: '2026-11',
+      batchIds: ['BAT-001'],
+      eligibleCollectedRevenue: 10000,
+      teacherShare: 6600,
+      previousOutstanding: 0,
+      paidAmount: 6600,
+      lastPaymentAmount: 3600,
+      currentPayable: 0,
+      status: 'Settled',
+      settlementDate: '2026-11-28',
+      paymentMethod: 'Mobile Financial Services',
+      referenceNo: 'BK-SET-552',
+      processedBy: 'Super Admin',
+      createdAt: '2026-11-28T05:00:00.000Z',
+      updatedAt: '2026-11-28T06:00:00.000Z',
+    },
+    teacher: {
+      teacherId: 'MIE-T001',
+      fullName: 'Dr. Mahmudul Hasan',
+      specialization: 'Physics',
+      phone: '01711000001',
+    },
+  });
+
+  assert.equal(settlementReceipt.kind, 'TEACHER_SETTLEMENT');
+  assert.equal(settlementReceipt.receiptNumber, 'RCP-SET-001');
+  assert.equal(settlementReceipt.currentPaymentAmount, 3600);
+  assert.equal(settlementReceipt.totalPaidForPeriod, 6600);
+  assert.equal(settlementReceipt.remainingPayable, 0);
+  assert.equal(settlementReceipt.items.length, 3);
+  assert.equal(settlementReceipt.items[1].amount, 6600);
+});
+
+test('Academic Helpers: Course & Batch Teacher Assignment sync + Safe Deletion cleanup', () => {
+  const teachers: Teacher[] = [
+    {
+      internalId: 't1',
+      teacherId: 'MIE-T001',
+      fullName: 'Dr. Mahmudul Hasan',
+      phone: '01711111111',
+      whatsapp: '01711111111',
+      qualification: 'M.Sc',
+      specialization: 'Physics',
+      subjectIds: [],
+      courseIds: [],
+      batchIds: [],
+      joiningDate: '2026-01-01',
+      status: 'Active',
+      compensationCategory: 'REVENUE_SHARING',
+      fixedSalary: 0,
+      revenueSharePercent: 66,
+      mentoriumSharePercent: 33,
+      charitySharePercent: 1,
+      effectiveDate: '2026-01-01',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    },
+    {
+      internalId: 't2',
+      teacherId: 'MIE-T002',
+      fullName: 'Kamrul Islam',
+      phone: '01722222222',
+      whatsapp: '01722222222',
+      qualification: 'M.A',
+      specialization: 'English',
+      subjectIds: [],
+      courseIds: [],
+      batchIds: [],
+      joiningDate: '2026-01-01',
+      status: 'Active',
+      compensationCategory: 'FIXED_SALARY',
+      fixedSalary: 28000,
+      revenueSharePercent: 0,
+      mentoriumSharePercent: 100,
+      charitySharePercent: 0,
+      effectiveDate: '2026-01-01',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    },
+  ];
+
+  const course: Course = {
+    courseId: 'CRS-001',
+    name: 'SSC Science',
+    category: 'Secondary',
+    academicLevel: 'Class 9-10',
+    defaultFee: 2500,
+    subjectIds: [],
+    teacherIds: [],
+    status: 'Active',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  };
+
+  // Assign both teachers to course
+  syncCourseTeacherLinks({ course, nextTeacherIds: ['MIE-T001', 'MIE-T002', 'INVALID'], teachers });
+  assert.deepEqual(course.teacherIds, ['MIE-T001', 'MIE-T002']);
+  assert.deepEqual(teachers[0].courseIds, ['CRS-001']);
+  assert.deepEqual(teachers[1].courseIds, ['CRS-001']);
+
+  // Remove MIE-T002 from course
+  syncCourseTeacherLinks({ course, nextTeacherIds: ['MIE-T001'], teachers });
+  assert.deepEqual(course.teacherIds, ['MIE-T001']);
+  assert.deepEqual(teachers[1].courseIds, []);
+
+  // Batch teacher sync + revenueTeacherId auto-inclusion and cleanup
+  const batch: Batch = {
+    batchId: 'BAT-001',
+    name: 'SSC Morning A',
+    category: 'Regular Batch',
+    sessionId: 'SES-2026',
+    courseId: 'CRS-001',
+    className: 'Class 10',
+    subjectIds: [],
+    teacherIds: [],
+    schedule: 'Sun, Tue, Thu',
+    startDate: '2026-01-01',
+    feeType: 'BATCH_BASED',
+    monthlyFee: 2500,
+    visibility: 'PUBLIC',
+    revenueSharingEnabled: true,
+    revenueTeacherId: 'MIE-T001',
+    status: 'Active',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  };
+  const assignments: TeacherAssignment[] = [];
+
+  syncBatchTeacherLinks({
+    batch,
+    nextTeacherIds: ['MIE-T002'],
+    teachers,
+    teacherAssignments: assignments,
+    effectiveDate: '2026-11-28',
+  });
+  // Revenue lead MIE-T001 is automatically included in batch.teacherIds
+  assert.deepEqual(batch.teacherIds, ['MIE-T002', 'MIE-T001']);
+  assert.equal(assignments.filter((a) => a.status === 'Active').length, 2);
+
+  // Removing MIE-T002 ends their TeacherAssignment and detaches from teacher.batchIds
+  syncBatchTeacherLinks({
+    batch,
+    nextTeacherIds: ['MIE-T001'],
+    teachers,
+    teacherAssignments: assignments,
+    effectiveDate: '2026-11-28',
+  });
+  assert.deepEqual(teachers[1].batchIds, []);
+  assert.equal(assignments.find((a) => a.teacherId === 'MIE-T002')?.status, 'Ended');
+
+  // Safe batch deletion cleans up students, teachers, enrollments, assignments
+  const students: Student[] = [
+    {
+      internalId: 's1',
+      studentId: 'MIE-S001',
+      fullName: 'Arafat',
+      dateOfBirth: '2010-01-01',
+      presentAddress: 'Dhaka',
+      institution: 'Demo School',
+      academicLevel: 'Secondary',
+      currentClass: 'Class 10',
+      sessionId: 'SES-2026',
+      academicGroup: 'Science',
+      courseIds: ['CRS-001'],
+      subjectIds: [],
+      batchIds: ['BAT-001'],
+      guardianName: 'Guardian',
+      guardianRelationship: 'Father',
+      guardianPhone: '01700000001',
+      guardianWhatsapp: '01700000001',
+      admissionDate: '2026-01-01',
+      status: 'Active',
+      discountType: 'NONE',
+      discountValue: 0,
+      waiverAmount: 0,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    },
+  ];
+  const enrollments: Enrollment[] = [
+    {
+      enrollmentId: 'ENR-1',
+      studentId: 'MIE-S001',
+      batchId: 'BAT-001',
+      sessionId: 'SES-2026',
+      enrolledAt: '2026-01-01',
+      status: 'Active',
+    },
+  ];
+
+  const batchCleanup = cleanupDeletedBatchReferences({
+    batchId: 'BAT-001',
+    students,
+    teachers,
+    enrollments,
+    teacherAssignments: assignments,
+    removedDate: '2026-11-28',
+  });
+  assert.equal(batchCleanup.affectedStudents, 1);
+  assert.equal(batchCleanup.affectedTeachers, 1);
+  assert.equal(batchCleanup.endedEnrollments, 1);
+  assert.deepEqual(students[0].batchIds, []);
+  assert.deepEqual(teachers[0].batchIds, []);
+  assert.equal(enrollments[0].status, 'Removed');
+
+  // Safe course deletion unlinks batches, teachers, students, and subjects
+  const subjects = [{ courseIds: ['CRS-001'] }];
+  const courseCleanup = cleanupDeletedCourseReferences({
+    courseId: 'CRS-001',
+    students,
+    teachers,
+    batches: [batch],
+    subjects,
+  });
+  assert.equal(courseCleanup.affectedBatches, 1);
+  assert.equal(courseCleanup.affectedTeachers, 1);
+  assert.equal(batch.courseId, '');
+  assert.deepEqual(teachers[0].courseIds, []);
+  assert.deepEqual(subjects[0].courseIds, []);
+});
+
+test('Teacher Lifecycle Statuses: Active eligibility & directory filtering across Active/Inactive/Suspended/Resigned/Archived', () => {
+  assert.deepEqual(TEACHER_STATUSES, ['Active', 'Inactive', 'Suspended', 'Resigned', 'Archived']);
+  assert.equal(isTeacherActive('Active'), true);
+  assert.equal(isTeacherActive('Inactive'), false);
+  assert.equal(isTeacherActive('Suspended'), false);
+  assert.equal(isTeacherActive('Resigned'), false);
+  assert.equal(isTeacherActive('Archived'), false);
+
+  const sample = [
+    {
+      teacherId: 'MIE-T001',
+      fullName: 'Dr. Mahmudul Hasan',
+      phone: '01711000001',
+      specialization: 'Physics',
+      qualification: 'PhD',
+      status: 'Active' as const,
+      compensationCategory: 'REVENUE_SHARING' as const,
+    },
+    {
+      teacherId: 'MIE-T002',
+      fullName: 'Farhana Yasmin',
+      phone: '01811000002',
+      specialization: 'Mathematics',
+      qualification: 'M.Sc.',
+      status: 'Inactive' as const,
+      compensationCategory: 'FIXED_SALARY' as const,
+    },
+    {
+      teacherId: 'MIE-T003',
+      fullName: 'Tanvir Ahmed',
+      phone: '01911000003',
+      specialization: 'Chemistry',
+      qualification: 'M.Sc.',
+      status: 'Suspended' as const,
+      compensationCategory: 'REVENUE_SHARING' as const,
+    },
+    {
+      teacherId: 'MIE-T004',
+      fullName: 'Sadia Islam',
+      phone: '01611000004',
+      specialization: 'Biology',
+      qualification: 'M.Sc.',
+      status: 'Resigned' as const,
+      compensationCategory: 'FIXED_SALARY' as const,
+    },
+  ];
+
+  assert.equal(filterTeachers(sample, { status: 'ALL' }).length, 4);
+  assert.deepEqual(
+    filterTeachers(sample, { status: 'Inactive' }).map((t) => t.teacherId),
+    ['MIE-T002']
+  );
+  assert.deepEqual(
+    filterTeachers(sample, { status: 'Suspended' }).map((t) => t.teacherId),
+    ['MIE-T003']
+  );
+  assert.deepEqual(
+    filterTeachers(sample, { status: 'Resigned' }).map((t) => t.teacherId),
+    ['MIE-T004']
+  );
+  assert.deepEqual(
+    filterTeachers(sample, { compensationCategory: 'FIXED_SALARY', search: 'sadia' }).map((t) => t.teacherId),
+    ['MIE-T004']
+  );
+});
+
+test('Fee Management: Obligation fee adjustment recalculates net principal, delta, and blocks below paid principal', () => {
+  // Reduction from 2500 -> 2000 (500 credit adjustment)
+  const reduced = computeObligationFeeAdjustment({
+    previousNetPrincipal: 2500,
+    paidPrincipal: 1000,
+    principalAmount: 2500,
+    discountAmount: 300,
+    waiverAmount: 200,
+  });
+  assert.equal(reduced.valid, true);
+  assert.equal(reduced.netPrincipal, 2000);
+  assert.equal(reduced.delta, -500);
+
+  // Increase from 2500 -> 3000 (500 debit adjustment)
+  const increased = computeObligationFeeAdjustment({
+    previousNetPrincipal: 2500,
+    paidPrincipal: 0,
+    principalAmount: 3000,
+    discountAmount: 0,
+    waiverAmount: 0,
+  });
+  assert.equal(increased.valid, true);
+  assert.equal(increased.netPrincipal, 3000);
+  assert.equal(increased.delta, 500);
+
+  // Invalid: cannot reduce net principal below already paid principal
+  const invalid = computeObligationFeeAdjustment({
+    previousNetPrincipal: 2500,
+    paidPrincipal: 2000,
+    principalAmount: 2000,
+    discountAmount: 500,
+    waiverAmount: 0,
+  });
+  assert.equal(invalid.valid, false);
+  assert.equal(invalid.netPrincipal, 1500);
+  assert.ok(invalid.error?.includes('2000'));
+});
+
+
+
+

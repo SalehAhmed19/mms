@@ -1,0 +1,2346 @@
+import crypto from 'node:crypto';
+import type {
+  AcademicSession,
+  ApplicationStatus,
+  AttendanceEvent,
+  AttendanceSession,
+  AuditLog,
+  Batch,
+  CharityLedgerEntry,
+  Course,
+  DashboardSummary,
+  DiscountRecord,
+  Enrollment,
+  FeeObligation,
+  FeeStructure,
+  FineExemption,
+  GoogleSyncLog,
+  LateFineRecord,
+  Payment,
+  PaymentApplication,
+  PaymentMethod,
+  PublicUser,
+  QRToken,
+  RevenueAllocation,
+  StaffMember,
+  StaffStatus,
+  Student,
+  StudentStatus,
+  Subject,
+  SystemSettings,
+  Teacher,
+  TeacherAssignment,
+  TeacherSalaryRecord,
+  TeacherSettlement,
+  TeacherStatus,
+} from '../../src/types/mms';
+import {
+  calculateMonthlyFineAndStatus,
+  calculateNetMonthlyFee,
+  calculateRevenueDistribution,
+  canAccessPrivateBatch,
+  computeDurationMinutes,
+  computeObligationFeeAdjustment,
+  formatInstitutionalId,
+  getDhakaDateString,
+  hasFineRecordForDate,
+  validateAttendanceTransition,
+} from '../../src/lib/businessRules';
+import {
+  addId,
+  cleanupDeletedBatchReferences,
+  cleanupDeletedCourseReferences,
+  removeId,
+  syncBatchTeacherLinks,
+  syncCourseTeacherLinks,
+} from '../../src/lib/academicHelpers';
+import { mmsRepository, type MmsDatabaseSchema } from '../repositories/mmsRepository';
+
+function addAudit(
+  db: MmsDatabaseSchema,
+  actor: PublicUser,
+  actionType: string,
+  affectedEntity: string,
+  affectedRecordId: string,
+  requestId: string,
+  previousValue?: unknown,
+  updatedValue?: unknown,
+  metadata?: Record<string, unknown>
+): AuditLog {
+  const entry: AuditLog = {
+    auditId: `AUD-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+    userId: actor.userId,
+    userName: actor.fullName,
+    userRole: actor.role,
+    actionType,
+    affectedEntity,
+    affectedRecordId,
+    previousValue,
+    updatedValue,
+    timestamp: new Date().toISOString(),
+    requestId,
+    metadata,
+  };
+  db.auditLogs.unshift(entry);
+  return entry;
+}
+
+function generateOpaqueQrToken(
+  personId: string,
+  personType: 'STUDENT' | 'TEACHER' | 'STAFF',
+  issuedBy: string
+): QRToken {
+  const prefix = personType === 'STUDENT' ? 'S' : personType === 'TEACHER' ? 'T' : 'ST';
+  return {
+    qrTokenId: `QRT-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+    tokenValue: `MIEQR-${prefix}-${crypto.randomBytes(8).toString('hex').toUpperCase()}`,
+    personId,
+    personType,
+    status: 'Active',
+    issuedAt: new Date().toISOString(),
+    issuedBy,
+  };
+}
+
+function recalcObligationInPlace(obl: FeeObligation, evaluationDateDhaka: string, dailyRate: number) {
+  const calc = calculateMonthlyFineAndStatus({
+    billingYear: obl.billingYear,
+    billingMonth: obl.billingMonth,
+    netPrincipal: obl.netPrincipal,
+    paidPrincipal: obl.paidPrincipal,
+    paidFine: obl.paidFine,
+    evaluationDateDhaka,
+    principalCompletedDateDhaka: obl.principalCompletedDate,
+    applicationSubmitted: obl.applicationSubmitted,
+    applicationStatus: obl.applicationStatus,
+    fineExemptionStatus: obl.fineExemptionStatus,
+    approvedExemptionAmount: obl.approvedExemption,
+    dailyRate,
+  });
+
+  obl.paymentWindowStart = calc.paymentWindowStart;
+  obl.dueDate = calc.dueDate;
+  obl.chargeableLateDays = calc.chargeableLateDays;
+  obl.originalFine = calc.originalFine;
+  obl.approvedExemption = calc.approvedExemption;
+  obl.finalFine = calc.finalFine;
+  obl.fineProvisional = calc.fineProvisional;
+  obl.outstandingPrincipal = calc.outstandingPrincipal;
+  obl.totalOutstanding = calc.totalOutstanding;
+  obl.paymentStatus = calc.paymentStatus;
+  obl.lastFineCalculatedDate = evaluationDateDhaka;
+  obl.updatedAt = new Date().toISOString();
+}
+
+function appError(message: string, code: string, status: number) {
+  return Object.assign(new Error(message), { code, status });
+}
+
+export const mmsService = {
+  // ======================= DASHBOARD =======================
+  getDashboard(actor: PublicUser): DashboardSummary {
+    const db = mmsRepository.load();
+    const todayDhaka = getDhakaDateString();
+    const [yStr, mStr] = todayDhaka.split('-');
+    const currentYear = Number(yStr);
+    const currentMonth = Number(mStr);
+    const prevMonth = currentMonth === 1 ? 12 : currentMonth - 1;
+    const prevYear = currentMonth === 1 ? currentYear - 1 : currentYear;
+
+    const activeStudents = db.students.filter((s) => s.status === 'Active');
+    const newAdmissionsThisMonth = db.students.filter((s) =>
+      s.admissionDate.startsWith(`${yStr}-${mStr}`)
+    ).length;
+
+    const completedPayments = db.payments.filter((p) => p.status === 'Completed');
+    const monthlyCollection = completedPayments
+      .filter((p) => p.billingYear === currentYear && p.billingMonth === currentMonth)
+      .reduce((sum, p) => sum + p.totalAmount, 0);
+
+    const previousMonthCollection = completedPayments
+      .filter((p) => p.billingYear === prevYear && p.billingMonth === prevMonth)
+      .reduce((sum, p) => sum + p.totalAmount, 0);
+
+    const unpaidObligations = db.feeObligations.filter((o) => o.outstandingPrincipal > 0);
+    const outstandingPrincipal = unpaidObligations.reduce((s, o) => s + o.outstandingPrincipal, 0);
+    const studentsWithOutstanding = new Set(unpaidObligations.map((o) => o.studentId)).size;
+
+    const totalLateFines = db.feeObligations.reduce(
+      (sum, o) => sum + Math.max(0, o.finalFine - o.paidFine),
+      0
+    );
+
+    const todaySessions = db.attendanceSessions.filter(
+      (a) => a.date === todayDhaka && a.personType === 'STUDENT'
+    );
+    const todayPresentStudents = todaySessions.filter(
+      (a) => a.status === 'Present' || a.status === 'Late' || a.status === 'Incomplete Session'
+    ).length;
+    const todayAttendancePercent =
+      activeStudents.length > 0
+        ? Math.round((todayPresentStudents / activeStudents.length) * 100)
+        : 0;
+
+    const todayEvents = db.attendanceEvents.filter((e) => e.eventTimestamp.startsWith(todayDhaka));
+    const todayEntryEvents = todayEvents.filter((e) => e.eventType === 'ENTRY').length;
+    const todayExitEvents = todayEvents.filter((e) => e.eventType === 'EXIT').length;
+
+    const pendingFeeApplications = db.paymentApplications.filter(
+      (a) => a.reviewStatus === 'Submitted' || a.reviewStatus === 'Under Review'
+    ).length;
+
+    const pendingFineExemptions = db.feeObligations.filter(
+      (o) => o.fineExemptionStatus === 'Pending'
+    ).length;
+
+    const charityBalance = db.charityLedger.reduce((sum, c) => sum + c.amount, 0);
+    const teacherSettlementDue = db.teacherSettlements
+      .filter((s) => s.status === 'Pending' || s.status === 'Partially Settled')
+      .reduce((sum, s) => sum + s.currentPayable, 0);
+
+    // Build 6-month Financial Overview from actual records
+    const monthLabels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const financialOverview: DashboardSummary['financialOverview'] = [];
+    for (let offset = 3; offset >= 0; offset--) {
+      const d = new Date(Date.UTC(currentYear, currentMonth - 1 - offset, 1));
+      const y = d.getUTCFullYear();
+      const m = d.getUTCMonth() + 1;
+      const key = `${y}-${String(m).padStart(2, '0')}`;
+      const obls = db.feeObligations.filter((o) => o.billingYear === y && o.billingMonth === m);
+      const pays = completedPayments.filter((p) => p.billingYear === y && p.billingMonth === m);
+      financialOverview.push({
+        month: key,
+        label: `${monthLabels[m - 1]} ${y}`,
+        collectedPrincipal: pays.reduce((s, p) => s + p.principalPaid, 0),
+        outstandingPrincipal: obls.reduce((s, o) => s + o.outstandingPrincipal, 0),
+        lateFineCollected: pays.reduce((s, p) => s + p.finePaid, 0),
+      });
+    }
+
+    // Revenue distribution strictly from eligible RevenueAllocations (reconciled 66/33/1)
+    const revTotals = db.revenueAllocations.reduce(
+      (acc, r) => ({
+        eligibleRevenue: acc.eligibleRevenue + r.eligibleRevenue,
+        teacherShare: acc.teacherShare + r.teacherShare,
+        mentoriumShare: acc.mentoriumShare + r.mentoriumShare,
+        charityShare: acc.charityShare + r.charityShare,
+      }),
+      { eligibleRevenue: 0, teacherShare: 0, mentoriumShare: 0, charityShare: 0 }
+    );
+
+    // 7-day attendance trend
+    const sevenDayTrend: DashboardSummary['attendanceOverview']['sevenDayTrend'] = [];
+    for (let d = 6; d >= 0; d--) {
+      const dt = new Date(Date.now() - d * 24 * 60 * 60 * 1000);
+      const ymd = getDhakaDateString(dt);
+      const dayPresent = db.attendanceSessions.filter(
+        (a) =>
+          a.date === ymd &&
+          a.personType === 'STUDENT' &&
+          (a.status === 'Present' || a.status === 'Late' || a.status === 'Incomplete Session')
+      ).length;
+      const absent = Math.max(0, activeStudents.length - dayPresent);
+      sevenDayTrend.push({
+        date: ymd,
+        label: ymd.slice(5),
+        present: dayPresent,
+        absent,
+        rate: activeStudents.length > 0 ? Math.round((dayPresent / activeStudents.length) * 100) : 0,
+      });
+    }
+
+    const recentActivities = db.auditLogs.slice(0, 8).map((log) => ({
+      id: log.auditId,
+      type: log.actionType,
+      title: log.actionType.replace(/_/g, ' '),
+      entity: `${log.affectedEntity} · ${log.affectedRecordId}`,
+      actor: log.userName,
+      timestamp: log.timestamp,
+    }));
+
+    const failedSyncCount = db.googleSyncLogs.filter((s) => s.status === 'Failed').length;
+    const pendingSettlementsCount = db.teacherSettlements.filter(
+      (s) => s.status === 'Pending' || s.status === 'Partially Settled'
+    ).length;
+
+    const pendingActions: DashboardSummary['pendingActions'] = [
+      {
+        id: 'act-apps',
+        category: 'applications',
+        count: pendingFeeApplications,
+        route: '/fee-applications',
+        severity: pendingFeeApplications > 0 ? 'warning' : 'info',
+      },
+      {
+        id: 'act-exemptions',
+        category: 'exemptions',
+        count: pendingFineExemptions,
+        route: '/fine-exemptions',
+        severity: pendingFineExemptions > 0 ? 'warning' : 'info',
+      },
+      {
+        id: 'act-obligations',
+        category: 'obligations',
+        count: unpaidObligations.length,
+        route: '/obligations',
+        severity: unpaidObligations.length > 0 ? 'danger' : 'info',
+      },
+      {
+        id: 'act-sync',
+        category: 'sync',
+        count: failedSyncCount,
+        route: '/system/google-sheets',
+        severity: failedSyncCount > 0 ? 'danger' : 'info',
+      },
+      {
+        id: 'act-settlements',
+        category: 'settlements',
+        count: pendingSettlementsCount,
+        route: '/teacher-settlements',
+        severity: pendingSettlementsCount > 0 ? 'warning' : 'info',
+      },
+    ];
+
+    // Mask financial totals if role somehow lacks finance.read
+    const canSeeFinance = actor.permissions.includes('finance.read');
+
+    return {
+      demoData: db.systemSettings.demoMode,
+      currentDateDhaka: todayDhaka,
+      kpis: {
+        totalStudents: db.students.length,
+        activeStudents: activeStudents.length,
+        newAdmissionsThisMonth,
+        monthlyCollection: canSeeFinance ? monthlyCollection : 0,
+        previousMonthCollection: canSeeFinance ? previousMonthCollection : 0,
+        outstandingPrincipal: canSeeFinance ? outstandingPrincipal : 0,
+        studentsWithOutstanding: canSeeFinance ? studentsWithOutstanding : 0,
+        todayPresentStudents,
+        todayAttendancePercent,
+        todayEntryEvents,
+        todayExitEvents,
+        totalTeachers: db.teachers.filter((t) => t.status === 'Active').length,
+        totalStaff: db.staff.filter((st) => st.status === 'Active').length,
+        pendingFeeApplications: canSeeFinance ? pendingFeeApplications : 0,
+        pendingFineExemptions: canSeeFinance ? pendingFineExemptions : 0,
+        totalLateFines: canSeeFinance ? totalLateFines : 0,
+        charityBalance: canSeeFinance ? Math.round(charityBalance * 100) / 100 : 0,
+        teacherSettlementDue: canSeeFinance ? Math.round(teacherSettlementDue * 100) / 100 : 0,
+      },
+      financialOverview: canSeeFinance ? financialOverview : [],
+      revenueDistribution: canSeeFinance
+        ? {
+            eligibleRevenue: Math.round(revTotals.eligibleRevenue * 100) / 100,
+            teacherShare: Math.round(revTotals.teacherShare * 100) / 100,
+            mentoriumShare: Math.round(revTotals.mentoriumShare * 100) / 100,
+            charityShare: Math.round(revTotals.charityShare * 100) / 100,
+          }
+        : { eligibleRevenue: 0, teacherShare: 0, mentoriumShare: 0, charityShare: 0 },
+      attendanceOverview: {
+        presentToday: todayPresentStudents,
+        absentToday: Math.max(0, activeStudents.length - todayPresentStudents),
+        lateToday: todaySessions.filter((a) => a.status === 'Late').length,
+        incompleteSessions: todaySessions.filter((a) => a.status === 'Incomplete Session').length,
+        entryCount: todayEntryEvents,
+        exitCount: todayExitEvents,
+        sevenDayTrend,
+      },
+      recentActivities,
+      pendingActions,
+    };
+  },
+
+  // ======================= STUDENTS =======================
+  listStudents(actor: PublicUser, filters: { search?: string; className?: string; batchId?: string; status?: string }) {
+    const db = mmsRepository.load();
+    const allowPrivate = canAccessPrivateBatch(actor.role);
+    const privateBatchIds = new Set(db.batches.filter((b) => b.visibility === 'PRIVATE').map((b) => b.batchId));
+
+    const q = filters.search?.trim().toLowerCase() ?? '';
+    return db.students
+      .filter((s) => {
+        if (filters.status && filters.status !== 'ALL' && s.status !== filters.status) return false;
+        if (filters.className && filters.className !== 'ALL' && s.currentClass !== filters.className) return false;
+        if (filters.batchId && filters.batchId !== 'ALL') {
+          if (!allowPrivate && privateBatchIds.has(filters.batchId)) return false;
+          if (!s.batchIds.includes(filters.batchId)) return false;
+        }
+        if (q) {
+          const hit =
+            s.studentId.toLowerCase().includes(q) ||
+            s.fullName.toLowerCase().includes(q) ||
+            s.guardianPhone.toLowerCase().includes(q) ||
+            s.guardianName.toLowerCase().includes(q) ||
+            s.institution.toLowerCase().includes(q);
+          if (!hit) return false;
+        }
+        return true;
+      })
+      .map((s) => {
+        const visibleBatchIds = allowPrivate
+          ? s.batchIds
+          : s.batchIds.filter((bid) => !privateBatchIds.has(bid));
+        const studentObls = db.feeObligations.filter((o) => o.studentId === s.studentId);
+        const latestObl = studentObls.sort((a, b) =>
+          `${b.billingYear}-${String(b.billingMonth).padStart(2, '0')}`.localeCompare(
+            `${a.billingYear}-${String(a.billingMonth).padStart(2, '0')}`
+          )
+        )[0];
+        const qr = db.qrTokens.find((t) => t.personId === s.studentId && t.status === 'Active');
+        return {
+          ...s,
+          batchIds: visibleBatchIds,
+          latestPaymentStatus: latestObl?.paymentStatus ?? 'Unpaid',
+          totalOutstanding: studentObls.reduce((sum, o) => sum + o.totalOutstanding, 0),
+          activeQrToken: qr?.tokenValue,
+        };
+      });
+  },
+
+  getStudentDetail(actor: PublicUser, studentId: string) {
+    const db = mmsRepository.load();
+    const student = db.students.find((s) => s.studentId === studentId);
+    if (!student) throw appError('Student record not found.', 'RECORD_NOT_FOUND', 404);
+    const allowPrivate = canAccessPrivateBatch(actor.role);
+    const privateBatchIds = new Set(db.batches.filter((b) => b.visibility === 'PRIVATE').map((b) => b.batchId));
+
+    const visibleBatchIds = allowPrivate
+      ? student.batchIds
+      : student.batchIds.filter((bid) => !privateBatchIds.has(bid));
+
+    return {
+      student: { ...student, batchIds: visibleBatchIds },
+      batches: db.batches.filter((b) => visibleBatchIds.includes(b.batchId)),
+      subjects: db.subjects.filter((sub) => student.subjectIds.includes(sub.subjectId)),
+      obligations: db.feeObligations.filter((o) => o.studentId === studentId),
+      payments: db.payments.filter((p) => p.studentId === studentId),
+      ledger: db.financialLedger.filter((l) => l.studentId === studentId),
+      fines: db.lateFines.filter((f) => f.studentId === studentId),
+      applications: db.paymentApplications.filter((a) => a.studentId === studentId),
+      attendance: db.attendanceSessions.filter((a) => a.personId === studentId),
+      qrToken: db.qrTokens.find((q) => q.personId === studentId && q.status === 'Active') ?? null,
+      auditLogs: db.auditLogs.filter((l) => l.affectedRecordId === studentId).slice(0, 20),
+    };
+  },
+
+  async createStudent(
+    actor: PublicUser,
+    input: Omit<Student, 'internalId' | 'studentId' | 'qrTokenId' | 'createdAt' | 'updatedAt'>,
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      db.idCounters.student += 1;
+      const studentId = formatInstitutionalId('STUDENT', db.idCounters.student);
+      if (db.students.some((s) => s.studentId === studentId)) {
+        throw appError('Duplicate student ID conflict.', 'DUPLICATE_RECORD', 409);
+      }
+      const nowIso = new Date().toISOString();
+      const qr = generateOpaqueQrToken(studentId, 'STUDENT', actor.userId);
+      db.qrTokens.push(qr);
+
+      const student: Student = {
+        ...input,
+        internalId: crypto.randomUUID(),
+        studentId,
+        qrTokenId: qr.qrTokenId,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      db.students.unshift(student);
+
+      // Record batch enrollments
+      student.batchIds.forEach((batchId) => {
+        db.enrollments.push({
+          enrollmentId: `ENR-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+          studentId,
+          batchId,
+          sessionId: student.sessionId,
+          enrolledAt: student.admissionDate,
+          status: 'Active',
+        });
+      });
+
+      addAudit(db, actor, 'STUDENT_CREATED', 'Student', studentId, requestId, undefined, {
+        fullName: student.fullName,
+        currentClass: student.currentClass,
+        batchIds: student.batchIds,
+      });
+
+      return { student, qrToken: qr };
+    });
+  },
+
+  async updateStudent(
+    actor: PublicUser,
+    studentId: string,
+    patch: Partial<Omit<Student, 'internalId' | 'studentId' | 'createdAt'>>,
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      const target = db.students.find((s) => s.studentId === studentId);
+      if (!target) throw appError('Student not found.', 'RECORD_NOT_FOUND', 404);
+      const prev = { ...target };
+      Object.assign(target, patch, {
+        studentId: prev.studentId, // Institutional ID is permanent and immutable
+        internalId: prev.internalId,
+        updatedAt: new Date().toISOString(),
+      });
+      addAudit(db, actor, 'STUDENT_UPDATED', 'Student', studentId, requestId, { status: prev.status, batchIds: prev.batchIds }, { status: target.status, batchIds: target.batchIds });
+      return target;
+    });
+  },
+
+  async updateStudentStatus(actor: PublicUser, studentId: string, status: StudentStatus, requestId: string) {
+    return this.updateStudent(actor, studentId, { status }, requestId);
+  },
+
+  // ======================= TEACHERS & STAFF =======================
+  listTeachersAndStaff() {
+    const db = mmsRepository.load();
+    const teachers = db.teachers.map((t) => {
+      const allocs = db.revenueAllocations.filter((a) => a.teacherId === t.teacherId);
+      const totalEarnedShare = allocs.reduce((s, a) => s + a.teacherShare, 0);
+      const settlements = db.teacherSettlements.filter((st) => st.teacherId === t.teacherId);
+      const pendingSettlement = settlements
+        .filter((st) => st.status === 'Pending' || st.status === 'Partially Settled')
+        .reduce((s, st) => s + st.currentPayable, 0);
+      const qr = db.qrTokens.find((q) => q.personId === t.teacherId && q.status === 'Active');
+      return {
+        ...t,
+        totalEarnedShare: Math.round(totalEarnedShare * 100) / 100,
+        pendingSettlement: Math.round(pendingSettlement * 100) / 100,
+        activeQrToken: qr?.tokenValue,
+      };
+    });
+    const staff = db.staff.map((st) => ({
+      ...st,
+      activeQrToken: db.qrTokens.find((q) => q.personId === st.staffId && q.status === 'Active')?.tokenValue,
+    }));
+    return { teachers, staff, salaries: db.teacherSalaries, assignments: db.teacherAssignments };
+  },
+
+  async createTeacher(
+    actor: PublicUser,
+    input: Omit<Teacher, 'internalId' | 'teacherId' | 'qrTokenId' | 'createdAt' | 'updatedAt'>,
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      db.idCounters.teacher += 1;
+      const teacherId = formatInstitutionalId('TEACHER', db.idCounters.teacher);
+      if (db.teachers.some((t) => t.teacherId === teacherId)) {
+        throw appError('Duplicate teacher ID conflict.', 'DUPLICATE_RECORD', 409);
+      }
+      const nowIso = new Date().toISOString();
+      const qr = generateOpaqueQrToken(teacherId, 'TEACHER', actor.userId);
+      db.qrTokens.push(qr);
+
+      const isRevShare = input.compensationCategory === 'REVENUE_SHARING';
+      const teacher: Teacher = {
+        ...input,
+        internalId: crypto.randomUUID(),
+        teacherId,
+        courseIds: input.courseIds ?? [],
+        batchIds: input.batchIds ?? [],
+        revenueSharePercent: isRevShare ? 66 : 0,
+        mentoriumSharePercent: isRevShare ? 33 : 100,
+        charitySharePercent: isRevShare ? 1 : 0,
+        fixedSalary: isRevShare ? 0 : Math.max(0, input.fixedSalary),
+        qrTokenId: qr.qrTokenId,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      db.teachers.unshift(teacher);
+
+      // Sync initial course assignments if provided
+      for (const courseId of teacher.courseIds ?? []) {
+        const course = db.courses.find((c) => c.courseId === courseId);
+        if (course) {
+          syncCourseTeacherLinks({
+            course,
+            nextTeacherIds: addId(course.teacherIds, teacherId),
+            teachers: db.teachers,
+          });
+        }
+      }
+
+      // Sync initial batch assignments if provided
+      for (const batchId of teacher.batchIds) {
+        const batch = db.batches.find((b) => b.batchId === batchId);
+        if (batch && (batch.visibility !== 'PRIVATE' || canAccessPrivateBatch(actor.role))) {
+          syncBatchTeacherLinks({
+            batch,
+            nextTeacherIds: addId(batch.teacherIds, teacherId),
+            teachers: db.teachers,
+            teacherAssignments: db.teacherAssignments,
+            effectiveDate: teacher.effectiveDate,
+          });
+        }
+      }
+
+      addAudit(db, actor, 'TEACHER_CREATED', 'Teacher', teacherId, requestId, undefined, {
+        fullName: teacher.fullName,
+        compensationCategory: teacher.compensationCategory,
+      });
+      return { teacher, qrToken: qr };
+    });
+  },
+
+  getTeacherDetail(actor: PublicUser, teacherId: string) {
+    const db = mmsRepository.load();
+    const teacher = db.teachers.find((t) => t.teacherId === teacherId);
+    if (!teacher) throw appError('Teacher record not found.', 'RECORD_NOT_FOUND', 404);
+
+    const allowPrivate = canAccessPrivateBatch(actor.role);
+    const visibleBatchesAll = db.batches
+      .filter((b) => allowPrivate || b.visibility !== 'PRIVATE')
+      .map((b) => ({
+        ...b,
+        studentCount: db.students.filter((s) => s.status === 'Active' && s.batchIds.includes(b.batchId)).length,
+      }));
+
+    const assignedBatches = visibleBatchesAll.filter(
+      (b) => b.teacherIds.includes(teacherId) || teacher.batchIds.includes(b.batchId) || b.revenueTeacherId === teacherId
+    );
+    const assignedBatchIds = new Set(assignedBatches.map((b) => b.batchId));
+
+    const assignedCourses = db.courses.filter(
+      (c) => (c.teacherIds ?? []).includes(teacherId) || (teacher.courseIds ?? []).includes(c.courseId)
+    );
+
+    const uniqueStudentsTaught = new Set<string>();
+    for (const st of db.students) {
+      if (st.status === 'Active' && st.batchIds.some((bid) => assignedBatchIds.has(bid))) {
+        uniqueStudentsTaught.add(st.studentId);
+      }
+    }
+
+    const salaries = db.teacherSalaries.filter((s) => s.teacherId === teacherId);
+    const settlements = db.teacherSettlements.filter((st) => st.teacherId === teacherId);
+    const revenueAllocations = db.revenueAllocations.filter((a) => a.teacherId === teacherId);
+    const attendance = db.attendanceSessions.filter((a) => a.personId === teacherId);
+    const qrToken = db.qrTokens.find((q) => q.personId === teacherId && q.status === 'Active') ?? null;
+    const auditLogs = db.auditLogs.filter((l) => l.affectedRecordId === teacherId).slice(0, 25);
+
+    const totalEarnedShare = Math.round(revenueAllocations.reduce((sum, a) => sum + a.teacherShare, 0) * 100) / 100;
+    const totalSalaryPaid =
+      teacher.compensationCategory === 'FIXED_SALARY'
+        ? salaries.reduce((sum, s) => sum + s.paidAmount, 0)
+        : Math.round(settlements.reduce((sum, s) => sum + s.paidAmount, 0) * 100) / 100;
+    const pendingPayable =
+      teacher.compensationCategory === 'FIXED_SALARY'
+        ? salaries.reduce((sum, s) => sum + s.outstandingAmount, 0)
+        : Math.round(
+            settlements
+              .filter((s) => s.status === 'Pending' || s.status === 'Partially Settled')
+              .reduce((sum, s) => sum + s.currentPayable, 0) * 100
+          ) / 100;
+
+    return {
+      teacher: {
+        ...teacher,
+        courseIds: assignedCourses.map((c) => c.courseId),
+        batchIds: assignedBatches.map((b) => b.batchId),
+      },
+      courses: assignedCourses,
+      batches: assignedBatches,
+      allCourses: db.courses,
+      allBatches: visibleBatchesAll,
+      subjects: db.subjects.filter((sub) => teacher.subjectIds.includes(sub.subjectId)),
+      salaries,
+      settlements,
+      revenueAllocations,
+      attendance,
+      qrToken,
+      auditLogs,
+      stats: {
+        totalStudentsTaught: uniqueStudentsTaught.size,
+        totalEarnedShare,
+        totalSalaryPaid,
+        pendingPayable,
+      },
+    };
+  },
+
+  async updateTeacher(
+    actor: PublicUser,
+    teacherId: string,
+    patch: Partial<Omit<Teacher, 'internalId' | 'teacherId' | 'createdAt'>>,
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      const target = db.teachers.find((t) => t.teacherId === teacherId);
+      if (!target) throw appError('Teacher not found.', 'RECORD_NOT_FOUND', 404);
+      const prev = { ...target };
+
+      const nextCompCategory = patch.compensationCategory ?? target.compensationCategory;
+      const isRevShare = nextCompCategory === 'REVENUE_SHARING';
+
+      Object.assign(target, patch, {
+        teacherId: prev.teacherId,
+        internalId: prev.internalId,
+        compensationCategory: nextCompCategory,
+        revenueSharePercent: isRevShare ? 66 : 0,
+        mentoriumSharePercent: isRevShare ? 33 : 100,
+        charitySharePercent: isRevShare ? 1 : 0,
+        fixedSalary: isRevShare ? 0 : Math.max(0, patch.fixedSalary ?? target.fixedSalary),
+        updatedAt: new Date().toISOString(),
+      });
+
+      addAudit(
+        db,
+        actor,
+        'TEACHER_UPDATED',
+        'Teacher',
+        teacherId,
+        requestId,
+        { fullName: prev.fullName, status: prev.status, compensationCategory: prev.compensationCategory },
+        { fullName: target.fullName, status: target.status, compensationCategory: target.compensationCategory }
+      );
+      return target;
+    });
+  },
+
+  async updateTeacherStatus(actor: PublicUser, teacherId: string, status: TeacherStatus, requestId: string) {
+    return mmsRepository.withWriteLock((db) => {
+      const target = db.teachers.find((t) => t.teacherId === teacherId);
+      if (!target) throw appError('Teacher not found.', 'RECORD_NOT_FOUND', 404);
+      const prevStatus = target.status;
+      target.status = status;
+      target.updatedAt = new Date().toISOString();
+      addAudit(
+        db,
+        actor,
+        'TEACHER_STATUS_CHANGED',
+        'Teacher',
+        teacherId,
+        requestId,
+        { status: prevStatus },
+        { status: target.status }
+      );
+      return target;
+    });
+  },
+
+  async createStaff(
+    actor: PublicUser,
+    input: Omit<StaffMember, 'internalId' | 'staffId' | 'qrTokenId' | 'createdAt' | 'updatedAt'>,
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      db.idCounters.staff += 1;
+      const staffId = formatInstitutionalId('STAFF', db.idCounters.staff);
+      const nowIso = new Date().toISOString();
+      const qr = generateOpaqueQrToken(staffId, 'STAFF', actor.userId);
+      db.qrTokens.push(qr);
+      const member: StaffMember = {
+        ...input,
+        internalId: crypto.randomUUID(),
+        staffId,
+        qrTokenId: qr.qrTokenId,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      db.staff.unshift(member);
+      addAudit(db, actor, 'STAFF_CREATED', 'Staff', staffId, requestId, undefined, {
+        fullName: member.fullName,
+        designation: member.designation,
+      });
+      return { staff: member, qrToken: qr };
+    });
+  },
+
+  async updateStaffStatus(actor: PublicUser, staffId: string, status: StaffStatus, requestId: string) {
+    return mmsRepository.withWriteLock((db) => {
+      const target = db.staff.find((s) => s.staffId === staffId);
+      if (!target) throw appError('Staff member not found.', 'RECORD_NOT_FOUND', 404);
+      const prevStatus = target.status;
+      target.status = status;
+      target.updatedAt = new Date().toISOString();
+      addAudit(
+        db,
+        actor,
+        'STAFF_STATUS_CHANGED',
+        'Staff',
+        staffId,
+        requestId,
+        { status: prevStatus },
+        { status: target.status }
+      );
+      return target;
+    });
+  },
+
+  async recordTeacherSalaryPayment(
+    actor: PublicUser,
+    input: {
+      teacherId: string;
+      period: string;
+      amount: number;
+      paymentMethod?: PaymentMethod;
+      referenceNo?: string;
+    },
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      const teacher = db.teachers.find((t) => t.teacherId === input.teacherId);
+      if (!teacher) throw appError('Teacher not found.', 'RECORD_NOT_FOUND', 404);
+      const nowIso = new Date().toISOString();
+      const existing = db.teacherSalaries.find(
+        (s) => s.teacherId === input.teacherId && s.period === input.period
+      );
+      if (existing) {
+        existing.paidAmount += input.amount;
+        existing.lastPaymentAmount = input.amount;
+        existing.outstandingAmount = Math.max(0, existing.baseSalary - existing.paidAmount);
+        existing.paymentDate = getDhakaDateString();
+        existing.paymentMethod = input.paymentMethod || existing.paymentMethod || 'Bank Transfer';
+        existing.referenceNo = input.referenceNo || existing.referenceNo;
+        existing.receiptNumber = existing.receiptNumber || `RCP-${existing.salaryId}`;
+        existing.status = existing.outstandingAmount === 0 ? 'Paid' : 'Partial';
+        addAudit(db, actor, 'TEACHER_SALARY_PAID', 'TeacherSalary', existing.salaryId, requestId, undefined, existing);
+        return existing;
+      }
+      const salaryId = `SAL-${Date.now()}`;
+      const record: TeacherSalaryRecord = {
+        salaryId,
+        receiptNumber: `RCP-${salaryId}`,
+        teacherId: input.teacherId,
+        period: input.period,
+        baseSalary: teacher.fixedSalary,
+        paidAmount: input.amount,
+        lastPaymentAmount: input.amount,
+        outstandingAmount: Math.max(0, teacher.fixedSalary - input.amount),
+        paymentDate: getDhakaDateString(),
+        paymentMethod: input.paymentMethod || 'Bank Transfer',
+        referenceNo: input.referenceNo,
+        status: input.amount >= teacher.fixedSalary ? 'Paid' : 'Partial',
+        processedBy: actor.fullName,
+        createdAt: nowIso,
+      };
+      db.teacherSalaries.unshift(record);
+      addAudit(db, actor, 'TEACHER_SALARY_PAID', 'TeacherSalary', record.salaryId, requestId, undefined, record);
+      return record;
+    });
+  },
+
+  // ======================= ACADEMICS (COURSES, SUBJECTS, BATCHES, ENROLLMENTS) =======================
+  getAcademics(actor: PublicUser) {
+    const db = mmsRepository.load();
+    const allowPrivate = canAccessPrivateBatch(actor.role);
+    const visibleBatches = db.batches
+      .filter((b) => allowPrivate || b.visibility !== 'PRIVATE')
+      .map((b) => ({
+        ...b,
+        studentCount: db.students.filter((s) => s.status === 'Active' && s.batchIds.includes(b.batchId)).length,
+      }));
+    const visibleBatchIds = new Set(visibleBatches.map((b) => b.batchId));
+    return {
+      courses: db.courses,
+      subjects: db.subjects,
+      sessions: db.academicSessions,
+      batches: visibleBatches,
+      enrollments: db.enrollments.filter((e) => visibleBatchIds.has(e.batchId)),
+      teacherAssignments: db.teacherAssignments.filter((ta) => visibleBatchIds.has(ta.batchId)),
+    };
+  },
+
+  async createCourse(actor: PublicUser, input: Omit<Course, 'courseId' | 'createdAt'>, requestId: string) {
+    return mmsRepository.withWriteLock((db) => {
+      const maxNum = db.courses.reduce((m, c) => {
+        const n = Number(c.courseId.replace(/\D/g, ''));
+        return Number.isFinite(n) ? Math.max(m, n) : m;
+      }, 0);
+      const course: Course = {
+        ...input,
+        teacherIds: input.teacherIds ?? [],
+        courseId: `CRS-${String(maxNum + 1).padStart(3, '0')}`,
+        createdAt: new Date().toISOString(),
+      };
+      db.courses.push(course);
+      if (course.teacherIds && course.teacherIds.length > 0) {
+        syncCourseTeacherLinks({
+          course,
+          nextTeacherIds: course.teacherIds,
+          teachers: db.teachers,
+        });
+      }
+      addAudit(db, actor, 'COURSE_CREATED', 'Course', course.courseId, requestId, undefined, course);
+      return course;
+    });
+  },
+
+  async updateCourse(
+    actor: PublicUser,
+    courseId: string,
+    patch: Partial<Omit<Course, 'courseId' | 'createdAt'>>,
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      const course = db.courses.find((c) => c.courseId === courseId);
+      if (!course) throw appError('Course not found.', 'RECORD_NOT_FOUND', 404);
+      const prev = { ...course };
+
+      const { teacherIds, ...rest } = patch;
+      Object.assign(course, rest, { courseId: prev.courseId });
+
+      if (teacherIds !== undefined) {
+        syncCourseTeacherLinks({
+          course,
+          nextTeacherIds: teacherIds,
+          teachers: db.teachers,
+        });
+      }
+
+      addAudit(db, actor, 'COURSE_UPDATED', 'Course', courseId, requestId, prev, course);
+      return course;
+    });
+  },
+
+  async deleteCourse(actor: PublicUser, courseId: string, requestId: string) {
+    return mmsRepository.withWriteLock((db) => {
+      const idx = db.courses.findIndex((c) => c.courseId === courseId);
+      if (idx === -1) throw appError('Course not found.', 'RECORD_NOT_FOUND', 404);
+      const [removed] = db.courses.splice(idx, 1);
+
+      const summary = cleanupDeletedCourseReferences({
+        courseId,
+        students: db.students,
+        teachers: db.teachers,
+        batches: db.batches,
+        subjects: db.subjects,
+      });
+
+      addAudit(db, actor, 'COURSE_DELETED', 'Course', courseId, requestId, removed, summary);
+      return { deletedCourseId: courseId, ...summary };
+    });
+  },
+
+  async assignTeacherToCourse(actor: PublicUser, courseId: string, teacherId: string, requestId: string) {
+    return mmsRepository.withWriteLock((db) => {
+      const course = db.courses.find((c) => c.courseId === courseId);
+      const teacher = db.teachers.find((t) => t.teacherId === teacherId);
+      if (!course || !teacher) throw appError('Course or teacher not found.', 'RECORD_NOT_FOUND', 404);
+
+      syncCourseTeacherLinks({
+        course,
+        nextTeacherIds: addId(course.teacherIds, teacherId),
+        teachers: db.teachers,
+      });
+
+      addAudit(db, actor, 'COURSE_TEACHER_ASSIGNED', 'Course', courseId, requestId, undefined, {
+        courseId,
+        teacherId,
+        teacherName: teacher.fullName,
+      });
+      return course;
+    });
+  },
+
+  async removeTeacherFromCourse(actor: PublicUser, courseId: string, teacherId: string, requestId: string) {
+    return mmsRepository.withWriteLock((db) => {
+      const course = db.courses.find((c) => c.courseId === courseId);
+      if (!course) throw appError('Course not found.', 'RECORD_NOT_FOUND', 404);
+
+      syncCourseTeacherLinks({
+        course,
+        nextTeacherIds: removeId(course.teacherIds, teacherId),
+        teachers: db.teachers,
+      });
+
+      addAudit(db, actor, 'COURSE_TEACHER_REMOVED', 'Course', courseId, requestId, undefined, {
+        courseId,
+        teacherId,
+      });
+      return course;
+    });
+  },
+
+  async createSubject(actor: PublicUser, input: Omit<Subject, 'subjectId'>, requestId: string) {
+    return mmsRepository.withWriteLock((db) => {
+      const maxNum = db.subjects.reduce((m, s) => {
+        const n = Number(s.subjectId.replace(/\D/g, ''));
+        return Number.isFinite(n) ? Math.max(m, n) : m;
+      }, 0);
+      const subject: Subject = {
+        ...input,
+        subjectId: `SUB-${String(maxNum + 1).padStart(3, '0')}`,
+      };
+      db.subjects.push(subject);
+      addAudit(db, actor, 'SUBJECT_CREATED', 'Subject', subject.subjectId, requestId, undefined, subject);
+      return subject;
+    });
+  },
+
+  async createBatch(actor: PublicUser, input: Omit<Batch, 'batchId' | 'createdAt'>, requestId: string) {
+    if (input.visibility === 'PRIVATE' && !canAccessPrivateBatch(actor.role)) {
+      throw appError('Insufficient permission to create private batches.', 'ACCESS_DENIED', 403);
+    }
+    return mmsRepository.withWriteLock((db) => {
+      const maxNum = db.batches.reduce((m, b) => {
+        const n = Number(b.batchId.replace(/\D/g, ''));
+        return Number.isFinite(n) ? Math.max(m, n) : m;
+      }, 0);
+      const batch: Batch = {
+        ...input,
+        batchId: `BAT-${String(maxNum + 1).padStart(3, '0')}`,
+        createdAt: new Date().toISOString(),
+      };
+      db.batches.push(batch);
+      syncBatchTeacherLinks({
+        batch,
+        nextTeacherIds: batch.teacherIds,
+        teachers: db.teachers,
+        teacherAssignments: db.teacherAssignments,
+        effectiveDate: batch.startDate || getDhakaDateString(),
+      });
+      addAudit(db, actor, 'BATCH_CREATED', 'Batch', batch.batchId, requestId, undefined, batch);
+      return batch;
+    });
+  },
+
+  async updateBatch(
+    actor: PublicUser,
+    batchId: string,
+    patch: Partial<Omit<Batch, 'batchId' | 'createdAt'>>,
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      const batch = db.batches.find((b) => b.batchId === batchId);
+      if (!batch) throw appError('Batch not found.', 'RECORD_NOT_FOUND', 404);
+      if (
+        (batch.visibility === 'PRIVATE' || patch.visibility === 'PRIVATE') &&
+        !canAccessPrivateBatch(actor.role)
+      ) {
+        throw appError('Insufficient permission to modify private batches.', 'ACCESS_DENIED', 403);
+      }
+
+      const prev = { ...batch };
+      const { teacherIds, ...rest } = patch;
+      Object.assign(batch, rest, { batchId: prev.batchId });
+
+      if (!batch.revenueSharingEnabled) {
+        batch.revenueTeacherId = undefined;
+      }
+
+      if (teacherIds !== undefined || patch.revenueTeacherId !== undefined || patch.revenueSharingEnabled !== undefined) {
+        syncBatchTeacherLinks({
+          batch,
+          nextTeacherIds: teacherIds ?? batch.teacherIds,
+          teachers: db.teachers,
+          teacherAssignments: db.teacherAssignments,
+          effectiveDate: getDhakaDateString(),
+        });
+      }
+
+      addAudit(db, actor, 'BATCH_UPDATED', 'Batch', batchId, requestId, prev, batch);
+      return batch;
+    });
+  },
+
+  async deleteBatch(actor: PublicUser, batchId: string, requestId: string) {
+    return mmsRepository.withWriteLock((db) => {
+      const idx = db.batches.findIndex((b) => b.batchId === batchId);
+      if (idx === -1) throw appError('Batch not found.', 'RECORD_NOT_FOUND', 404);
+      const batch = db.batches[idx];
+      if (batch.visibility === 'PRIVATE' && !canAccessPrivateBatch(actor.role)) {
+        throw appError('Insufficient permission to delete private batches.', 'ACCESS_DENIED', 403);
+      }
+
+      const [removed] = db.batches.splice(idx, 1);
+      const summary = cleanupDeletedBatchReferences({
+        batchId,
+        students: db.students,
+        teachers: db.teachers,
+        enrollments: db.enrollments,
+        teacherAssignments: db.teacherAssignments,
+        removedDate: getDhakaDateString(),
+      });
+
+      addAudit(db, actor, 'BATCH_DELETED', 'Batch', batchId, requestId, removed, summary);
+      return { deletedBatchId: batchId, ...summary };
+    });
+  },
+
+  async assignTeacherToBatch(
+    actor: PublicUser,
+    batchId: string,
+    teacherId: string,
+    setAsRevenueTeacher: boolean,
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      const batch = db.batches.find((b) => b.batchId === batchId);
+      const teacher = db.teachers.find((t) => t.teacherId === teacherId);
+      if (!batch || !teacher) throw appError('Batch or teacher not found.', 'RECORD_NOT_FOUND', 404);
+      if (batch.visibility === 'PRIVATE' && !canAccessPrivateBatch(actor.role)) {
+        throw appError('Private batch access denied.', 'ACCESS_DENIED', 403);
+      }
+
+      if (setAsRevenueTeacher && batch.revenueSharingEnabled && teacher.compensationCategory === 'REVENUE_SHARING') {
+        batch.revenueTeacherId = teacherId;
+      }
+
+      syncBatchTeacherLinks({
+        batch,
+        nextTeacherIds: addId(batch.teacherIds, teacherId),
+        teachers: db.teachers,
+        teacherAssignments: db.teacherAssignments,
+        effectiveDate: getDhakaDateString(),
+      });
+
+      addAudit(db, actor, 'BATCH_TEACHER_ASSIGNED', 'Batch', batchId, requestId, undefined, {
+        batchId,
+        teacherId,
+        teacherName: teacher.fullName,
+        setAsRevenueTeacher,
+      });
+      return batch;
+    });
+  },
+
+  async removeTeacherFromBatch(actor: PublicUser, batchId: string, teacherId: string, requestId: string) {
+    return mmsRepository.withWriteLock((db) => {
+      const batch = db.batches.find((b) => b.batchId === batchId);
+      if (!batch) throw appError('Batch not found.', 'RECORD_NOT_FOUND', 404);
+      if (batch.visibility === 'PRIVATE' && !canAccessPrivateBatch(actor.role)) {
+        throw appError('Private batch access denied.', 'ACCESS_DENIED', 403);
+      }
+
+      if (batch.revenueTeacherId === teacherId) {
+        batch.revenueTeacherId = undefined;
+      }
+
+      syncBatchTeacherLinks({
+        batch,
+        nextTeacherIds: removeId(batch.teacherIds, teacherId),
+        teachers: db.teachers,
+        teacherAssignments: db.teacherAssignments,
+        effectiveDate: getDhakaDateString(),
+      });
+
+      addAudit(db, actor, 'BATCH_TEACHER_REMOVED', 'Batch', batchId, requestId, undefined, {
+        batchId,
+        teacherId,
+      });
+      return batch;
+    });
+  },
+
+  async assignStudentToBatch(
+    actor: PublicUser,
+    input: { studentId: string; batchId: string; transferFromBatchId?: string },
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      const student = db.students.find((s) => s.studentId === input.studentId);
+      const batch = db.batches.find((b) => b.batchId === input.batchId);
+      if (!student || !batch) throw appError('Student or batch not found.', 'RECORD_NOT_FOUND', 404);
+      if (batch.visibility === 'PRIVATE' && !canAccessPrivateBatch(actor.role)) {
+        throw appError('Private batch access denied.', 'ACCESS_DENIED', 403);
+      }
+
+      if (input.transferFromBatchId) {
+        student.batchIds = student.batchIds.filter((id) => id !== input.transferFromBatchId);
+        const oldEnr = db.enrollments.find(
+          (e) => e.studentId === student.studentId && e.batchId === input.transferFromBatchId && e.status === 'Active'
+        );
+        if (oldEnr) {
+          oldEnr.status = 'Transferred';
+          oldEnr.removedAt = getDhakaDateString();
+        }
+      }
+
+      if (!student.batchIds.includes(batch.batchId)) {
+        student.batchIds.push(batch.batchId);
+      }
+      const enrollment: Enrollment = {
+        enrollmentId: `ENR-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+        studentId: student.studentId,
+        batchId: batch.batchId,
+        sessionId: batch.sessionId,
+        enrolledAt: getDhakaDateString(),
+        transferredFromBatchId: input.transferFromBatchId,
+        status: 'Active',
+      };
+      db.enrollments.unshift(enrollment);
+      addAudit(db, actor, 'ENROLLMENT_UPDATED', 'Enrollment', enrollment.enrollmentId, requestId, undefined, enrollment);
+      return enrollment;
+    });
+  },
+
+  // ======================= FINANCE, FEES, OBLIGATIONS, PAYMENTS, FINES =======================
+  getFinanceOverview() {
+    const db = mmsRepository.load();
+    return {
+      feeStructures: db.feeStructures,
+      discounts: db.discounts,
+      obligations: db.feeObligations,
+      payments: db.payments,
+      ledger: db.financialLedger,
+      lateFines: db.lateFines,
+      applications: db.paymentApplications,
+      exemptions: db.fineExemptions,
+      revenueAllocations: db.revenueAllocations,
+      settlements: db.teacherSettlements,
+      charityLedger: db.charityLedger,
+      students: db.students.map((s) => ({
+        studentId: s.studentId,
+        fullName: s.fullName,
+        currentClass: s.currentClass,
+        status: s.status,
+        batchIds: s.batchIds,
+        guardianName: s.guardianName,
+        guardianPhone: s.guardianPhone,
+        guardianWhatsapp: s.guardianWhatsapp,
+        monthlyFeeOverride: s.monthlyFeeOverride,
+        discountType: s.discountType,
+        discountValue: s.discountValue,
+        waiverAmount: s.waiverAmount,
+        scholarshipInfo: s.scholarshipInfo,
+      })),
+      teachers: db.teachers.map((t) => ({
+        teacherId: t.teacherId,
+        fullName: t.fullName,
+        specialization: t.specialization,
+        phone: t.phone,
+        compensationCategory: t.compensationCategory,
+      })),
+      batches: db.batches.map((b) => ({
+        batchId: b.batchId,
+        name: b.name,
+        monthlyFee: b.monthlyFee,
+        revenueSharingEnabled: b.revenueSharingEnabled,
+        revenueTeacherId: b.revenueTeacherId,
+      })),
+    };
+  },
+
+  async createFeeStructure(actor: PublicUser, input: Omit<FeeStructure, 'feeStructureId' | 'createdAt'>, requestId: string) {
+    return mmsRepository.withWriteLock((db) => {
+      const maxNum = db.feeStructures.reduce((max, fs) => {
+        const num = Number(fs.feeStructureId.replace(/^FST-/i, ''));
+        return Number.isFinite(num) ? Math.max(max, num) : max;
+      }, 0);
+      const fsRecord: FeeStructure = {
+        ...input,
+        feeStructureId: `FST-${String(maxNum + 1).padStart(3, '0')}`,
+        createdAt: new Date().toISOString(),
+      };
+      db.feeStructures.unshift(fsRecord);
+      addAudit(db, actor, 'FEE_STRUCTURE_CREATED', 'FeeStructure', fsRecord.feeStructureId, requestId, undefined, fsRecord);
+      return fsRecord;
+    });
+  },
+
+  async updateFeeStructure(
+    actor: PublicUser,
+    feeStructureId: string,
+    patch: Partial<Omit<FeeStructure, 'feeStructureId' | 'createdAt'>>,
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      const target = db.feeStructures.find((fs) => fs.feeStructureId === feeStructureId);
+      if (!target) throw appError('Fee structure not found.', 'RECORD_NOT_FOUND', 404);
+      const prev = { ...target };
+      Object.assign(target, patch, {
+        feeStructureId: prev.feeStructureId,
+        createdAt: prev.createdAt,
+      });
+      addAudit(
+        db,
+        actor,
+        'FEE_STRUCTURE_UPDATED',
+        'FeeStructure',
+        feeStructureId,
+        requestId,
+        { name: prev.name, amount: prev.amount, feeType: prev.feeType, scope: prev.scope, status: prev.status },
+        { name: target.name, amount: target.amount, feeType: target.feeType, scope: target.scope, status: target.status }
+      );
+      return target;
+    });
+  },
+
+  async deleteFeeStructure(actor: PublicUser, feeStructureId: string, requestId: string) {
+    return mmsRepository.withWriteLock((db) => {
+      const idx = db.feeStructures.findIndex((fs) => fs.feeStructureId === feeStructureId);
+      if (idx === -1) throw appError('Fee structure not found.', 'RECORD_NOT_FOUND', 404);
+      const [removed] = db.feeStructures.splice(idx, 1);
+      for (const s of db.students) {
+        if (s.feeStructureId === feeStructureId) {
+          s.feeStructureId = undefined;
+        }
+      }
+      addAudit(db, actor, 'FEE_STRUCTURE_DELETED', 'FeeStructure', feeStructureId, requestId, removed, undefined);
+      return { deletedFeeStructureId: feeStructureId };
+    });
+  },
+
+  async updateFeeObligation(
+    actor: PublicUser,
+    obligationId: string,
+    input: {
+      principalAmount: number;
+      discountAmount: number;
+      waiverAmount: number;
+      reason: string;
+    },
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      const obl = db.feeObligations.find((o) => o.obligationId === obligationId);
+      if (!obl) throw appError('Fee obligation not found.', 'RECORD_NOT_FOUND', 404);
+
+      const prevSnapshot = {
+        principalAmount: obl.principalAmount,
+        discountAmount: obl.discountAmount,
+        waiverAmount: obl.waiverAmount,
+        netPrincipal: obl.netPrincipal,
+        totalOutstanding: obl.totalOutstanding,
+        paymentStatus: obl.paymentStatus,
+      };
+
+      const calc = computeObligationFeeAdjustment({
+        previousNetPrincipal: obl.netPrincipal,
+        paidPrincipal: obl.paidPrincipal,
+        principalAmount: input.principalAmount,
+        discountAmount: input.discountAmount,
+        waiverAmount: input.waiverAmount,
+      });
+
+      if (!calc.valid) {
+        throw appError(calc.error || 'Invalid fee adjustment.', 'VALIDATION_ERROR', 400);
+      }
+
+      obl.principalAmount = calc.principalAmount;
+      obl.discountAmount = calc.discountAmount;
+      obl.waiverAmount = calc.waiverAmount;
+      obl.netPrincipal = calc.netPrincipal;
+
+      if (obl.netPrincipal <= obl.paidPrincipal && !obl.principalCompletedDate) {
+        obl.principalCompletedDate = getDhakaDateString();
+      } else if (obl.netPrincipal > obl.paidPrincipal) {
+        obl.principalCompletedDate = undefined;
+      }
+
+      recalcObligationInPlace(obl, getDhakaDateString(), db.systemSettings.dailyLateFineBdt);
+
+      if (calc.delta !== 0) {
+        const lastStudentEntry = db.financialLedger.find((l) => l.studentId === obl.studentId);
+        const opening = lastStudentEntry ? lastStudentEntry.closingBalance : prevSnapshot.totalOutstanding;
+        const debit = calc.delta > 0 ? calc.delta : 0;
+        const credit = calc.delta < 0 ? Math.abs(calc.delta) : 0;
+        const closing = Math.max(0, opening + debit - credit);
+
+        db.financialLedger.unshift({
+          ledgerId: `LDG-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+          studentId: obl.studentId,
+          obligationId: obl.obligationId,
+          entryType: 'ADJUSTMENT',
+          debit,
+          credit,
+          openingBalance: opening,
+          closingBalance: closing,
+          description: `Fee adjusted (${obl.billingYear}-${String(obl.billingMonth).padStart(2, '0')}): ${input.reason}`,
+          referenceId: obl.obligationId,
+          actorId: actor.fullName,
+          createdAt: new Date().toISOString(),
+        });
+      }
+
+      addAudit(
+        db,
+        actor,
+        'FEE_OBLIGATION_ADJUSTED',
+        'FeeObligation',
+        obligationId,
+        requestId,
+        prevSnapshot,
+        {
+          principalAmount: obl.principalAmount,
+          discountAmount: obl.discountAmount,
+          waiverAmount: obl.waiverAmount,
+          netPrincipal: obl.netPrincipal,
+          totalOutstanding: obl.totalOutstanding,
+          paymentStatus: obl.paymentStatus,
+          reason: input.reason,
+        }
+      );
+
+      return obl;
+    });
+  },
+
+  /**
+   * Idempotent Monthly Fee Obligation Generator (SRS §9.6 & §10.2).
+   * Prevents duplicate obligations for the same student + billingMonth + billingYear.
+   */
+  async generateMonthlyObligations(
+    actor: PublicUser,
+    input: { billingMonth: number; billingYear: number },
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      const todayDhaka = getDhakaDateString();
+      const activeStudents = db.students.filter((s) => s.status === 'Active');
+      const created: FeeObligation[] = [];
+      let skipped = 0;
+
+      for (const student of activeStudents) {
+        const exists = db.feeObligations.some(
+          (o) =>
+            o.studentId === student.studentId &&
+            o.billingMonth === input.billingMonth &&
+            o.billingYear === input.billingYear
+        );
+        if (exists) {
+          skipped += 1;
+          continue;
+        }
+
+        const primaryBatch = db.batches.find((b) => student.batchIds.includes(b.batchId));
+        const originalFee = student.monthlyFeeOverride ?? primaryBatch?.monthlyFee ?? 1500;
+        const { discountAmount, waiverAmount, netPrincipal } = calculateNetMonthlyFee({
+          originalFee,
+          discountType: student.discountType,
+          discountValue: student.discountValue,
+          waiverAmount: student.waiverAmount,
+        });
+
+        db.idCounters.obligation += 1;
+        const obligationId = `OBL-${String(db.idCounters.obligation).padStart(3, '0')}`;
+        const nowIso = new Date().toISOString();
+
+        const obl: FeeObligation = {
+          obligationId,
+          studentId: student.studentId,
+          batchId: primaryBatch?.batchId,
+          billingMonth: input.billingMonth,
+          billingYear: input.billingYear,
+          principalAmount: originalFee,
+          discountAmount,
+          waiverAmount,
+          netPrincipal,
+          paidPrincipal: 0,
+          paidFine: 0,
+          outstandingPrincipal: netPrincipal,
+          paymentWindowStart: `${input.billingYear}-${String(input.billingMonth).padStart(2, '0')}-05`,
+          dueDate: `${input.billingYear}-${String(input.billingMonth).padStart(2, '0')}-15`,
+          chargeableLateDays: 0,
+          originalFine: 0,
+          approvedExemption: 0,
+          finalFine: 0,
+          fineProvisional: false,
+          totalOutstanding: netPrincipal,
+          paymentStatus: netPrincipal === 0 ? 'Waived' : 'Unpaid',
+          applicationSubmitted: false,
+          applicationStatus: 'Not Submitted',
+          fineExemptionStatus: 'Not Applicable',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+
+        recalcObligationInPlace(obl, todayDhaka, db.systemSettings.dailyLateFineBdt);
+        db.feeObligations.unshift(obl);
+
+        db.financialLedger.unshift({
+          ledgerId: `LDG-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+          studentId: student.studentId,
+          obligationId,
+          entryType: 'MONTHLY_FEE',
+          debit: netPrincipal,
+          credit: 0,
+          openingBalance: 0,
+          closingBalance: netPrincipal,
+          description: `Monthly fee generated for ${input.billingYear}-${String(input.billingMonth).padStart(2, '0')}`,
+          referenceId: obligationId,
+          actorId: actor.fullName,
+          createdAt: nowIso,
+        });
+
+        created.push(obl);
+      }
+
+      addAudit(db, actor, 'MONTHLY_OBLIGATIONS_GENERATED', 'FeeObligation', `${input.billingYear}-${input.billingMonth}`, requestId, undefined, {
+        createdCount: created.length,
+        skippedCount: skipped,
+      });
+
+      return { createdCount: created.length, skippedCount: skipped, created };
+    });
+  },
+
+  /**
+   * Authoritative Payment Collection Workflow (Tech Arch §10.4 + SRS §8 & §9.10).
+   */
+  async recordPayment(
+    actor: PublicUser,
+    input: {
+      obligationId: string;
+      principalPaid: number;
+      finePaid: number;
+      paymentDate: string;
+      paymentMethod: PaymentMethod;
+      referenceNo?: string;
+      remarks?: string;
+      idempotencyKey?: string;
+    },
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      if (input.idempotencyKey && db.payments.some((p) => p.idempotencyKey === input.idempotencyKey)) {
+        throw appError('Duplicate payment request detected and prevented.', 'DUPLICATE_RECORD', 409);
+      }
+      const obl = db.feeObligations.find((o) => o.obligationId === input.obligationId);
+      if (!obl) throw appError('Fee obligation not found.', 'RECORD_NOT_FOUND', 404);
+
+      const principalPaid = Math.max(0, Math.round(input.principalPaid));
+      const finePaid = Math.max(0, Math.round(input.finePaid));
+      const totalAmount = principalPaid + finePaid;
+      if (totalAmount <= 0) {
+        throw appError('Payment amount must be greater than zero.', 'VALIDATION_ERROR', 400);
+      }
+      if (principalPaid > obl.outstandingPrincipal) {
+        throw appError(
+          `Principal payment (৳${principalPaid}) exceeds outstanding principal (৳${obl.outstandingPrincipal}).`,
+          'VALIDATION_ERROR',
+          400
+        );
+      }
+      const remainingFine = Math.max(0, obl.finalFine - obl.paidFine);
+      if (finePaid > remainingFine) {
+        throw appError(
+          `Fine payment (৳${finePaid}) exceeds remaining payable fine (৳${remainingFine}).`,
+          'VALIDATION_ERROR',
+          400
+        );
+      }
+
+      db.idCounters.payment += 1;
+      const paymentId = `PAY-${String(db.idCounters.payment).padStart(3, '0')}`;
+      const nowIso = new Date().toISOString();
+
+      const payment: Payment = {
+        paymentId,
+        receiptNumber: `RCP-${paymentId}`,
+        idempotencyKey: input.idempotencyKey,
+        obligationId: obl.obligationId,
+        studentId: obl.studentId,
+        batchId: obl.batchId,
+        billingMonth: obl.billingMonth,
+        billingYear: obl.billingYear,
+        principalPaid,
+        finePaid,
+        totalAmount,
+        paymentDate: input.paymentDate || getDhakaDateString(),
+        paymentMethod: input.paymentMethod,
+        referenceNo: input.referenceNo,
+        receivedBy: actor.fullName,
+        remarks: input.remarks,
+        status: 'Completed',
+        createdAt: nowIso,
+      };
+      db.payments.unshift(payment);
+
+      const prevBalance = obl.totalOutstanding;
+      obl.paidPrincipal += principalPaid;
+      obl.paidFine += finePaid;
+      if (obl.paidPrincipal >= obl.netPrincipal && !obl.principalCompletedDate) {
+        obl.principalCompletedDate = payment.paymentDate;
+      }
+
+      recalcObligationInPlace(obl, getDhakaDateString(), db.systemSettings.dailyLateFineBdt);
+
+      // Immutable financial ledger record
+      db.financialLedger.unshift({
+        ledgerId: `LDG-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+        studentId: obl.studentId,
+        obligationId: obl.obligationId,
+        paymentId,
+        entryType: 'PAYMENT',
+        debit: 0,
+        credit: totalAmount,
+        openingBalance: prevBalance,
+        closingBalance: obl.totalOutstanding,
+        description: `Payment ${paymentId} via ${payment.paymentMethod} (Principal ৳${principalPaid}, Fine ৳${finePaid})`,
+        referenceId: paymentId,
+        actorId: actor.fullName,
+        createdAt: nowIso,
+      });
+
+      // Eligible Revenue Allocation (66% Teacher / 33% Mentorium / 1% Charity) ONLY on eligible collected principal
+      let allocation: RevenueAllocation | null = null;
+      const batch = db.batches.find((b) => b.batchId === obl.batchId);
+      if (principalPaid > 0 && batch?.revenueSharingEnabled && batch.revenueTeacherId) {
+        const dist = calculateRevenueDistribution(principalPaid, {
+          teacherPct: db.systemSettings.revenueShareTeacherPct,
+          mentoriumPct: db.systemSettings.revenueShareMentoriumPct,
+          charityPct: db.systemSettings.revenueShareCharityPct,
+        });
+        const period = `${obl.billingYear}-${String(obl.billingMonth).padStart(2, '0')}`;
+        allocation = {
+          allocationId: `REV-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+          paymentId,
+          studentId: obl.studentId,
+          batchId: batch.batchId,
+          teacherId: batch.revenueTeacherId,
+          allocationPeriod: period,
+          eligibleRevenue: dist.eligibleRevenue,
+          teacherPercent: dist.teacherPercent,
+          mentoriumPercent: dist.mentoriumPercent,
+          charityPercent: dist.charityPercent,
+          teacherShare: dist.teacherShare,
+          mentoriumShare: dist.mentoriumShare,
+          charityShare: dist.charityShare,
+          isReversal: false,
+          createdAt: nowIso,
+        };
+        db.revenueAllocations.unshift(allocation);
+
+        // Separate Charity Ledger 1% credit
+        const currentCharityBal = db.charityLedger.reduce((s, c) => s + c.amount, 0);
+        const newCharityBal = Math.round((currentCharityBal + dist.charityShare) * 100) / 100;
+        db.charityLedger.unshift({
+          charityId: `CHR-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+          entryType: 'ALLOCATION',
+          sourcePaymentId: paymentId,
+          sourceAllocationId: allocation.allocationId,
+          amount: dist.charityShare,
+          balanceAfter: newCharityBal,
+          purpose: `1% charity share from ${paymentId} (${obl.studentId})`,
+          date: payment.paymentDate,
+          recordedBy: actor.fullName,
+          createdAt: nowIso,
+        });
+
+        // Update or create Teacher Settlement for this period
+        const existingSet = db.teacherSettlements.find(
+          (st) => st.teacherId === batch.revenueTeacherId && st.period === period
+        );
+        if (existingSet) {
+          existingSet.eligibleCollectedRevenue =
+            Math.round((existingSet.eligibleCollectedRevenue + dist.eligibleRevenue) * 100) / 100;
+          existingSet.teacherShare = Math.round((existingSet.teacherShare + dist.teacherShare) * 100) / 100;
+          existingSet.currentPayable = Math.max(
+            0,
+            Math.round((existingSet.teacherShare + existingSet.previousOutstanding - existingSet.paidAmount) * 100) / 100
+          );
+          existingSet.status =
+            existingSet.currentPayable === 0
+              ? 'Settled'
+              : existingSet.paidAmount > 0
+                ? 'Partially Settled'
+                : 'Pending';
+          existingSet.updatedAt = nowIso;
+        } else {
+          db.teacherSettlements.unshift({
+            settlementId: `SET-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+            teacherId: batch.revenueTeacherId,
+            period,
+            batchIds: [batch.batchId],
+            eligibleCollectedRevenue: dist.eligibleRevenue,
+            teacherShare: dist.teacherShare,
+            previousOutstanding: 0,
+            paidAmount: 0,
+            currentPayable: dist.teacherShare,
+            status: 'Pending',
+            processedBy: actor.fullName,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          });
+        }
+      }
+
+      addAudit(db, actor, 'PAYMENT_RECORDED', 'Payment', paymentId, requestId, undefined, {
+        obligationId: obl.obligationId,
+        studentId: obl.studentId,
+        principalPaid,
+        finePaid,
+      });
+
+      return { payment, obligation: obl, allocation };
+    });
+  },
+
+  /**
+   * Auditable Payment Reversal (SRS §8.8 & §9.10): NEVER deletes original payment or ledger records.
+   */
+  async reversePayment(actor: PublicUser, paymentId: string, reason: string, requestId: string) {
+    return mmsRepository.withWriteLock((db) => {
+      const payment = db.payments.find((p) => p.paymentId === paymentId);
+      if (!payment) throw appError('Payment record not found.', 'RECORD_NOT_FOUND', 404);
+      if (payment.status === 'Reversed') {
+        throw appError('This payment has already been reversed.', 'CONFLICT_ERROR', 409);
+      }
+      const obl = db.feeObligations.find((o) => o.obligationId === payment.obligationId);
+      if (!obl) throw appError('Linked fee obligation not found.', 'RECORD_NOT_FOUND', 404);
+
+      const nowIso = new Date().toISOString();
+      payment.status = 'Reversed';
+      payment.reversalReason = reason;
+
+      const prevBalance = obl.totalOutstanding;
+      obl.paidPrincipal = Math.max(0, obl.paidPrincipal - payment.principalPaid);
+      obl.paidFine = Math.max(0, obl.paidFine - payment.finePaid);
+      if (obl.paidPrincipal < obl.netPrincipal) {
+        obl.principalCompletedDate = undefined;
+      }
+      recalcObligationInPlace(obl, getDhakaDateString(), db.systemSettings.dailyLateFineBdt);
+
+      db.financialLedger.unshift({
+        ledgerId: `LDG-REV-${Date.now()}`,
+        studentId: obl.studentId,
+        obligationId: obl.obligationId,
+        paymentId: payment.paymentId,
+        entryType: 'REVERSAL',
+        debit: payment.totalAmount,
+        credit: 0,
+        openingBalance: prevBalance,
+        closingBalance: obl.totalOutstanding,
+        description: `Reversal of ${payment.paymentId}: ${reason}`,
+        referenceId: payment.paymentId,
+        actorId: actor.fullName,
+        createdAt: nowIso,
+      });
+
+      // Reverse any associated revenue allocation & charity allocation
+      const origAlloc = db.revenueAllocations.find((a) => a.paymentId === payment.paymentId && !a.isReversal);
+      if (origAlloc) {
+        const revAlloc: RevenueAllocation = {
+          ...origAlloc,
+          allocationId: `REV-R-${Date.now()}`,
+          eligibleRevenue: -origAlloc.eligibleRevenue,
+          teacherShare: -origAlloc.teacherShare,
+          mentoriumShare: -origAlloc.mentoriumShare,
+          charityShare: -origAlloc.charityShare,
+          isReversal: true,
+          reversesAllocationId: origAlloc.allocationId,
+          createdAt: nowIso,
+        };
+        db.revenueAllocations.unshift(revAlloc);
+
+        const curBal = db.charityLedger.reduce((s, c) => s + c.amount, 0);
+        const nextBal = Math.round((curBal - origAlloc.charityShare) * 100) / 100;
+        db.charityLedger.unshift({
+          charityId: `CHR-R-${Date.now()}`,
+          entryType: 'REVERSAL',
+          sourcePaymentId: payment.paymentId,
+          sourceAllocationId: revAlloc.allocationId,
+          amount: -origAlloc.charityShare,
+          balanceAfter: nextBal,
+          purpose: `Charity reversal for reversed payment ${payment.paymentId}: ${reason}`,
+          date: getDhakaDateString(),
+          recordedBy: actor.fullName,
+          createdAt: nowIso,
+        });
+      }
+
+      addAudit(db, actor, 'PAYMENT_REVERSED', 'Payment', paymentId, requestId, { status: 'Completed' }, { status: 'Reversed', reason });
+      return { payment, obligation: obl };
+    });
+  },
+
+  /**
+   * Idempotent Daily Late Fine Recalculation (SRS §10.4 & §10.16 #13).
+   */
+  async recalculateDailyFines(actor: PublicUser, evaluationDateDhaka: string | undefined, requestId: string) {
+    return mmsRepository.withWriteLock((db) => {
+      const targetDate = evaluationDateDhaka || getDhakaDateString();
+      let updatedCount = 0;
+      let newFineEntries = 0;
+      let duplicatesPrevented = 0;
+
+      for (const obl of db.feeObligations) {
+        recalcObligationInPlace(obl, targetDate, db.systemSettings.dailyLateFineBdt);
+        updatedCount += 1;
+
+        if (obl.originalFine > 0) {
+          if (hasFineRecordForDate(db.lateFines, obl.obligationId, targetDate)) {
+            duplicatesPrevented += 1;
+          } else {
+            db.lateFines.unshift({
+              fineId: `FIN-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+              studentId: obl.studentId,
+              obligationId: obl.obligationId,
+              billingPeriod: `${obl.billingYear}-${String(obl.billingMonth).padStart(2, '0')}`,
+              fineDate: targetDate,
+              dailyRate: db.systemSettings.dailyLateFineBdt,
+              chargeableDayCount: obl.chargeableLateDays,
+              calculatedAmount: obl.originalFine,
+              exemptedAmount: obl.approvedExemption,
+              finalAmount: obl.finalFine,
+              fineStatus: obl.fineProvisional
+                ? 'Provisional'
+                : obl.approvedExemption > 0 && obl.finalFine === 0
+                  ? 'Exempted'
+                  : obl.approvedExemption > 0
+                    ? 'Partially Exempted'
+                    : 'Applicable',
+              calculationTimestamp: new Date().toISOString(),
+            });
+            newFineEntries += 1;
+          }
+        }
+      }
+
+      addAudit(db, actor, 'DAILY_FINES_RECALCULATED', 'LateFine', targetDate, requestId, undefined, {
+        updatedCount,
+        newFineEntries,
+        duplicatesPrevented,
+      });
+
+      return { evaluationDate: targetDate, updatedCount, newFineEntries, duplicatesPrevented };
+    });
+  },
+
+  // ======================= PAYMENT APPLICATIONS & FINE EXEMPTIONS =======================
+  async submitPaymentApplication(
+    actor: PublicUser,
+    input: { obligationId: string; referenceNumber?: string; reason: string; submissionDate?: string },
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      const obl = db.feeObligations.find((o) => o.obligationId === input.obligationId);
+      if (!obl) throw appError('Fee obligation not found.', 'RECORD_NOT_FOUND', 404);
+
+      const nowIso = new Date().toISOString();
+      const app: PaymentApplication = {
+        applicationId: `APP-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+        studentId: obl.studentId,
+        obligationId: obl.obligationId,
+        billingMonth: obl.billingMonth,
+        billingYear: obl.billingYear,
+        submitted: true,
+        submissionDate: input.submissionDate || getDhakaDateString(),
+        referenceNumber: input.referenceNumber,
+        reason: input.reason,
+        reviewStatus: 'Submitted',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      db.paymentApplications.unshift(app);
+
+      // Submitting an application NEVER automatically removes a fine; sets provisional pending state
+      obl.applicationSubmitted = true;
+      obl.applicationStatus = 'Submitted';
+      if (obl.fineExemptionStatus === 'Not Applicable') {
+        obl.fineExemptionStatus = 'Pending';
+      }
+      recalcObligationInPlace(obl, getDhakaDateString(), db.systemSettings.dailyLateFineBdt);
+
+      addAudit(db, actor, 'APPLICATION_SUBMITTED', 'PaymentApplication', app.applicationId, requestId, undefined, app);
+      return { application: app, obligation: obl };
+    });
+  },
+
+  async reviewPaymentApplication(
+    actor: PublicUser,
+    applicationId: string,
+    input: { reviewStatus: ApplicationStatus; adminComments?: string },
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      const app = db.paymentApplications.find((a) => a.applicationId === applicationId);
+      if (!app) throw appError('Application not found.', 'RECORD_NOT_FOUND', 404);
+      const obl = db.feeObligations.find((o) => o.obligationId === app.obligationId);
+      if (!obl) throw appError('Obligation not found.', 'RECORD_NOT_FOUND', 404);
+
+      const prevStatus = app.reviewStatus;
+      app.reviewStatus = input.reviewStatus;
+      app.reviewedBy = actor.fullName;
+      app.reviewDate = getDhakaDateString();
+      app.adminComments = input.adminComments;
+      app.updatedAt = new Date().toISOString();
+
+      obl.applicationStatus = input.reviewStatus;
+      if (input.reviewStatus === 'Rejected') {
+        obl.fineExemptionStatus = 'Rejected';
+        obl.approvedExemption = 0;
+      } else if (input.reviewStatus === 'Not Submitted') {
+        obl.applicationSubmitted = false;
+        obl.fineExemptionStatus = 'Not Applicable';
+      }
+      recalcObligationInPlace(obl, getDhakaDateString(), db.systemSettings.dailyLateFineBdt);
+
+      addAudit(
+        db,
+        actor,
+        'APPLICATION_REVIEWED',
+        'PaymentApplication',
+        applicationId,
+        requestId,
+        { reviewStatus: prevStatus },
+        { reviewStatus: input.reviewStatus, adminComments: input.adminComments }
+      );
+      return { application: app, obligation: obl };
+    });
+  },
+
+  async decideFineExemption(
+    actor: PublicUser,
+    input: {
+      obligationId: string;
+      applicationId?: string;
+      decision: 'APPROVE_FULL' | 'APPROVE_PARTIAL' | 'REJECT';
+      exemptionAmount?: number;
+      approvedPeriod?: string;
+      reason: string;
+    },
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      const obl = db.feeObligations.find((o) => o.obligationId === input.obligationId);
+      if (!obl) throw appError('Fee obligation not found.', 'RECORD_NOT_FOUND', 404);
+
+      recalcObligationInPlace(obl, getDhakaDateString(), db.systemSettings.dailyLateFineBdt);
+      const nowIso = new Date().toISOString();
+
+      let exemptionAmount = 0;
+      let exemptionType: 'FULL' | 'PARTIAL' = 'FULL';
+      if (input.decision === 'APPROVE_FULL') {
+        exemptionAmount = obl.originalFine;
+        exemptionType = 'FULL';
+        obl.fineExemptionStatus = 'Approved';
+        obl.applicationStatus = obl.applicationSubmitted ? 'Approved' : obl.applicationStatus;
+      } else if (input.decision === 'APPROVE_PARTIAL') {
+        const requested = Math.round(input.exemptionAmount ?? 0);
+        if (requested <= 0 || requested > obl.originalFine) {
+          throw appError(
+            `Partial exemption must be between ৳1 and the original fine (৳${obl.originalFine}).`,
+            'VALIDATION_ERROR',
+            400
+          );
+        }
+        exemptionAmount = requested;
+        exemptionType = 'PARTIAL';
+        obl.fineExemptionStatus = 'Approved';
+        obl.applicationStatus = obl.applicationSubmitted ? 'Approved' : obl.applicationStatus;
+      } else {
+        exemptionAmount = 0;
+        obl.fineExemptionStatus = 'Rejected';
+        if (obl.applicationSubmitted) obl.applicationStatus = 'Rejected';
+      }
+
+      const prevFine = obl.finalFine;
+      obl.approvedExemption = exemptionAmount;
+      recalcObligationInPlace(obl, getDhakaDateString(), db.systemSettings.dailyLateFineBdt);
+
+      const exemption: FineExemption = {
+        exemptionId: `EXM-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+        studentId: obl.studentId,
+        obligationId: obl.obligationId,
+        applicationId: input.applicationId,
+        exemptionType,
+        originalFineSnapshot: obl.originalFine,
+        exemptionAmount,
+        finalFineAfterExemption: obl.finalFine,
+        approvedPeriod: input.approvedPeriod,
+        reason: input.reason,
+        approvedBy: actor.fullName,
+        approvedDate: getDhakaDateString(),
+        status: input.decision === 'REJECT' ? 'Rejected' : 'Approved',
+        createdAt: nowIso,
+      };
+      db.fineExemptions.unshift(exemption);
+
+      if (input.applicationId) {
+        const app = db.paymentApplications.find((a) => a.applicationId === input.applicationId);
+        if (app) {
+          app.reviewStatus = input.decision === 'REJECT' ? 'Rejected' : 'Approved';
+          app.reviewedBy = actor.fullName;
+          app.reviewDate = getDhakaDateString();
+          app.adminComments = input.reason;
+          app.updatedAt = nowIso;
+        }
+      }
+
+      if (exemptionAmount > 0) {
+        db.financialLedger.unshift({
+          ledgerId: `LDG-EXM-${Date.now()}`,
+          studentId: obl.studentId,
+          obligationId: obl.obligationId,
+          entryType: 'FINE_EXEMPTION',
+          debit: 0,
+          credit: exemptionAmount,
+          openingBalance: obl.outstandingPrincipal + prevFine,
+          closingBalance: obl.totalOutstanding,
+          description: `${exemptionType} fine exemption approved (${exemption.exemptionId}): ${input.reason}`,
+          referenceId: exemption.exemptionId,
+          actorId: actor.fullName,
+          createdAt: nowIso,
+        });
+      }
+
+      addAudit(
+        db,
+        actor,
+        input.decision === 'REJECT' ? 'FINE_EXEMPTION_REJECTED' : 'FINE_EXEMPTION_APPROVED',
+        'FineExemption',
+        exemption.exemptionId,
+        requestId,
+        { finalFine: prevFine },
+        { originalFine: obl.originalFine, approvedExemption: exemptionAmount, finalFine: obl.finalFine }
+      );
+
+      return { exemption, obligation: obl };
+    });
+  },
+
+  // ======================= SETTLEMENTS & CHARITY =======================
+  async payTeacherSettlement(
+    actor: PublicUser,
+    settlementId: string,
+    input: { amount: number; paymentMethod: PaymentMethod; referenceNo?: string; remarks?: string },
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      const settlement = db.teacherSettlements.find((s) => s.settlementId === settlementId);
+      if (!settlement) throw appError('Teacher settlement record not found.', 'RECORD_NOT_FOUND', 404);
+      if (input.amount <= 0 || input.amount > settlement.currentPayable) {
+        throw appError(
+          `Settlement payment must be between ৳1 and current payable (৳${settlement.currentPayable}).`,
+          'VALIDATION_ERROR',
+          400
+        );
+      }
+      const prevPaid = settlement.paidAmount;
+      settlement.paidAmount = Math.round((settlement.paidAmount + input.amount) * 100) / 100;
+      settlement.lastPaymentAmount = input.amount;
+      settlement.receiptNumber = settlement.receiptNumber || `RCP-${settlement.settlementId}`;
+      settlement.currentPayable = Math.max(
+        0,
+        Math.round((settlement.teacherShare + settlement.previousOutstanding - settlement.paidAmount) * 100) / 100
+      );
+      settlement.settlementDate = getDhakaDateString();
+      settlement.paymentMethod = input.paymentMethod;
+      settlement.referenceNo = input.referenceNo;
+      settlement.remarks = input.remarks;
+      settlement.status = settlement.currentPayable === 0 ? 'Settled' : 'Partially Settled';
+      settlement.updatedAt = new Date().toISOString();
+
+      addAudit(
+        db,
+        actor,
+        'TEACHER_SETTLEMENT_PAID',
+        'TeacherSettlement',
+        settlementId,
+        requestId,
+        { paidAmount: prevPaid },
+        { paidAmount: settlement.paidAmount, status: settlement.status }
+      );
+      return settlement;
+    });
+  },
+
+  async recordCharityDisbursement(
+    actor: PublicUser,
+    input: { amount: number; beneficiary: string; purpose: string; date?: string },
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      const currentBal = Math.round(db.charityLedger.reduce((s, c) => s + c.amount, 0) * 100) / 100;
+      if (input.amount <= 0 || input.amount > currentBal) {
+        throw appError(
+          `Disbursement must be between ৳1 and available charity balance (৳${currentBal}).`,
+          'VALIDATION_ERROR',
+          400
+        );
+      }
+      const nextBal = Math.round((currentBal - input.amount) * 100) / 100;
+      const entry: CharityLedgerEntry = {
+        charityId: `CHR-DIS-${Date.now()}`,
+        entryType: 'DISBURSEMENT',
+        amount: -input.amount,
+        balanceAfter: nextBal,
+        beneficiary: input.beneficiary,
+        purpose: input.purpose,
+        date: input.date || getDhakaDateString(),
+        recordedBy: actor.fullName,
+        createdAt: new Date().toISOString(),
+      };
+      db.charityLedger.unshift(entry);
+      addAudit(db, actor, 'CHARITY_DISBURSED', 'CharityLedger', entry.charityId, requestId, { balance: currentBal }, { balance: nextBal, amount: input.amount });
+      return entry;
+    });
+  },
+
+  // ======================= QR ATTENDANCE =======================
+  getAttendanceData(dateFilter?: string) {
+    const db = mmsRepository.load();
+    const targetDate = dateFilter || getDhakaDateString();
+    return {
+      date: targetDate,
+      dailySessions: db.attendanceSessions.filter((a) => a.date === targetDate),
+      allSessions: db.attendanceSessions.slice(0, 200),
+      recentEvents: db.attendanceEvents.slice(0, 50),
+      qrTokens: db.qrTokens.filter((t) => t.status === 'Active'),
+      students: db.students.map((s) => ({ studentId: s.studentId, fullName: s.fullName, batchIds: s.batchIds, status: s.status })),
+      teachers: db.teachers.map((t) => ({ teacherId: t.teacherId, fullName: t.fullName, status: t.status })),
+      staff: db.staff.map((st) => ({ staffId: st.staffId, fullName: st.fullName, status: st.status })),
+    };
+  },
+
+  async scanQrAttendance(
+    actor: PublicUser,
+    input: { tokenValue: string; eventType: 'ENTRY' | 'EXIT'; deviceReference?: string },
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      const cleanedToken = input.tokenValue.trim();
+      const tokenRecord = db.qrTokens.find((q) => q.tokenValue === cleanedToken);
+      if (!tokenRecord) {
+        throw appError('Invalid QR token: no matching institutional profile found.', 'RECORD_NOT_FOUND', 404);
+      }
+
+      let personName = '';
+      let personActive = false;
+      let batchId: string | undefined;
+
+      if (tokenRecord.personType === 'STUDENT') {
+        const s = db.students.find((st) => st.studentId === tokenRecord.personId);
+        if (s) {
+          personName = s.fullName;
+          personActive = s.status === 'Active';
+          batchId = s.batchIds[0];
+        }
+      } else if (tokenRecord.personType === 'TEACHER') {
+        const t = db.teachers.find((tc) => tc.teacherId === tokenRecord.personId);
+        if (t) {
+          personName = t.fullName;
+          personActive = t.status === 'Active';
+          batchId = t.batchIds[0];
+        }
+      } else {
+        const st = db.staff.find((sf) => sf.staffId === tokenRecord.personId);
+        if (st) {
+          personName = st.fullName;
+          personActive = st.status === 'Active' && st.attendanceEligible;
+        }
+      }
+
+      const todayDhaka = getDhakaDateString();
+      const existingSession = db.attendanceSessions.find(
+        (a) => a.personId === tokenRecord.personId && a.date === todayDhaka
+      );
+
+      const validation = validateAttendanceTransition({
+        eventType: input.eventType,
+        existingSessionForDate: existingSession,
+        tokenStatus: tokenRecord.status,
+        personActive,
+      });
+
+      if (!validation.valid) {
+        throw appError(validation.message, validation.code, 409);
+      }
+
+      const nowIso = new Date().toISOString();
+      let session: AttendanceSession;
+
+      if (input.eventType === 'ENTRY') {
+        session = {
+          attendanceId: `ATT-${todayDhaka.replace(/-/g, '')}-${tokenRecord.personId}`,
+          personId: tokenRecord.personId,
+          personName,
+          personType: tokenRecord.personType,
+          batchId,
+          date: todayDhaka,
+          entryTimestamp: nowIso,
+          status: 'Incomplete Session',
+          entryOperatorId: actor.userId,
+          qrTokenId: tokenRecord.qrTokenId,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        db.attendanceSessions.unshift(session);
+      } else {
+        session = existingSession!;
+        session.exitTimestamp = nowIso;
+        session.exitOperatorId = actor.userId;
+        session.durationMinutes = session.entryTimestamp
+          ? computeDurationMinutes(session.entryTimestamp, nowIso)
+          : 0;
+        session.status = 'Present';
+        session.updatedAt = nowIso;
+      }
+
+      const event: AttendanceEvent = {
+        attendanceEventId: `AEV-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+        attendanceId: session.attendanceId,
+        personId: tokenRecord.personId,
+        personType: tokenRecord.personType,
+        qrTokenId: tokenRecord.qrTokenId,
+        eventType: input.eventType,
+        eventTimestamp: nowIso,
+        operatorId: actor.userId,
+        deviceReference: input.deviceReference || 'Web QR Scanner',
+        status: 'Recorded',
+        createdAt: nowIso,
+      };
+      db.attendanceEvents.unshift(event);
+
+      // Enqueue Google Sheets sync job (attendance remains valid regardless of Sheets availability — SRS §13.5)
+      const dest: GoogleSyncLog['destination'] =
+        tokenRecord.personType === 'STUDENT'
+          ? 'StudentAttendance'
+          : tokenRecord.personType === 'TEACHER'
+            ? 'TeacherAttendance'
+            : 'StaffAttendance';
+
+      const syncJob: GoogleSyncLog = {
+        syncLogId: `SYN-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+        sourceRecordId: session.attendanceId,
+        destination: dest,
+        operationType: input.eventType === 'ENTRY' ? 'CREATE' : 'UPDATE',
+        status: db.systemSettings.googleSheetsConnected ? 'Pending' : 'Retry Scheduled',
+        attemptCount: 0,
+        payloadSummary: `${tokenRecord.personId} ${input.eventType} (${todayDhaka})`,
+        errorCode: db.systemSettings.googleSheetsConnected ? undefined : 'SHEETS_AWAITING_DEPLOYMENT',
+        errorMessage: db.systemSettings.googleSheetsConnected
+          ? undefined
+          : 'Queued locally; deploy Apps Script workbook to complete live sync.',
+        createdAt: nowIso,
+      };
+      db.googleSyncLogs.unshift(syncJob);
+
+      addAudit(db, actor, `ATTENDANCE_${input.eventType}`, 'AttendanceSession', session.attendanceId, requestId, undefined, {
+        personId: tokenRecord.personId,
+        eventType: input.eventType,
+        status: session.status,
+      });
+
+      return { session, event, syncJob };
+    });
+  },
+
+  async regenerateQrToken(
+    actor: PublicUser,
+    personId: string,
+    personType: 'STUDENT' | 'TEACHER' | 'STAFF',
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      const nowIso = new Date().toISOString();
+      db.qrTokens.forEach((t) => {
+        if (t.personId === personId && t.status === 'Active') {
+          t.status = 'Revoked';
+          t.revokedAt = nowIso;
+        }
+      });
+      const fresh = generateOpaqueQrToken(personId, personType, actor.userId);
+      db.qrTokens.unshift(fresh);
+      addAudit(db, actor, 'QR_TOKEN_REGENERATED', 'QRToken', fresh.qrTokenId, requestId, undefined, { personId });
+      return fresh;
+    });
+  },
+
+  async correctAttendanceSession(
+    actor: PublicUser,
+    attendanceId: string,
+    input: { status: AttendanceSession['status']; exitTimestamp?: string; correctionReason: string },
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      const session = db.attendanceSessions.find((a) => a.attendanceId === attendanceId);
+      if (!session) throw appError('Attendance session not found.', 'RECORD_NOT_FOUND', 404);
+      const prev = { status: session.status, exitTimestamp: session.exitTimestamp };
+      session.status = input.status;
+      if (input.exitTimestamp) {
+        session.exitTimestamp = input.exitTimestamp;
+        if (session.entryTimestamp) {
+          session.durationMinutes = computeDurationMinutes(session.entryTimestamp, input.exitTimestamp);
+        }
+      }
+      session.correctionReason = input.correctionReason;
+      session.correctedBy = actor.fullName;
+      session.updatedAt = new Date().toISOString();
+      addAudit(db, actor, 'ATTENDANCE_CORRECTED', 'AttendanceSession', attendanceId, requestId, prev, {
+        status: session.status,
+        correctionReason: input.correctionReason,
+      });
+      return session;
+    });
+  },
+
+  // ======================= SYSTEM, SYNC, SETTINGS, AUDIT, BACKUPS =======================
+  getGoogleSyncStatus() {
+    const db = mmsRepository.load();
+    return {
+      connected: db.systemSettings.googleSheetsConnected,
+      mode: db.systemSettings.googleIntegrationMode,
+      spreadsheetMaskedId: db.systemSettings.spreadsheetMaskedId,
+      logs: db.googleSyncLogs,
+      summary: {
+        total: db.googleSyncLogs.length,
+        synced: db.googleSyncLogs.filter((l) => l.status === 'Synced').length,
+        pending: db.googleSyncLogs.filter((l) => l.status === 'Pending' || l.status === 'Retry Scheduled').length,
+        failed: db.googleSyncLogs.filter((l) => l.status === 'Failed').length,
+      },
+    };
+  },
+
+  async retryGoogleSync(actor: PublicUser, syncLogId: string | undefined, requestId: string) {
+    return mmsRepository.withWriteLock((db) => {
+      const targets = syncLogId
+        ? db.googleSyncLogs.filter((l) => l.syncLogId === syncLogId)
+        : db.googleSyncLogs.filter((l) => l.status === 'Failed' || l.status === 'Pending' || l.status === 'Retry Scheduled');
+
+      const nowIso = new Date().toISOString();
+      targets.forEach((job) => {
+        job.attemptCount += 1;
+        job.lastAttemptAt = nowIso;
+        if (db.systemSettings.googleSheetsConnected) {
+          job.status = 'Synced';
+          job.errorCode = undefined;
+          job.errorMessage = undefined;
+        } else {
+          // Honest status: never fabricate live Google Sheets sync when Apps Script isn't configured!
+          job.status = 'Retry Scheduled';
+          job.errorCode = 'APPS_SCRIPT_NOT_CONNECTED';
+          job.errorMessage =
+            'Apps Script deployment URL not configured yet. Follow docs/APPS_SCRIPT_SETUP.md to connect your private spreadsheet.';
+        }
+      });
+      addAudit(db, actor, 'GOOGLE_SYNC_RETRY', 'GoogleSyncLog', syncLogId || 'ALL_PENDING', requestId, undefined, {
+        retriedCount: targets.length,
+        liveConnected: db.systemSettings.googleSheetsConnected,
+      });
+      return {
+        retriedCount: targets.length,
+        liveConnected: db.systemSettings.googleSheetsConnected,
+        logs: db.googleSyncLogs,
+      };
+    });
+  },
+
+  getSettingsAndSystem() {
+    const db = mmsRepository.load();
+    return {
+      settings: db.systemSettings,
+      backups: db.backups,
+      auditLogs: db.auditLogs.slice(0, 150),
+    };
+  },
+
+  async updateSettings(actor: PublicUser, patch: Partial<SystemSettings>, requestId: string) {
+    return mmsRepository.withWriteLock((db) => {
+      const prev = { ...db.systemSettings };
+      Object.assign(db.systemSettings, patch);
+      addAudit(db, actor, 'SETTINGS_UPDATED', 'SystemSettings', 'GLOBAL', requestId, prev, db.systemSettings);
+      return db.systemSettings;
+    });
+  },
+
+  createBackup(actor: PublicUser, requestId: string) {
+    const record = mmsRepository.createBackupFile(actor.fullName);
+    const db = mmsRepository.load();
+    addAudit(db, actor, 'BACKUP_CREATED', 'Backup', record.backupId, requestId, undefined, record);
+    return record;
+  },
+
+  restoreBackup(actor: PublicUser, backupId: string, requestId: string) {
+    const result = mmsRepository.restoreBackupFile(backupId, actor.fullName);
+    const db = mmsRepository.load();
+    addAudit(db, actor, 'BACKUP_RESTORED', 'Backup', backupId, requestId, undefined, result);
+    return result;
+  },
+};
