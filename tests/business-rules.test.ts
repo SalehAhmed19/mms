@@ -52,6 +52,7 @@ import {
 import { clearDemoRecordsInPlace } from '../src/lib/productionReset';
 import {
   allocatePaymentAcrossSubjects,
+  calculateBatchPackagePricing,
   calculateSubjectFeeBreakdown,
   resolveEnrollmentFeePolicy,
   resolveStudentMonthlyGrossFee,
@@ -1616,6 +1617,77 @@ test('Enrollment Fee Policy: Complete Batch fixed fee vs Subject-Wise (1-2 stric
   assert.equal(breakdown.items.length, 3);
   const sumAllocated = Math.round(breakdown.items.reduce((acc, i) => acc + i.allocatedNet, 0) * 100) / 100;
   assert.equal(sumAllocated, 2000);
+});
+
+test('Batch Package Pricing: Subject-wise sum vs discounted full-batch package fee & percentage', () => {
+  const subjects: Pick<Subject, 'subjectId' | 'code' | 'name' | 'defaultSubjectFee'>[] = [
+    { subjectId: 'SUB-PHY', code: 'PHY-C10', name: 'Physics', defaultSubjectFee: 750 },
+    { subjectId: 'SUB-CHM', code: 'CHM-C10', name: 'Chemistry', defaultSubjectFee: 750 },
+    { subjectId: 'SUB-MTH', code: 'MATH-C10', name: 'Mathematics', defaultSubjectFee: 750 },
+    { subjectId: 'SUB-BIO', code: 'BIO-C10', name: 'Biology', defaultSubjectFee: 750 },
+  ];
+
+  // User example: 3 subjects × ৳750 = ৳2,250 vs package fee ৳2,000 -> Save ৳250 (11.1% OFF)
+  const threeSubPackage = calculateBatchPackagePricing({
+    batch: {
+      batchId: 'BAT-C10-3',
+      monthlyFee: 2000,
+      subjectIds: ['SUB-PHY', 'SUB-CHM', 'SUB-MTH'],
+      subjectConfigs: [
+        { subjectId: 'SUB-PHY', monthlyFee: 750 },
+        { subjectId: 'SUB-CHM', monthlyFee: 750 },
+        { subjectId: 'SUB-MTH', monthlyFee: 750 },
+      ],
+    },
+    subjects,
+  });
+  assert.equal(threeSubPackage.subjectCount, 3);
+  assert.equal(threeSubPackage.subjectWiseTotal, 2250);
+  assert.equal(threeSubPackage.packageFee, 2000);
+  assert.equal(threeSubPackage.hasPackageDiscount, true);
+  assert.equal(threeSubPackage.savingsAmount, 250);
+  assert.equal(threeSubPackage.discountPercent, 11.1);
+  assert.equal(threeSubPackage.discountPercentLabel, '11.1%');
+
+  // Clean integer discount: 4 subjects × ৳750 = ৳3,000 vs package fee ৳2,400 -> Save ৳600 (20% OFF)
+  const fourSubPackage = calculateBatchPackagePricing({
+    batch: {
+      batchId: 'BAT-C10-4',
+      monthlyFee: 2400,
+      subjectIds: ['SUB-PHY', 'SUB-CHM', 'SUB-MTH', 'SUB-BIO'],
+    },
+    subjects,
+  });
+  assert.equal(fourSubPackage.subjectWiseTotal, 3000);
+  assert.equal(fourSubPackage.hasPackageDiscount, true);
+  assert.equal(fourSubPackage.savingsAmount, 600);
+  assert.equal(fourSubPackage.discountPercent, 20);
+  assert.equal(fourSubPackage.discountPercentLabel, '20%');
+
+  // No discount when batch fee >= subject sum
+  const noDiscount = calculateBatchPackagePricing({
+    batch: {
+      batchId: 'BAT-NO-DISC',
+      monthlyFee: 2250,
+      subjectIds: ['SUB-PHY', 'SUB-CHM', 'SUB-MTH'],
+    },
+    subjects,
+  });
+  assert.equal(noDiscount.hasPackageDiscount, false);
+  assert.equal(noDiscount.savingsAmount, 0);
+  assert.equal(noDiscount.discountPercent, 0);
+
+  // No subjects configured -> no discount
+  const emptyBatch = calculateBatchPackagePricing({
+    batch: {
+      batchId: 'BAT-EMPTY',
+      monthlyFee: 2000,
+      subjectIds: [],
+    },
+    subjects,
+  });
+  assert.equal(emptyBatch.subjectWiseTotal, 0);
+  assert.equal(emptyBatch.hasPackageDiscount, false);
 });
 
 

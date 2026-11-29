@@ -32,7 +32,11 @@ import {
 } from '../../components/ui/primitives';
 import { formatBdt } from '../../lib/utils';
 import { getDhakaDateString } from '../../lib/businessRules';
-import { resolveBatchSubjects, resolveEnrollmentFeePolicy } from '../../lib/subjectRevenue';
+import {
+  calculateBatchPackagePricing,
+  resolveBatchSubjects,
+  resolveEnrollmentFeePolicy,
+} from '../../lib/subjectRevenue';
 import { FEATURE_GUIDES } from '../../lib/featureGuides';
 import { HelpTooltip } from '../../components/ui/HelpTooltip';
 import {
@@ -1341,23 +1345,53 @@ export function BatchesPage() {
               </div>
 
               <div className="space-y-3">
-                <div className="pt-3 border-t border-[#E7EBF2] flex items-center justify-between text-[13px]">
-                  <div>
-                    <span className="font-bold text-[#243B64] tabular-nums">{formatBdt(b.monthlyFee)}</span>
-                    <span className="text-[#64748B]">/mo</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {b.revenueSharingEnabled && (
-                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#EEF2FF] text-[#4263EB]">
-                        66:33:1
-                      </span>
-                    )}
-                    <span className="text-[12px] font-medium text-[#64748B] inline-flex items-center gap-1">
-                      <Layers className="h-3.5 w-3.5" />
-                      {b.studentCount} students
-                    </span>
-                  </div>
-                </div>
+                {(() => {
+                  const pricing = calculateBatchPackagePricing({ batch: b, subjects });
+                  return (
+                    <div className="pt-3 border-t border-[#E7EBF2] space-y-1.5 text-[13px]">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-baseline gap-2 min-w-0">
+                          <span className="inline-flex items-baseline whitespace-nowrap">
+                            <span className="text-[16px] font-bold text-[#172033] tabular-nums">
+                              {formatBdt(pricing.packageFee)}
+                            </span>
+                            <span className="text-[12px] text-[#64748B]">/mo</span>
+                          </span>
+                          {pricing.hasPackageDiscount && (
+                            <span
+                              className="text-[12.5px] font-medium text-[#94A3B8] line-through tabular-nums whitespace-nowrap"
+                              title={`Subject-wise total (${pricing.subjectCount} subjects): ${formatBdt(pricing.subjectWiseTotal)}`}
+                            >
+                              {formatBdt(pricing.subjectWiseTotal)}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {b.revenueSharingEnabled && (
+                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-[5px] bg-[#EEF2FF] text-[#4263EB]">
+                              66:33:1
+                            </span>
+                          )}
+                          <span className="text-[12px] font-medium text-[#64748B] inline-flex items-center gap-1 whitespace-nowrap">
+                            <Layers className="h-3.5 w-3.5" />
+                            {b.studentCount} students
+                          </span>
+                        </div>
+                      </div>
+                      {pricing.hasPackageDiscount && (
+                        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[7px] bg-[#ECFDF5] border border-[#A7F3D0]/80">
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#047857] tabular-nums">
+                            <span>{pricing.discountPercentLabel} OFF</span>
+                            <span className="font-medium text-[#065F46]/80">· Full Batch Package</span>
+                          </span>
+                          <span className="text-[11px] font-semibold text-[#047857] tabular-nums whitespace-nowrap">
+                            Save {formatBdt(pricing.savingsAmount)}/mo
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {canWrite && (
                   <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-[#F1F5F9]">
@@ -1496,6 +1530,41 @@ export function BatchesPage() {
                 </button>
               )}
             </div>
+
+            {subjectConfigs.length > 0 && (() => {
+              const draftPricing = calculateBatchPackagePricing({
+                batch: {
+                  batchId: editingBatch?.batchId || 'DRAFT',
+                  monthlyFee: Number(monthlyFee) || 0,
+                  subjectIds: subjectConfigs.map((c) => c.subjectId),
+                  subjectConfigs,
+                },
+                subjects,
+              });
+              if (draftPricing.subjectWiseTotal <= 0) return null;
+              return (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-[8px] bg-white border border-[#E7EBF2] text-[12px]">
+                  <span className="text-[#64748B]">Full Batch Package Preview</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {draftPricing.hasPackageDiscount && (
+                      <span className="text-[#94A3B8] line-through tabular-nums">
+                        {formatBdt(draftPricing.subjectWiseTotal)}
+                      </span>
+                    )}
+                    <span className="font-bold text-[#172033] tabular-nums">
+                      {formatBdt(draftPricing.packageFee)}/mo
+                    </span>
+                    {draftPricing.hasPackageDiscount ? (
+                      <span className="inline-flex items-center px-1.5 py-0.5 rounded-[5px] bg-[#ECFDF5] border border-[#A7F3D0] text-[#047857] text-[11px] font-bold tabular-nums">
+                        {draftPricing.discountPercentLabel} OFF · Save {formatBdt(draftPricing.savingsAmount)}
+                      </span>
+                    ) : (
+                      <span className="text-[11px] text-[#64748B]">No package discount</span>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
 
             {subjects.length === 0 ? (
               <p className="text-[12px] text-[#64748B]">

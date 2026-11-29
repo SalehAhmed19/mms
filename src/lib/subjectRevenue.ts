@@ -173,6 +173,55 @@ export function resolveStudentBatchSubjects(params: {
   return direct;
 }
 
+export interface BatchPackagePricing {
+  subjectCount: number;
+  subjectWiseTotal: number;
+  packageFee: number;
+  hasPackageDiscount: boolean;
+  savingsAmount: number;
+  discountPercent: number;
+  discountPercentLabel: string;
+}
+
+/**
+ * Compares the sum of individual per-subject fees on a batch against the batch's
+ * full-batch package fee (`batch.monthlyFee`) to compute savings and discount %.
+ * Example: 3 subjects × ৳750 = ৳2,250 vs package fee ৳2,000 -> Save ৳250 (11.1% OFF).
+ */
+export function calculateBatchPackagePricing(params: {
+  batch: Pick<Batch, 'batchId' | 'monthlyFee' | 'subjectIds' | 'subjectConfigs'>;
+  subjects: Pick<Subject, 'subjectId' | 'code' | 'name' | 'defaultSubjectFee'>[];
+  teacherAssignments?: Pick<TeacherAssignment, 'batchId' | 'subjectId' | 'teacherId' | 'status'>[];
+}): BatchPackagePricing {
+  const resolvedSubs = resolveBatchSubjects({
+    batch: params.batch,
+    subjects: params.subjects,
+    teacherAssignments: params.teacherAssignments,
+  });
+  const subjectWiseTotal = Math.round(
+    resolvedSubs.reduce((sum, s) => sum + Math.max(0, Number(s.monthlyFee) || 0), 0)
+  );
+  const packageFee = Math.max(0, Math.round(Number(params.batch.monthlyFee) || 0));
+  const hasPackageDiscount = subjectWiseTotal > 0 && packageFee < subjectWiseTotal;
+  const savingsAmount = hasPackageDiscount ? Math.round((subjectWiseTotal - packageFee) * 100) / 100 : 0;
+  const discountPercent = hasPackageDiscount
+    ? Math.round(((subjectWiseTotal - packageFee) / subjectWiseTotal) * 1000) / 10
+    : 0;
+  const discountPercentLabel = Number.isInteger(discountPercent)
+    ? `${discountPercent}%`
+    : `${discountPercent.toFixed(1)}%`;
+
+  return {
+    subjectCount: resolvedSubs.length,
+    subjectWiseTotal,
+    packageFee,
+    hasPackageDiscount,
+    savingsAmount,
+    discountPercent,
+    discountPercentLabel,
+  };
+}
+
 export interface EnrollmentFeePolicyResult {
   enrollmentMode: EnrollmentMode;
   effectiveSubjectIds: string[];
