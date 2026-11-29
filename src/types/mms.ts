@@ -199,6 +199,7 @@ export interface Subject {
   subjectId: string;
   code: string;
   name: string;
+  className?: string;
   category: string;
   academicLevels: string[];
   courseIds: string[];

@@ -472,14 +472,26 @@ export const FEATURE_GUIDES: Record<string, BilingualGuide> = {
   // Action-level tooltips (Subjects & Key Pages)
   'action-add-subject': {
     en: {
-      title: 'Add New Subject',
-      what: 'Creates a reusable subject with code and default monthly fee for batches and 66% teacher sharing.',
-      how: 'Click, enter a unique code (e.g. PHY-101), subject name, category, and fee, then save.',
+      title: 'Add Single Subject',
+      what: 'Creates one class-specific subject with automatic code generation (e.g. MATH-C8) and monthly fee.',
+      how: 'Pick a class & common subject (or type custom), review the auto-generated code, and save.',
     },
     bn: {
-      title: 'নতুন সাবজেক্ট যোগ করুন',
-      what: 'ব্যাচ এবং ৬৬% টিচার শেয়ারের জন্য নতুন বিষয় ও তার মাসিক ফি তৈরি করুন।',
-      how: 'ক্লিক করে সাবজেক্ট কোড (যেমন PHY-101), নাম, ক্যাটাগরি ও ফি দিয়ে Save করুন।',
+      title: 'একটি সাবজেক্ট যোগ করুন',
+      what: 'নির্দিষ্ট ক্লাস অনুযায়ী অটো কোড (যেমন MATH-C8) ও মাসিক ফিসহ একটি সাবজেক্ট তৈরি করুন।',
+      how: 'ক্লাস ও সাবজেক্ট বেছে নিন বা লিখুন — কোড অটোমেটিক তৈরি হবে, প্রয়োজনে বদলে Save করুন।',
+    },
+  },
+  'action-bulk-subjects': {
+    en: {
+      title: 'Quick Add by Class (Bulk)',
+      what: 'Create multiple common subjects (Math, Science, English) for one class, or one subject across Classes 6–12 in a single click.',
+      how: 'Choose a class & tick subjects (or pick a subject & tick classes), adjust fees/codes in the preview, and create all at once.',
+    },
+    bn: {
+      title: 'ক্লাস অনুযায়ী একসাথে সাবজেক্ট যোগ',
+      what: 'একই নাম বারবার না লিখে এক ক্লাসের সব কমন সাবজেক্ট (Math, Science, English) অথবা একটি সাবজেক্ট একাধিক ক্লাসের জন্য একবারে তৈরি করুন।',
+      how: 'ক্লাস ও সাবজেক্টগুলোতে টিক দিন — প্রতিটির ক্লাসভিত্তিক কোড অটো তৈরি হবে, ফি মিলিয়ে এক ক্লিকে সেভ করুন।',
     },
   },
   'action-edit-subject': {

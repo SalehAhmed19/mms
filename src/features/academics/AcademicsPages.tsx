@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Lock, Layers, ArrowRightLeft, Pencil, Trash2, Users, X, UserPlus } from 'lucide-react';
+import { Plus, Lock, Layers, ArrowRightLeft, Pencil, Trash2, Users, X, UserPlus, Search, Sparkles } from 'lucide-react';
 import { apiRequest } from '../../services/api/apiClient';
 import { useAuth } from '../../contexts/AuthContext';
 import type {
@@ -34,6 +34,14 @@ import { getDhakaDateString } from '../../lib/businessRules';
 import { resolveBatchSubjects } from '../../lib/subjectRevenue';
 import { FEATURE_GUIDES } from '../../lib/featureGuides';
 import { HelpTooltip } from '../../components/ui/HelpTooltip';
+import {
+  COMMON_CLASS_OPTIONS,
+  COMMON_SUBJECT_PRESETS,
+  generateSubjectCode,
+  resolveSubjectClassName,
+  suggestSubjectCategory,
+} from '../../lib/subjectCatalogHelpers';
+import { BulkSubjectsModal } from './BulkSubjectsModal';
 
 interface AcademicsPayload {
   courses: Course[];
@@ -491,13 +499,19 @@ export function SubjectsPage() {
   const { can, notify } = useAuth();
   const queryClient = useQueryClient();
   const [modalOpen, setModalOpen] = useState(false);
+  const [bulkOpen, setBulkOpen] = useState(false);
   const [editingSubject, setEditingSubject] = useState<Subject | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Subject | null>(null);
 
+  const [searchQuery, setSearchQuery] = useState('');
+  const [classFilter, setClassFilter] = useState('ALL');
+
+  const [subjectClass, setSubjectClass] = useState('Class 8');
   const [code, setCode] = useState('');
+  const [codeManuallyEdited, setCodeManuallyEdited] = useState(false);
   const [name, setName] = useState('');
   const [category, setCategory] = useState('Science');
-  const [defaultSubjectFee, setDefaultSubjectFee] = useState('900');
+  const [defaultSubjectFee, setDefaultSubjectFee] = useState('500');
   const [status, setStatus] = useState<'Active' | 'Inactive'>('Active');
 
   const canRead = can('academics.read');
@@ -513,17 +527,21 @@ export function SubjectsPage() {
 
   const openCreateModal = () => {
     setEditingSubject(null);
+    setSubjectClass(classFilter !== 'ALL' ? classFilter : 'Class 8');
     setCode('');
+    setCodeManuallyEdited(false);
     setName('');
-    setCategory('Science');
-    setDefaultSubjectFee('900');
+    setCategory('General');
+    setDefaultSubjectFee('500');
     setStatus('Active');
     setModalOpen(true);
   };
 
   const openEditModal = (sub: Subject) => {
     setEditingSubject(sub);
+    setSubjectClass(resolveSubjectClassName(sub));
     setCode(sub.code);
+    setCodeManuallyEdited(true);
     setName(sub.name);
     setCategory(sub.category);
     setDefaultSubjectFee(String(sub.defaultSubjectFee));
@@ -531,11 +549,32 @@ export function SubjectsPage() {
     setModalOpen(true);
   };
 
+  const handleNameChange = (nextName: string) => {
+    setName(nextName);
+    if (!editingSubject) {
+      const suggestedCat = suggestSubjectCategory(nextName, '');
+      if (suggestedCat) setCategory(suggestedCat);
+      if (!codeManuallyEdited) {
+        setCode(generateSubjectCode(nextName, subjectClass));
+      }
+    }
+  };
+
+  const handleClassChange = (nextClass: string) => {
+    setSubjectClass(nextClass);
+    if (!editingSubject && !codeManuallyEdited && name.trim()) {
+      setCode(generateSubjectCode(name, nextClass));
+    }
+  };
+
   const saveMutation = useMutation({
     mutationFn: () => {
+      const resolvedClass = subjectClass.trim() || 'All Classes';
       const payload = {
         code: code.trim().toUpperCase(),
         name: name.trim(),
+        className: resolvedClass,
+        academicLevels: [resolvedClass],
         category: category.trim(),
         defaultSubjectFee: Number(defaultSubjectFee),
         status,
@@ -566,26 +605,91 @@ export function SubjectsPage() {
     onError: (err: Error) => notify({ variant: 'error', title: 'Delete failed', description: err.message }),
   });
 
-  if (!canRead) return <AccessRestrictedPanel />;
-
   const subjects = query.data?.subjects || [];
+
+  const classOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const s of subjects) {
+      const cls = resolveSubjectClassName(s);
+      counts.set(cls, (counts.get(cls) || 0) + 1);
+    }
+    return Array.from(counts.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [subjects]);
+
+  const filteredSubjects = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return subjects.filter((sub) => {
+      const cls = resolveSubjectClassName(sub);
+      if (classFilter !== 'ALL' && cls !== classFilter) return false;
+      if (q) {
+        const hit =
+          sub.code.toLowerCase().includes(q) ||
+          sub.name.toLowerCase().includes(q) ||
+          cls.toLowerCase().includes(q) ||
+          sub.category.toLowerCase().includes(q);
+        if (!hit) return false;
+      }
+      return true;
+    });
+  }, [subjects, classFilter, searchQuery]);
+
+  if (!canRead) return <AccessRestrictedPanel />;
 
   return (
     <div>
       <PageHeader
         title="Subjects Catalog"
-        description="Manage institutional subjects for multi-subject and per-subject billing."
+        description="Organize subjects by class with automatic class-specific codes (e.g. MATH-C8, SCI-C9) for per-subject billing and 66% teacher shares."
         actions={
           canWrite && (
-            <HelpTooltip guide={FEATURE_GUIDES['action-add-subject']} placement="bottom">
-              <Button size="sm" onClick={openCreateModal}>
-                <Plus className="h-4 w-4" />
-                Add Subject
-              </Button>
-            </HelpTooltip>
+            <>
+              <HelpTooltip guide={FEATURE_GUIDES['action-add-subject']} placement="bottom">
+                <Button variant="outline" size="sm" onClick={openCreateModal}>
+                  <Plus className="h-4 w-4" />
+                  Add Subject
+                </Button>
+              </HelpTooltip>
+              <HelpTooltip guide={FEATURE_GUIDES['action-bulk-subjects']} placement="bottom">
+                <Button size="sm" onClick={() => setBulkOpen(true)}>
+                  <Sparkles className="h-4 w-4" />
+                  Add by Class
+                </Button>
+              </HelpTooltip>
+            </>
           )
         }
       />
+
+      {/* Search & Class Filter Bar */}
+      {subjects.length > 0 && (
+        <Card className="p-4 mb-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="relative sm:col-span-2">
+              <Search className="h-4 w-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                aria-label="Search subjects"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search by code, subject name, class, or category..."
+                className={`${inputClass} pl-9`}
+              />
+            </div>
+            <select
+              aria-label="Filter subjects by class"
+              value={classFilter}
+              onChange={(e) => setClassFilter(e.target.value)}
+              className={selectClass}
+            >
+              <option value="ALL">All Classes ({subjects.length})</option>
+              {classOptions.map(([cls, count]) => (
+                <option key={cls} value={cls}>
+                  {cls} ({count})
+                </option>
+              ))}
+            </select>
+          </div>
+        </Card>
+      )}
 
       <Card className="overflow-hidden">
         {query.isLoading ? (
@@ -593,14 +697,37 @@ export function SubjectsPage() {
         ) : subjects.length === 0 ? (
           <EmptyState
             title="No subjects in catalog yet"
-            description="Add subjects with their default per-subject monthly fees to enable per-subject billing and 66% teacher shares."
+            description="Add common subjects (Math, Science, English) by class in one click, or create an individual subject."
             action={
               canWrite && (
-                <Button size="sm" onClick={openCreateModal}>
-                  <Plus className="h-4 w-4" />
-                  Add Subject
-                </Button>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Button size="sm" onClick={() => setBulkOpen(true)}>
+                    <Sparkles className="h-4 w-4" />
+                    Add by Class
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={openCreateModal}>
+                    <Plus className="h-4 w-4" />
+                    Add Single Subject
+                  </Button>
+                </div>
               )
+            }
+          />
+        ) : filteredSubjects.length === 0 ? (
+          <EmptyState
+            title="No subjects match your filter"
+            description="Try selecting another class or clearing your search query."
+            action={
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setSearchQuery('');
+                  setClassFilter('ALL');
+                }}
+              >
+                Clear Filters
+              </Button>
             }
           />
         ) : (
@@ -609,6 +736,7 @@ export function SubjectsPage() {
               <thead>
                 <tr className="bg-[#F8FAFC] border-b border-[#E7EBF2] text-[12px] uppercase text-[#64748B]">
                   <th className="px-4 py-3">Code</th>
+                  <th className="px-4 py-3">Class</th>
                   <th className="px-4 py-3">Subject Name</th>
                   <th className="px-4 py-3">Category</th>
                   <th className="px-4 py-3 text-right">Per-Subject Fee</th>
@@ -617,62 +745,72 @@ export function SubjectsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E7EBF2]">
-                {subjects.map((sub) => (
-                  <tr key={sub.subjectId} className="hover:bg-[#F8FAFC]">
-                    <td className="px-4 py-3.5 font-mono font-semibold text-[#4263EB]">{sub.code}</td>
-                    <td className="px-4 py-3.5 font-semibold text-[#172033]">{sub.name}</td>
-                    <td className="px-4 py-3.5">{sub.category}</td>
-                    <td className="px-4 py-3.5 text-right tabular-nums font-medium">
-                      {formatBdt(sub.defaultSubjectFee)}
-                    </td>
-                    <td className="px-4 py-3.5"><StatusBadge status={sub.status} /></td>
-                    {canWrite && (
-                      <td className="px-4 py-3.5">
-                        <div className="flex items-center gap-1.5">
-                          <HelpTooltip guide={FEATURE_GUIDES['action-edit-subject']} placement="top">
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => openEditModal(sub)}
-                              aria-label={`Edit ${sub.name}`}
-                            >
-                              <Pencil className="h-3.5 w-3.5" />
-                              Edit
-                            </Button>
-                          </HelpTooltip>
-                          <HelpTooltip guide={FEATURE_GUIDES['action-delete-subject']} placement="top">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => setDeleteTarget(sub)}
-                              aria-label={`Delete ${sub.name}`}
-                            >
-                              <Trash2 className="h-3.5 w-3.5 text-[#D94848]" />
-                            </Button>
-                          </HelpTooltip>
-                        </div>
+                {filteredSubjects.map((sub) => {
+                  const clsLabel = resolveSubjectClassName(sub);
+                  return (
+                    <tr key={sub.subjectId} className="hover:bg-[#F8FAFC]">
+                      <td className="px-4 py-3.5 font-mono font-semibold text-[#4263EB] whitespace-nowrap">
+                        {sub.code}
                       </td>
-                    )}
-                  </tr>
-                ))}
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] bg-[#F1F5F9] text-[#243B64] text-[12px] font-medium">
+                          {clsLabel}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3.5 font-semibold text-[#172033]">{sub.name}</td>
+                      <td className="px-4 py-3.5 text-[#64748B]">{sub.category}</td>
+                      <td className="px-4 py-3.5 text-right tabular-nums font-medium">
+                        {formatBdt(sub.defaultSubjectFee)}
+                      </td>
+                      <td className="px-4 py-3.5"><StatusBadge status={sub.status} /></td>
+                      {canWrite && (
+                        <td className="px-4 py-3.5">
+                          <div className="flex items-center gap-1.5">
+                            <HelpTooltip guide={FEATURE_GUIDES['action-edit-subject']} placement="top">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => openEditModal(sub)}
+                                aria-label={`Edit ${sub.code} ${sub.name}`}
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                                Edit
+                              </Button>
+                            </HelpTooltip>
+                            <HelpTooltip guide={FEATURE_GUIDES['action-delete-subject']} placement="top">
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setDeleteTarget(sub)}
+                                aria-label={`Delete ${sub.code} ${sub.name}`}
+                              >
+                                <Trash2 className="h-3.5 w-3.5 text-[#D94848]" />
+                              </Button>
+                            </HelpTooltip>
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         )}
       </Card>
 
-      {/* Create / Edit Subject Modal */}
+      {/* Create / Edit Single Subject Modal */}
       <Modal
         open={modalOpen}
         onClose={() => {
           setModalOpen(false);
           setEditingSubject(null);
         }}
-        title={editingSubject ? `Edit Subject — ${editingSubject.subjectId}` : 'Create Subject'}
+        title={editingSubject ? `Edit Subject — ${editingSubject.subjectId}` : 'Add Single Subject'}
         description={
           editingSubject
-            ? 'Update subject code, name, category, default monthly fee, or status.'
-            : 'Add a subject to the catalog for batch assignment and per-subject billing.'
+            ? 'Update class, subject code, name, category, default monthly fee, or status.'
+            : 'Pick a class and common subject (or type custom). The class-specific code auto-generates and remains editable.'
         }
         footer={
           <div className="flex justify-end gap-2">
@@ -699,33 +837,94 @@ export function SubjectsPage() {
       >
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Field label="Subject Code" required>
+            <Field label="Class / Level" required helperText="Select or type any custom class">
               <input
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
+                type="text"
+                list="single-subject-class-options"
+                value={subjectClass}
+                onChange={(e) => handleClassChange(e.target.value)}
                 className={inputClass}
-                placeholder="e.g. ICT-101"
+                placeholder="e.g. Class 8, Class 9 (EV), HSC 1st Year"
               />
+              <datalist id="single-subject-class-options">
+                {COMMON_CLASS_OPTIONS.map((cls) => (
+                  <option key={cls} value={cls} />
+                ))}
+              </datalist>
             </Field>
             <Field label="Category" required>
               <input
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
                 className={inputClass}
-                placeholder="e.g. Science, Commerce, General"
+                placeholder="e.g. Science, General, Language"
               />
             </Field>
           </div>
-          <Field label="Subject Name" required>
+
+          <Field label="Subject Name" required helperText="Pick a common subject below or type any custom name">
             <input
+              type="text"
+              list="single-subject-name-options"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => handleNameChange(e.target.value)}
               className={inputClass}
-              placeholder="e.g. Information & Communication Technology"
+              placeholder="e.g. Mathematics, Science, English"
             />
+            <datalist id="single-subject-name-options">
+              {COMMON_SUBJECT_PRESETS.map((p) => (
+                <option key={p.name} value={p.name} />
+              ))}
+            </datalist>
           </Field>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Field label="Default Subject Fee (BDT)" required>
+
+          {!editingSubject && (
+            <div className="flex flex-wrap gap-1.5">
+              {COMMON_SUBJECT_PRESETS.slice(0, 8).map((preset) => (
+                <button
+                  key={preset.name}
+                  type="button"
+                  onClick={() => handleNameChange(preset.name)}
+                  className={`px-2.5 py-1 rounded-[6px] border text-[11px] font-medium transition-colors cursor-pointer ${
+                    name.toLowerCase() === preset.name.toLowerCase()
+                      ? 'bg-[#EEF2FF] border-[#4263EB]/40 text-[#4263EB]'
+                      : 'bg-[#F8FAFC] border-[#E7EBF2] text-[#475569] hover:border-[#CBD5E1] hover:text-[#172033]'
+                  }`}
+                >
+                  {preset.name}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <Field label="Subject Code" required>
+              <div className="flex items-center gap-1.5">
+                <input
+                  value={code}
+                  onChange={(e) => {
+                    setCodeManuallyEdited(true);
+                    setCode(e.target.value);
+                  }}
+                  className={`${inputClass} font-mono uppercase`}
+                  placeholder="e.g. MATH-C8"
+                />
+                {name.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCodeManuallyEdited(false);
+                      setCode(generateSubjectCode(name, subjectClass));
+                    }}
+                    className="h-9 px-2.5 rounded-[8px] border border-[#E7EBF2] bg-[#F8FAFC] text-[11px] font-semibold text-[#4263EB] hover:bg-[#EEF2FF] shrink-0 cursor-pointer"
+                    title="Auto-generate code from subject name and class"
+                  >
+                    Auto
+                  </button>
+                )}
+              </div>
+            </Field>
+            <Field label="Default Fee (BDT)" required>
               <input
                 type="number"
                 min={0}
@@ -747,6 +946,20 @@ export function SubjectsPage() {
           </div>
         </div>
       </Modal>
+
+      {/* Bulk Class-Wise Subject Generator Modal */}
+      <BulkSubjectsModal
+        open={bulkOpen}
+        onClose={() => setBulkOpen(false)}
+        existingSubjects={subjects}
+        onCreated={(message) => {
+          notify({ variant: 'success', title: message });
+          invalidateAll();
+        }}
+        onError={(message) => {
+          notify({ variant: 'error', title: 'Bulk creation failed', description: message });
+        }}
+      />
 
       {/* Delete Subject Confirmation Modal */}
       <Modal
@@ -1298,7 +1511,7 @@ export function BatchesPage() {
                     <option value="">Add a subject to this batch...</option>
                     {availableSubjectsForBatch.map((s) => (
                       <option key={s.subjectId} value={s.subjectId}>
-                        {s.name} ({s.code}) — Default {formatBdt(s.defaultSubjectFee)}
+                        [{resolveSubjectClassName(s)}] {s.name} ({s.code}) — Default {formatBdt(s.defaultSubjectFee)}
                       </option>
                     ))}
                   </select>
@@ -1327,7 +1540,9 @@ export function BatchesPage() {
                             <div className="text-[13px] font-semibold text-[#172033] truncate">
                               {sub?.name || cfg.subjectId}
                             </div>
-                            <div className="font-mono text-[10px] text-[#4263EB]">{sub?.code || cfg.subjectId}</div>
+                            <div className="font-mono text-[10px] text-[#4263EB]">
+                              {sub?.code || cfg.subjectId} · {resolveSubjectClassName(sub)}
+                            </div>
                           </div>
                           <div className="sm:col-span-3">
                             <input

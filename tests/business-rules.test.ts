@@ -28,6 +28,11 @@ import {
   syncCourseTeacherLinks,
 } from '../src/lib/academicHelpers';
 import {
+  buildBulkSubjectDrafts,
+  generateSubjectCode,
+  resolveSubjectClassName,
+} from '../src/lib/subjectCatalogHelpers';
+import {
   buildWorkbookSnapshotPayload,
   chunkString,
   diffChangedWorkbookSheets,
@@ -1434,6 +1439,57 @@ test('Academic Helpers: Subject deletion unlinks students, teachers, courses, ba
   assert.deepEqual(batches[0].subjectConfigs?.map((c) => c.subjectId), ['SUB-002']);
   assert.equal(teacherAssignments[0].status, 'Ended');
   assert.equal(teacherAssignments[1].status, 'Active');
+});
+
+test('Subject Catalog Helpers: Class-wise code generation, class resolution, and bulk draft builder (BY_CLASS & ACROSS_CLASSES)', () => {
+  assert.equal(generateSubjectCode('Mathematics', 'Class 8'), 'MATH-C8');
+  assert.equal(generateSubjectCode('Science', 'Class 10 (SSC)'), 'SCI-C10');
+  assert.equal(generateSubjectCode('English', 'HSC 1st Year'), 'ENG-H1');
+  assert.equal(generateSubjectCode('Physics', 'HSC 2nd Year'), 'PHY-H2');
+  assert.equal(generateSubjectCode('Higher Mathematics', 'Class 9 (EV)'), 'HMATH-C9EV');
+  assert.equal(generateSubjectCode('ICT', 'All Classes'), 'ICT-GEN');
+
+  assert.equal(resolveSubjectClassName({ className: 'Class 8', academicLevels: ['Class 9-10'] }), 'Class 8');
+  assert.equal(resolveSubjectClassName({ academicLevels: ['HSC 1st Year'] }), 'HSC 1st Year');
+  assert.equal(resolveSubjectClassName({ academicLevels: [] }), 'All Classes');
+
+  const byClass = buildBulkSubjectDrafts({
+    mode: 'BY_CLASS',
+    className: 'Class 8',
+    selectedClasses: [],
+    subjectName: '',
+    selectedSubjects: ['Mathematics', 'Science', 'English'],
+    defaultSubjectFee: 300,
+    existingCodes: ['SCI-C8'],
+  });
+  assert.equal(byClass.length, 3);
+  assert.deepEqual(
+    byClass.map((d) => ({ code: d.code, className: d.className, alreadyExists: d.alreadyExists })),
+    [
+      { code: 'MATH-C8', className: 'Class 8', alreadyExists: false },
+      { code: 'SCI-C8', className: 'Class 8', alreadyExists: true },
+      { code: 'ENG-C8', className: 'Class 8', alreadyExists: false },
+    ]
+  );
+
+  const acrossClasses = buildBulkSubjectDrafts({
+    mode: 'ACROSS_CLASSES',
+    className: '',
+    selectedClasses: ['Class 6', 'Class 7', 'Class 8'],
+    subjectName: 'English',
+    selectedSubjects: [],
+    defaultSubjectFee: 400,
+    existingCodes: ['ENG-C8'],
+  });
+  assert.equal(acrossClasses.length, 3);
+  assert.deepEqual(
+    acrossClasses.map((d) => ({ code: d.code, className: d.className, alreadyExists: d.alreadyExists })),
+    [
+      { code: 'ENG-C6', className: 'Class 6', alreadyExists: false },
+      { code: 'ENG-C7', className: 'Class 7', alreadyExists: false },
+      { code: 'ENG-C8', className: 'Class 8', alreadyExists: true },
+    ]
+  );
 });
 
 

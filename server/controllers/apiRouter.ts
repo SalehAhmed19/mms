@@ -574,8 +574,9 @@ export function createApiRouter() {
   const subjectSchema = z.object({
     code: z.string().trim().min(2).max(16),
     name: z.string().trim().min(2),
+    className: z.string().trim().max(60).optional(),
     category: z.string().trim().min(2),
-    academicLevels: z.array(z.string()).default(['Class 9-10']),
+    academicLevels: z.array(z.string()).optional(),
     courseIds: z.array(z.string()).default([]),
     defaultSubjectFee: z.coerce.number().min(0).default(800),
     status: z.enum(['Active', 'Inactive']).default('Active'),
@@ -585,8 +586,48 @@ export function createApiRouter() {
     const areq = req as AuthenticatedRequest;
     try {
       const parsed = subjectSchema.parse(req.body);
-      const subject = await mmsService.createSubject(areq.user!, parsed, areq.requestId);
+      const normalizedClass = parsed.className?.trim() || parsed.academicLevels?.[0] || 'All Classes';
+      const subject = await mmsService.createSubject(
+        areq.user!,
+        {
+          ...parsed,
+          className: normalizedClass,
+          academicLevels: parsed.academicLevels && parsed.academicLevels.length > 0 ? parsed.academicLevels : [normalizedClass],
+        },
+        areq.requestId
+      );
       sendOk(areq, res, 'Subject created successfully', { subject }, 201);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/subjects/bulk', requireAuth, requirePermission('academics.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z
+        .object({
+          subjects: z.array(subjectSchema).min(1).max(50),
+        })
+        .parse(req.body);
+      const normalized = parsed.subjects.map((item) => {
+        const normalizedClass = item.className?.trim() || item.academicLevels?.[0] || 'All Classes';
+        return {
+          ...item,
+          className: normalizedClass,
+          academicLevels: item.academicLevels && item.academicLevels.length > 0 ? item.academicLevels : [normalizedClass],
+        };
+      });
+      const result = await mmsService.createSubjectsBulk(areq.user!, normalized, areq.requestId);
+      const skippedText =
+        result.skippedCodes.length > 0 ? ` (${result.skippedCodes.length} duplicate skipped)` : '';
+      sendOk(
+        areq,
+        res,
+        `${result.created.length} subject${result.created.length === 1 ? '' : 's'} added${skippedText}`,
+        result,
+        201
+      );
     } catch (err) {
       handleError(areq, res, err);
     }
@@ -596,7 +637,13 @@ export function createApiRouter() {
     const areq = req as AuthenticatedRequest;
     try {
       const parsed = subjectSchema.partial().parse(req.body);
-      const subject = await mmsService.updateSubject(areq.user!, String(req.params.id), parsed, areq.requestId);
+      const patch = { ...parsed };
+      if (parsed.className !== undefined && parsed.academicLevels === undefined) {
+        const cls = parsed.className.trim() || 'All Classes';
+        patch.className = cls;
+        patch.academicLevels = [cls];
+      }
+      const subject = await mmsService.updateSubject(areq.user!, String(req.params.id), patch, areq.requestId);
       sendOk(areq, res, 'Subject updated successfully', { subject });
     } catch (err) {
       handleError(areq, res, err);

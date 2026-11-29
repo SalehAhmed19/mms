@@ -1016,16 +1016,74 @@ export const mmsService = {
         const n = Number(s.subjectId.replace(/\D/g, ''));
         return Number.isFinite(n) ? Math.max(m, n) : m;
       }, 0);
+      const normalizedClass = input.className?.trim() || input.academicLevels?.[0]?.trim() || 'All Classes';
       const subject: Subject = {
         ...input,
         code: normalizedCode,
         name: input.name.trim(),
+        className: normalizedClass,
+        academicLevels: input.academicLevels?.length ? input.academicLevels : [normalizedClass],
         category: input.category.trim(),
         subjectId: `SUB-${String(maxNum + 1).padStart(3, '0')}`,
       };
       db.subjects.push(subject);
       addAudit(db, actor, 'SUBJECT_CREATED', 'Subject', subject.subjectId, requestId, undefined, subject);
       return subject;
+    });
+  },
+
+  async createSubjectsBulk(
+    actor: PublicUser,
+    inputs: Array<Omit<Subject, 'subjectId'>>,
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      const existingCodes = new Set(db.subjects.map((s) => s.code.trim().toUpperCase()));
+      let maxNum = db.subjects.reduce((m, s) => {
+        const n = Number(s.subjectId.replace(/\D/g, ''));
+        return Number.isFinite(n) ? Math.max(m, n) : m;
+      }, 0);
+
+      const created: Subject[] = [];
+      const skippedCodes: string[] = [];
+
+      for (const input of inputs) {
+        const normalizedCode = input.code.trim().toUpperCase();
+        if (!normalizedCode || existingCodes.has(normalizedCode)) {
+          skippedCodes.push(normalizedCode || input.name);
+          continue;
+        }
+        maxNum += 1;
+        const normalizedClass = input.className?.trim() || input.academicLevels?.[0]?.trim() || 'All Classes';
+        const subject: Subject = {
+          ...input,
+          code: normalizedCode,
+          name: input.name.trim(),
+          className: normalizedClass,
+          academicLevels: input.academicLevels?.length ? input.academicLevels : [normalizedClass],
+          category: input.category.trim(),
+          subjectId: `SUB-${String(maxNum).padStart(3, '0')}`,
+        };
+        db.subjects.push(subject);
+        existingCodes.add(normalizedCode);
+        created.push(subject);
+      }
+
+      if (created.length === 0) {
+        throw appError(
+          'All selected subject codes already exist in the catalog.',
+          'DUPLICATE_SUBJECT_CODE',
+          409
+        );
+      }
+
+      addAudit(db, actor, 'SUBJECTS_BULK_CREATED', 'Subject', 'BULK', requestId, undefined, {
+        createdCount: created.length,
+        skippedCodes,
+        codes: created.map((s) => s.code),
+      });
+
+      return { created, skippedCodes };
     });
   },
 
@@ -1054,6 +1112,11 @@ export const mmsService = {
       }
       if (nextPatch.name !== undefined) nextPatch.name = nextPatch.name.trim();
       if (nextPatch.category !== undefined) nextPatch.category = nextPatch.category.trim();
+      if (nextPatch.className !== undefined) {
+        const cls = nextPatch.className.trim() || 'All Classes';
+        nextPatch.className = cls;
+        if (!nextPatch.academicLevels) nextPatch.academicLevels = [cls];
+      }
 
       Object.assign(subject, nextPatch, { subjectId: prev.subjectId });
       addAudit(db, actor, 'SUBJECT_UPDATED', 'Subject', subjectId, requestId, prev, subject);
