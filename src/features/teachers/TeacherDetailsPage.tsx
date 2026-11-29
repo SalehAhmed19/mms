@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -51,6 +51,8 @@ import {
 } from '../../components/ui/primitives';
 import { QrIdCardModal } from '../../components/ui/QrIdCardModal';
 import { ReceiptPreviewModal } from '../../components/ui/ReceiptPreviewModal';
+import { HelpTooltip } from '../../components/ui/HelpTooltip';
+import { FEATURE_GUIDES } from '../../lib/featureGuides';
 import {
   buildTeacherSalaryReceipt,
   buildTeacherSettlementReceipt,
@@ -99,6 +101,7 @@ const TABS: Array<{ id: TeacherTab; label: string; icon: React.ComponentType<{ c
 
 export function TeacherDetailsPage() {
   const { id } = useParams<{ id: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { can, notify } = useAuth();
   const queryClient = useQueryClient();
 
@@ -164,14 +167,42 @@ export function TeacherDetailsPage() {
   };
 
   const updateProfileMutation = useMutation({
-    mutationFn: () =>
-      apiRequest(`/teachers/${id}`, {
+    mutationFn: () => {
+      const fullName = editForm.fullName.trim();
+      const phone = editForm.phone.trim();
+      const whatsapp = editForm.whatsapp.trim() || phone;
+      const qualification = editForm.qualification.trim();
+      const specialization = editForm.specialization.trim();
+      const joiningDate = editForm.joiningDate.trim();
+
+      if (fullName.length < 2) throw new Error('Full name must be at least 2 characters.');
+      if (phone.length < 8) throw new Error('Phone number must be at least 8 digits.');
+      if (qualification.length < 2) throw new Error('Qualification is required.');
+      if (specialization.length < 2) throw new Error('Specialization is required.');
+
+      const payload: Record<string, unknown> = {
+        fullName,
+        dateOfBirth: editForm.dateOfBirth.trim(),
+        phone,
+        whatsapp,
+        email: editForm.email.trim(),
+        address: editForm.address.trim(),
+        qualification,
+        specialization,
+        status: editForm.status,
+        compensationCategory: editForm.compensationCategory,
+        fixedSalary: Number(editForm.fixedSalary) || 0,
+        remarks: editForm.remarks.trim(),
+      };
+      if (joiningDate.length >= 8) payload.joiningDate = joiningDate;
+      const eff = editForm.effectiveDate.trim();
+      if (eff.length >= 8) payload.effectiveDate = eff;
+
+      return apiRequest(`/teachers/${id}`, {
         method: 'PATCH',
-        body: {
-          ...editForm,
-          fixedSalary: Number(editForm.fixedSalary) || 0,
-        },
-      }),
+        body: payload,
+      });
+    },
     onSuccess: (res) => {
       notify({ variant: 'success', title: res.message });
       invalidateAll();
@@ -287,6 +318,32 @@ export function TeacherDetailsPage() {
     onError: (err: Error) => notify({ variant: 'error', title: 'QR regeneration failed', description: err.message }),
   });
 
+  useEffect(() => {
+    if (searchParams.get('edit') === '1' && canWriteTeachers && detailQuery.data?.teacher) {
+      const t = detailQuery.data.teacher;
+      setEditForm({
+        fullName: t.fullName,
+        dateOfBirth: t.dateOfBirth || '',
+        phone: t.phone,
+        whatsapp: t.whatsapp || t.phone,
+        email: t.email || '',
+        address: t.address || '',
+        qualification: t.qualification,
+        specialization: t.specialization,
+        joiningDate: t.joiningDate,
+        status: t.status,
+        compensationCategory: t.compensationCategory,
+        fixedSalary: String(t.fixedSalary || 0),
+        effectiveDate: t.effectiveDate || t.joiningDate,
+        remarks: t.remarks || '',
+      });
+      setEditOpen(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete('edit');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, canWriteTeachers, detailQuery.data?.teacher, setSearchParams]);
+
   if (!canRead) return <AccessRestrictedPanel />;
   if (detailQuery.isLoading) return <LoadingSkeleton rows={8} />;
 
@@ -385,10 +442,12 @@ export function TeacherDetailsPage() {
                   </option>
                 ))}
               </select>
-              <Button variant="outline" size="sm" onClick={openEditModal}>
-                <Pencil className="h-4 w-4" />
-                Edit Profile
-              </Button>
+              <HelpTooltip guide={FEATURE_GUIDES['action-edit-teacher']} placement="bottom">
+                <Button variant="outline" size="sm" onClick={openEditModal}>
+                  <Pencil className="h-4 w-4" />
+                  Edit Profile
+                </Button>
+              </HelpTooltip>
             </>
           )}
           {teacher.compensationCategory === 'FIXED_SALARY' && canWriteFinance && (

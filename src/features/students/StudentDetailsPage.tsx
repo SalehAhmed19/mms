@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -29,6 +29,7 @@ import type {
   PaymentApplication,
   QRToken,
   Student,
+  StudentStatus,
   Subject,
 } from '../../types/mms';
 import {
@@ -45,6 +46,8 @@ import {
 } from '../../components/ui/primitives';
 import { QrIdCardModal } from '../../components/ui/QrIdCardModal';
 import { ReceiptPreviewModal } from '../../components/ui/ReceiptPreviewModal';
+import { HelpTooltip } from '../../components/ui/HelpTooltip';
+import { FEATURE_GUIDES } from '../../lib/featureGuides';
 import {
   buildStudentPaymentReceipt,
   type InstitutionalReceiptData,
@@ -98,13 +101,53 @@ const TABS: Array<{ id: DetailTab; label: string; icon: React.ComponentType<{ cl
   { id: 'activity', label: 'Activity Log', icon: Shield },
 ];
 
+const STUDENT_STATUSES: StudentStatus[] = ['Active', 'Inactive', 'Suspended', 'Completed', 'Withdrawn'];
+
+const CLASS_SUGGESTIONS = [
+  'Class 6',
+  'Class 7',
+  'Class 8',
+  'Class 9',
+  'Class 10 (SSC)',
+  'Class 11 (HSC 1st Year)',
+  'Class 12 (HSC 2nd Year)',
+  'O Level',
+  'A Level',
+  'Admission Candidate',
+];
+
 export function StudentDetailsPage() {
   const { id } = useParams<{ id: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { can, notify } = useAuth();
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<DetailTab>('overview');
   const [qrOpen, setQrOpen] = useState(false);
   const [selectedReceipt, setSelectedReceipt] = useState<InstitutionalReceiptData | null>(null);
+  const [editProfileOpen, setEditProfileOpen] = useState(false);
+  const [profileForm, setProfileForm] = useState({
+    fullName: '',
+    status: 'Active' as StudentStatus,
+    dateOfBirth: '',
+    gender: '' as '' | 'Male' | 'Female' | 'Other',
+    bloodGroup: '',
+    presentAddress: '',
+    permanentAddress: '',
+    institution: '',
+    academicLevel: '',
+    currentClass: '',
+    academicGroup: 'Science' as Student['academicGroup'],
+    sessionId: '',
+    admissionDate: '',
+    guardianName: '',
+    guardianRelationship: '',
+    guardianPhone: '',
+    guardianWhatsapp: '',
+    guardianSecondaryPhone: '',
+    emergencyContact: '',
+    scholarshipInfo: '',
+    remarks: '',
+  });
   const [editSubjectsOpen, setEditSubjectsOpen] = useState(false);
   const [editSubjectIds, setEditSubjectIds] = useState<string[]>([]);
   const [editOverride, setEditOverride] = useState('');
@@ -131,6 +174,69 @@ export function StudentDetailsPage() {
       return res.data!;
     },
     enabled: canRead,
+  });
+
+  const updateProfileMutation = useMutation({
+    mutationFn: async () => {
+      const fullName = profileForm.fullName.trim();
+      const currentClass = profileForm.currentClass.trim();
+      const institution = profileForm.institution.trim();
+      const presentAddress = profileForm.presentAddress.trim();
+      const guardianName = profileForm.guardianName.trim();
+      const guardianRelationship = profileForm.guardianRelationship.trim();
+      const guardianPhone = profileForm.guardianPhone.trim();
+      const guardianWhatsapp = profileForm.guardianWhatsapp.trim() || guardianPhone;
+
+      if (fullName.length < 2) throw new Error('Full name must be at least 2 characters.');
+      if (!currentClass) throw new Error('Current class is required.');
+      if (institution.length < 2) throw new Error('School / College is required.');
+      if (presentAddress.length < 2) throw new Error('Present address is required.');
+      if (guardianName.length < 2) throw new Error('Guardian name is required.');
+      if (guardianPhone.length < 8) throw new Error('Guardian primary mobile must be at least 8 digits.');
+
+      const payload: Record<string, unknown> = {
+        fullName,
+        status: profileForm.status,
+        dateOfBirth: profileForm.dateOfBirth.trim(),
+        bloodGroup: profileForm.bloodGroup.trim(),
+        presentAddress,
+        permanentAddress: profileForm.permanentAddress.trim(),
+        institution,
+        academicLevel: profileForm.academicLevel.trim() || 'Secondary',
+        currentClass,
+        academicGroup: profileForm.academicGroup,
+        sessionId: profileForm.sessionId.trim() || '2026',
+        admissionDate: profileForm.admissionDate.trim(),
+        guardianName,
+        guardianRelationship: guardianRelationship || 'Guardian',
+        guardianPhone,
+        guardianWhatsapp,
+        guardianSecondaryPhone: profileForm.guardianSecondaryPhone.trim(),
+        emergencyContact: profileForm.emergencyContact.trim(),
+        scholarshipInfo: profileForm.scholarshipInfo.trim(),
+        remarks: profileForm.remarks.trim(),
+      };
+      if (profileForm.gender) {
+        payload.gender = profileForm.gender;
+      }
+
+      return apiRequest(`/students/${id}`, {
+        method: 'PATCH',
+        body: payload,
+      });
+    },
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message || 'Student profile updated' });
+      queryClient.invalidateQueries({ queryKey: ['student-detail', id] });
+      queryClient.invalidateQueries({ queryKey: ['students'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-summary-shell'] });
+      setEditProfileOpen(false);
+    },
+    onError: (err: Error) => {
+      notify({ variant: 'error', title: 'Profile update failed', description: err.message });
+    },
   });
 
   const updateSubjectsMutation = useMutation({
@@ -173,6 +279,42 @@ export function StudentDetailsPage() {
       notify({ variant: 'error', title: 'QR regeneration failed', description: err.message });
     },
   });
+
+  const populateProfileForm = (st: Student) => {
+    setProfileForm({
+      fullName: st.fullName || '',
+      status: st.status,
+      dateOfBirth: st.dateOfBirth || '',
+      gender: st.gender || '',
+      bloodGroup: st.bloodGroup || '',
+      presentAddress: st.presentAddress || '',
+      permanentAddress: st.permanentAddress || '',
+      institution: st.institution || '',
+      academicLevel: st.academicLevel || 'Secondary',
+      currentClass: st.currentClass || '',
+      academicGroup: st.academicGroup || 'Science',
+      sessionId: st.sessionId || '2026',
+      admissionDate: st.admissionDate || '',
+      guardianName: st.guardianName || '',
+      guardianRelationship: st.guardianRelationship || '',
+      guardianPhone: st.guardianPhone || '',
+      guardianWhatsapp: st.guardianWhatsapp || st.guardianPhone || '',
+      guardianSecondaryPhone: st.guardianSecondaryPhone || '',
+      emergencyContact: st.emergencyContact || '',
+      scholarshipInfo: st.scholarshipInfo || '',
+      remarks: st.remarks || '',
+    });
+  };
+
+  useEffect(() => {
+    if (searchParams.get('edit') === '1' && canWrite && detailQuery.data?.student) {
+      populateProfileForm(detailQuery.data.student);
+      setEditProfileOpen(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete('edit');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, canWrite, detailQuery.data?.student, setSearchParams]);
 
   if (!canRead) return <AccessRestrictedPanel />;
   if (detailQuery.isLoading) return <LoadingSkeleton rows={8} />;
@@ -223,6 +365,21 @@ export function StudentDetailsPage() {
             <MessageCircle className="h-4 w-4" />
             WhatsApp Guardian
           </a>
+          {canWrite && (
+            <HelpTooltip guide={FEATURE_GUIDES['action-edit-student']} placement="bottom">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  populateProfileForm(student);
+                  setEditProfileOpen(true);
+                }}
+              >
+                <Pencil className="h-4 w-4" />
+                Edit Profile
+              </Button>
+            </HelpTooltip>
+          )}
           <Button size="sm" onClick={() => setQrOpen(true)}>
             <QrCode className="h-4 w-4" />
             QR ID Card
@@ -295,18 +452,35 @@ export function StudentDetailsPage() {
       {activeTab === 'overview' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <Card className="p-5 space-y-3">
-            <h2 className="text-[15px] font-semibold text-[#243B64]">Personal Profile</h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-[15px] font-semibold text-[#243B64]">Personal Profile</h2>
+              {canWrite && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    populateProfileForm(student);
+                    setEditProfileOpen(true);
+                  }}
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  Edit
+                </Button>
+              )}
+            </div>
             <dl className="grid grid-cols-2 gap-y-3 text-[13px]">
               <dt className="text-[#64748B]">Institutional ID</dt>
               <dd className="font-mono font-semibold text-[#172033]">{student.studentId}</dd>
               <dt className="text-[#64748B]">Date of Birth</dt>
-              <dd className="text-[#172033]">{student.dateOfBirth}</dd>
+              <dd className="text-[#172033]">{student.dateOfBirth || '—'}</dd>
               <dt className="text-[#64748B]">Gender</dt>
               <dd className="text-[#172033]">{student.gender || '—'}</dd>
               <dt className="text-[#64748B]">Blood Group</dt>
               <dd className="text-[#172033]">{student.bloodGroup || '—'}</dd>
               <dt className="text-[#64748B]">Present Address</dt>
-              <dd className="text-[#172033]">{student.presentAddress}</dd>
+              <dd className="text-[#172033]">{student.presentAddress || '—'}</dd>
+              <dt className="text-[#64748B]">Permanent Address</dt>
+              <dd className="text-[#172033]">{student.permanentAddress || '—'}</dd>
               <dt className="text-[#64748B]">Remarks</dt>
               <dd className="text-[#172033]">{student.remarks || '—'}</dd>
             </dl>
@@ -340,7 +514,22 @@ export function StudentDetailsPage() {
 
       {activeTab === 'academic' && (
         <Card className="p-5">
-          <h2 className="text-[15px] font-semibold text-[#243B64] mb-4">Academic Information</h2>
+          <div className="flex items-center justify-between gap-2 mb-4">
+            <h2 className="text-[15px] font-semibold text-[#243B64]">Academic Information</h2>
+            {canWrite && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  populateProfileForm(student);
+                  setEditProfileOpen(true);
+                }}
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                Edit Academic Info
+              </Button>
+            )}
+          </div>
           <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-[13px]">
             <div className="p-3.5 rounded-[10px] bg-[#F8FAFC] border border-[#E7EBF2]">
               <dt className="text-[#64748B]">School / College</dt>
@@ -653,7 +842,22 @@ export function StudentDetailsPage() {
 
       {activeTab === 'guardian' && (
         <Card className="p-5">
-          <h2 className="text-[15px] font-semibold text-[#243B64] mb-4">Guardian & Emergency Contact</h2>
+          <div className="flex items-center justify-between gap-2 mb-4">
+            <h2 className="text-[15px] font-semibold text-[#243B64]">Guardian &amp; Emergency Contact</h2>
+            {canWrite && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  populateProfileForm(student);
+                  setEditProfileOpen(true);
+                }}
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                Edit Guardian Info
+              </Button>
+            )}
+          </div>
           <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-[13px]">
             <div>
               <dt className="text-[#64748B]">Guardian Name</dt>
@@ -907,6 +1111,258 @@ export function StudentDetailsPage() {
             </div>
           );
         })()}
+      </Modal>
+
+      <Modal
+        open={editProfileOpen}
+        onClose={() => setEditProfileOpen(false)}
+        title={`Edit Student Profile — ${student.studentId}`}
+        description="Update personal, academic, and guardian details. Permanent institutional ID cannot be changed."
+        size="lg"
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={() => setEditProfileOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => updateProfileMutation.mutate()}
+              loading={updateProfileMutation.isPending}
+            >
+              Save Profile Changes
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-5">
+          {/* Section 1: Personal Details */}
+          <div>
+            <h3 className="text-[12px] font-semibold uppercase tracking-wider text-[#64748B] mb-3">
+              Personal Details
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <Field label="Full Name" required>
+                <input
+                  value={profileForm.fullName}
+                  onChange={(e) => setProfileForm({ ...profileForm, fullName: e.target.value })}
+                  className={inputClass}
+                  placeholder="Student full name"
+                />
+              </Field>
+              <Field label="Status" required>
+                <select
+                  value={profileForm.status}
+                  onChange={(e) => setProfileForm({ ...profileForm, status: e.target.value as StudentStatus })}
+                  className={selectClass}
+                >
+                  {STUDENT_STATUSES.map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Date of Birth">
+                <input
+                  type="date"
+                  value={profileForm.dateOfBirth}
+                  onChange={(e) => setProfileForm({ ...profileForm, dateOfBirth: e.target.value })}
+                  className={inputClass}
+                />
+              </Field>
+              <Field label="Gender">
+                <select
+                  value={profileForm.gender}
+                  onChange={(e) =>
+                    setProfileForm({
+                      ...profileForm,
+                      gender: e.target.value as '' | 'Male' | 'Female' | 'Other',
+                    })
+                  }
+                  className={selectClass}
+                >
+                  <option value="">Not specified</option>
+                  <option value="Male">Male</option>
+                  <option value="Female">Female</option>
+                  <option value="Other">Other</option>
+                </select>
+              </Field>
+              <Field label="Blood Group">
+                <input
+                  value={profileForm.bloodGroup}
+                  onChange={(e) => setProfileForm({ ...profileForm, bloodGroup: e.target.value })}
+                  className={inputClass}
+                  placeholder="e.g. A+, B+, O+"
+                />
+              </Field>
+              <Field label="Admission Date">
+                <input
+                  type="date"
+                  value={profileForm.admissionDate}
+                  onChange={(e) => setProfileForm({ ...profileForm, admissionDate: e.target.value })}
+                  className={inputClass}
+                />
+              </Field>
+              <Field label="Present Address" required>
+                <input
+                  value={profileForm.presentAddress}
+                  onChange={(e) => setProfileForm({ ...profileForm, presentAddress: e.target.value })}
+                  className={inputClass}
+                  placeholder="House, Road, Area"
+                />
+              </Field>
+              <Field label="Permanent Address">
+                <input
+                  value={profileForm.permanentAddress}
+                  onChange={(e) => setProfileForm({ ...profileForm, permanentAddress: e.target.value })}
+                  className={inputClass}
+                  placeholder="Optional permanent address"
+                />
+              </Field>
+            </div>
+          </div>
+
+          {/* Section 2: Academic Details */}
+          <div className="pt-3 border-t border-[#E7EBF2]">
+            <h3 className="text-[12px] font-semibold uppercase tracking-wider text-[#64748B] mb-3">
+              Academic Information
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <Field label="School / College" required>
+                <input
+                  value={profileForm.institution}
+                  onChange={(e) => setProfileForm({ ...profileForm, institution: e.target.value })}
+                  className={inputClass}
+                  placeholder="School or college name"
+                />
+              </Field>
+              <Field label="Current Class" required helperText="Type any custom class or choose a suggestion">
+                <input
+                  type="text"
+                  list="edit-student-class-suggestions"
+                  value={profileForm.currentClass}
+                  onChange={(e) => setProfileForm({ ...profileForm, currentClass: e.target.value })}
+                  className={inputClass}
+                  placeholder="e.g. Class 8, Class 9 (EV), HSC 1st Year"
+                />
+                <datalist id="edit-student-class-suggestions">
+                  {CLASS_SUGGESTIONS.map((cls) => (
+                    <option key={cls} value={cls} />
+                  ))}
+                </datalist>
+              </Field>
+              <Field label="Academic Group" required>
+                <select
+                  value={profileForm.academicGroup}
+                  onChange={(e) =>
+                    setProfileForm({
+                      ...profileForm,
+                      academicGroup: e.target.value as Student['academicGroup'],
+                    })
+                  }
+                  className={selectClass}
+                >
+                  <option value="Science">Science</option>
+                  <option value="Commerce">Commerce</option>
+                  <option value="Humanities">Humanities</option>
+                  <option value="General">General</option>
+                </select>
+              </Field>
+              <Field label="Academic Level">
+                <input
+                  value={profileForm.academicLevel}
+                  onChange={(e) => setProfileForm({ ...profileForm, academicLevel: e.target.value })}
+                  className={inputClass}
+                  placeholder="e.g. Secondary, Higher Secondary"
+                />
+              </Field>
+              <Field label="Academic Session">
+                <input
+                  value={profileForm.sessionId}
+                  onChange={(e) => setProfileForm({ ...profileForm, sessionId: e.target.value })}
+                  className={inputClass}
+                  placeholder="e.g. 2026"
+                />
+              </Field>
+              <Field label="Scholarship Info">
+                <input
+                  value={profileForm.scholarshipInfo}
+                  onChange={(e) => setProfileForm({ ...profileForm, scholarshipInfo: e.target.value })}
+                  className={inputClass}
+                  placeholder="Optional scholarship note"
+                />
+              </Field>
+            </div>
+          </div>
+
+          {/* Section 3: Guardian & Contact Details */}
+          <div className="pt-3 border-t border-[#E7EBF2]">
+            <h3 className="text-[12px] font-semibold uppercase tracking-wider text-[#64748B] mb-3">
+              Guardian &amp; Emergency Contact
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <Field label="Guardian Name" required>
+                <input
+                  value={profileForm.guardianName}
+                  onChange={(e) => setProfileForm({ ...profileForm, guardianName: e.target.value })}
+                  className={inputClass}
+                  placeholder="Father / Mother / Guardian name"
+                />
+              </Field>
+              <Field label="Relationship" required>
+                <input
+                  value={profileForm.guardianRelationship}
+                  onChange={(e) => setProfileForm({ ...profileForm, guardianRelationship: e.target.value })}
+                  className={inputClass}
+                  placeholder="e.g. Father, Mother"
+                />
+              </Field>
+              <Field label="Guardian Primary Mobile" required>
+                <input
+                  value={profileForm.guardianPhone}
+                  onChange={(e) => setProfileForm({ ...profileForm, guardianPhone: e.target.value })}
+                  className={inputClass}
+                  placeholder="+8801XXXXXXXXX"
+                />
+              </Field>
+              <Field label="Guardian WhatsApp" required>
+                <input
+                  value={profileForm.guardianWhatsapp}
+                  onChange={(e) => setProfileForm({ ...profileForm, guardianWhatsapp: e.target.value })}
+                  className={inputClass}
+                  placeholder="+8801XXXXXXXXX"
+                />
+              </Field>
+              <Field label="Secondary Phone">
+                <input
+                  value={profileForm.guardianSecondaryPhone}
+                  onChange={(e) => setProfileForm({ ...profileForm, guardianSecondaryPhone: e.target.value })}
+                  className={inputClass}
+                  placeholder="Optional backup number"
+                />
+              </Field>
+              <Field label="Emergency Contact">
+                <input
+                  value={profileForm.emergencyContact}
+                  onChange={(e) => setProfileForm({ ...profileForm, emergencyContact: e.target.value })}
+                  className={inputClass}
+                  placeholder="Optional emergency number"
+                />
+              </Field>
+            </div>
+          </div>
+
+          <div className="pt-3 border-t border-[#E7EBF2]">
+            <Field label="Administrative Remarks">
+              <input
+                value={profileForm.remarks}
+                onChange={(e) => setProfileForm({ ...profileForm, remarks: e.target.value })}
+                className={inputClass}
+                placeholder="Optional administrative notes"
+              />
+            </Field>
+          </div>
+        </div>
       </Modal>
 
       <ReceiptPreviewModal

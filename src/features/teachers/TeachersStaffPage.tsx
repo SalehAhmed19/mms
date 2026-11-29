@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Plus, QrCode, Wallet, Users, Briefcase, Receipt, Download, Eye, Search } from 'lucide-react';
+import { Plus, QrCode, Wallet, Users, Briefcase, Receipt, Download, Eye, Search, Pencil } from 'lucide-react';
 import { apiRequest } from '../../services/api/apiClient';
 import { useAuth } from '../../contexts/AuthContext';
 import type { Batch, Course, PaymentMethod, StaffMember, StaffStatus, Teacher, TeacherSalaryRecord, TeacherStatus } from '../../types/mms';
@@ -23,6 +23,8 @@ import {
 } from '../../components/ui/primitives';
 import { QrIdCardModal } from '../../components/ui/QrIdCardModal';
 import { ReceiptPreviewModal } from '../../components/ui/ReceiptPreviewModal';
+import { HelpTooltip } from '../../components/ui/HelpTooltip';
+import { FEATURE_GUIDES } from '../../lib/featureGuides';
 import {
   buildTeacherSalaryReceipt,
   type InstitutionalReceiptData,
@@ -434,6 +436,18 @@ export function TeachersStaffPage({ defaultTab = 'teachers' }: { defaultTab?: 't
                               <Eye className="h-3.5 w-3.5 text-[#4263EB]" />
                               Profile
                             </Link>
+                            {canWriteTeachers && (
+                              <HelpTooltip guide={FEATURE_GUIDES['action-edit-teacher']} placement="top">
+                                <Link
+                                  to={`/teachers/${tc.teacherId}?edit=1`}
+                                  aria-label={`Edit ${tc.fullName}`}
+                                  className="h-8 px-2.5 rounded-[8px] border border-[#E7EBF2] bg-white text-[12px] font-semibold text-[#243B64] hover:bg-[#EEF2FF] hover:text-[#4263EB] hover:border-[#4263EB]/30 inline-flex items-center gap-1.5 transition-colors"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                  Edit
+                                </Link>
+                              </HelpTooltip>
+                            )}
                             <Button
                               variant="outline"
                               size="sm"

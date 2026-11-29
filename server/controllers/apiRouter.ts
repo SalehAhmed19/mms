@@ -331,6 +331,8 @@ export function createApiRouter() {
   });
 
   const updateStudentSchema = createStudentSchema.partial().extend({
+    dateOfBirth: z.string().optional(),
+    admissionDate: z.string().optional(),
     monthlyFeeOverride: z.union([z.coerce.number().min(0), z.null()]).optional(),
   });
 

@@ -515,7 +515,28 @@ export const mmsService = {
         internalId: prev.internalId,
         updatedAt: new Date().toISOString(),
       });
-      addAudit(db, actor, 'STUDENT_UPDATED', 'Student', studentId, requestId, { status: prev.status, batchIds: prev.batchIds }, { status: target.status, batchIds: target.batchIds });
+      addAudit(
+        db,
+        actor,
+        'STUDENT_UPDATED',
+        'Student',
+        studentId,
+        requestId,
+        {
+          fullName: prev.fullName,
+          currentClass: prev.currentClass,
+          guardianPhone: prev.guardianPhone,
+          status: prev.status,
+          batchIds: prev.batchIds,
+        },
+        {
+          fullName: target.fullName,
+          currentClass: target.currentClass,
+          guardianPhone: target.guardianPhone,
+          status: target.status,
+          batchIds: target.batchIds,
+        }
+      );
       return target;
     });
   },

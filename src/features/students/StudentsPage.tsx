@@ -22,6 +22,7 @@ import {
   ArrowUpDown,
   MessageCircle,
   UserCheck,
+  Pencil,
 } from 'lucide-react';
 import { apiRequest } from '../../services/api/apiClient';
 import { useAuth } from '../../contexts/AuthContext';
@@ -444,6 +445,18 @@ export function StudentsPage() {
               <Eye className="h-3.5 w-3.5 text-[#64748B]" />
               Profile
             </Link>
+            {canWrite && (
+              <HelpTooltip guide={FEATURE_GUIDES['action-edit-student']} placement="top">
+                <Link
+                  to={`/students/${row.original.studentId}?edit=1`}
+                  aria-label={`Edit ${row.original.fullName}`}
+                  className="h-8 px-2.5 rounded-[8px] border border-[#E7EBF2] bg-white text-[12px] font-medium text-[#243B64] hover:bg-[#EEF2FF] hover:text-[#4263EB] hover:border-[#4263EB]/30 inline-flex items-center gap-1 transition-colors"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  Edit
+                </Link>
+              </HelpTooltip>
+            )}
             <button
               type="button"
               onClick={() => setQrTarget(row.original)}
@@ -701,6 +714,15 @@ export function StudentsPage() {
                         <QrCode className="h-3.5 w-3.5" />
                         QR
                       </Button>
+                      {canWrite && (
+                        <Link
+                          to={`/students/${s.studentId}?edit=1`}
+                          className="h-8 px-2.5 rounded-[8px] border border-[#E7EBF2] bg-white text-[#243B64] text-[12px] font-semibold inline-flex items-center gap-1"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          Edit
+                        </Link>
+                      )}
                       <Link
                         to={`/students/${s.studentId}`}
                         className="h-8 px-3 rounded-[8px] bg-[#EEF2FF] text-[#4263EB] text-[12px] font-semibold inline-flex items-center"

@@ -518,6 +518,30 @@ export const FEATURE_GUIDES: Record<string, BilingualGuide> = {
       how: 'ক্লিক করে নাম, ক্লাস, ব্যাচ/সাবজেক্ট ও অভিভাবকের নম্বর দিয়ে ফর্ম সাবমিট করুন।',
     },
   },
+  'action-edit-student': {
+    en: {
+      title: 'Edit Student Profile',
+      what: 'Correct or update student personal details, custom class, school/college, status, or guardian contact info.',
+      how: 'Click Edit, fix any incorrect details in the dialog, and save — the permanent MIE-SXXX ID stays unchanged.',
+    },
+    bn: {
+      title: 'স্টুডেন্ট প্রোফাইল এডিট করুন',
+      what: 'স্টুডেন্টের নাম, ক্লাস, স্কুল/কলেজ, ঠিকানা, স্ট্যাটাস বা অভিভাবকের মোবাইল নম্বর সংশোধন ও আপডেট করুন।',
+      how: 'Edit বাটনে ক্লিক করে ভুল তথ্য ঠিক করুন এবং Save করুন — স্থায়ী MIE-SXXX আইডি অপরিবর্তিত থাকবে।',
+    },
+  },
+  'action-edit-teacher': {
+    en: {
+      title: 'Edit Teacher Profile',
+      what: 'Update teacher name, phone/WhatsApp, email, qualification, specialization, status, or salary/66:33:1 model.',
+      how: 'Click Edit, adjust the required fields, and save — permanent MIE-TXXX ID and history stay intact.',
+    },
+    bn: {
+      title: 'টিচার প্রোফাইল এডিট করুন',
+      what: 'শিক্ষকের নাম, ফোন/হোয়াটসঅ্যাপ, ইমেইল, যোগ্যতা, বিষয়, স্ট্যাটাস অথবা স্যালারি/৬৬:৩৩:১ মডেল পরিবর্তন করুন।',
+      how: 'Edit বাটনে ক্লিক করে তথ্য সংশোধন করুন এবং Save করুন — স্থায়ী MIE-TXXX আইডি অপরিবর্তিত থাকবে।',
+    },
+  },
   'action-add-course': {
     en: {
       title: 'Add New Course',
