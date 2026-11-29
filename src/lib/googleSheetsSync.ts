@@ -375,12 +375,12 @@ export function buildWorkbookSnapshotPayload(data: SnapshotSourceData): Workbook
     },
     RevenueAllocations: {
       headers: [
-        'allocationId', 'paymentId', 'studentId', 'batchId', 'teacherId', 'allocationPeriod',
+        'allocationId', 'paymentId', 'studentId', 'batchId', 'subjectId', 'teacherId', 'allocationPeriod',
         'eligibleRevenue', 'teacherPercent', 'mentoriumPercent', 'charityPercent',
         'teacherShare', 'mentoriumShare', 'charityShare', 'isReversal', 'createdAt',
       ],
       rows: data.revenueAllocations.map((ra) => [
-        cell(ra.allocationId), cell(ra.paymentId), cell(ra.studentId), cell(ra.batchId), cell(ra.teacherId),
+        cell(ra.allocationId), cell(ra.paymentId), cell(ra.studentId), cell(ra.batchId), cell(ra.subjectId), cell(ra.teacherId),
         cell(ra.allocationPeriod), cell(ra.eligibleRevenue), cell(ra.teacherPercent), cell(ra.mentoriumPercent),
         cell(ra.charityPercent), cell(ra.teacherShare), cell(ra.mentoriumShare), cell(ra.charityShare),
         cell(ra.isReversal), cell(ra.createdAt),

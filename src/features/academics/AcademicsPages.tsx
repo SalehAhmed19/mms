@@ -8,6 +8,7 @@ import type {
   AcademicSession,
   Batch,
   BatchCategory,
+  BatchSubjectConfig,
   Course,
   Enrollment,
   FeeType,
@@ -30,6 +31,7 @@ import {
 } from '../../components/ui/primitives';
 import { formatBdt } from '../../lib/utils';
 import { getDhakaDateString } from '../../lib/businessRules';
+import { resolveBatchSubjects } from '../../lib/subjectRevenue';
 
 interface AcademicsPayload {
   courses: Course[];
@@ -615,6 +617,8 @@ export function BatchesPage() {
   const [revenueSharingEnabled, setRevenueSharingEnabled] = useState(false);
   const [revenueTeacherId, setRevenueTeacherId] = useState('');
   const [selectedTeacherIds, setSelectedTeacherIds] = useState<string[]>([]);
+  const [subjectConfigs, setSubjectConfigs] = useState<BatchSubjectConfig[]>([]);
+  const [subjectToAdd, setSubjectToAdd] = useState('');
 
   const canRead = can('academics.read');
   const canWrite = can('academics.write');
@@ -627,6 +631,7 @@ export function BatchesPage() {
     queryClient.invalidateQueries({ queryKey: ['teachers-staff'] });
     queryClient.invalidateQueries({ queryKey: ['teacher-detail'] });
     queryClient.invalidateQueries({ queryKey: ['students'] });
+    queryClient.invalidateQueries({ queryKey: ['finance-overview'] });
   };
 
   const openCreateModal = () => {
@@ -637,12 +642,14 @@ export function BatchesPage() {
     setClassName('Class 10');
     setSchedule('Sun, Tue, Thu · 4:00 PM');
     setMonthlyFee('2500');
-    setFeeType('BATCH_BASED');
+    setFeeType('PER_SUBJECT');
     setVisibility('PUBLIC');
     setStatus('Active');
     setRevenueSharingEnabled(false);
     setRevenueTeacherId('');
     setSelectedTeacherIds([]);
+    setSubjectConfigs([]);
+    setSubjectToAdd('');
     setBatchModalOpen(true);
   };
 
@@ -660,11 +667,34 @@ export function BatchesPage() {
     setRevenueSharingEnabled(batch.revenueSharingEnabled);
     setRevenueTeacherId(batch.revenueTeacherId || '');
     setSelectedTeacherIds(batch.teacherIds || []);
+    const resolved = resolveBatchSubjects({
+      batch,
+      subjects: query.data?.subjects || [],
+    });
+    setSubjectConfigs(
+      resolved.map((r) => ({
+        subjectId: r.subjectId,
+        teacherId: r.teacherId || '',
+        monthlyFee: r.monthlyFee,
+      }))
+    );
+    setSubjectToAdd('');
     setBatchModalOpen(true);
   };
 
   const saveMutation = useMutation({
     mutationFn: () => {
+      const cleanedConfigs = subjectConfigs.map((cfg) => ({
+        subjectId: cfg.subjectId,
+        teacherId: cfg.teacherId || undefined,
+        monthlyFee: cfg.monthlyFee !== undefined ? Number(cfg.monthlyFee) : undefined,
+      }));
+      const mergedTeacherIds = Array.from(
+        new Set([
+          ...selectedTeacherIds,
+          ...cleanedConfigs.map((c) => c.teacherId).filter((id): id is string => Boolean(id)),
+        ])
+      );
       const payload = {
         name,
         category,
@@ -678,7 +708,9 @@ export function BatchesPage() {
         status,
         revenueSharingEnabled,
         revenueTeacherId: revenueSharingEnabled ? revenueTeacherId || undefined : undefined,
-        teacherIds: selectedTeacherIds,
+        subjectIds: cleanedConfigs.map((c) => c.subjectId),
+        subjectConfigs: cleanedConfigs,
+        teacherIds: mergedTeacherIds,
       };
       if (editingBatch) {
         return apiRequest(`/batches/${editingBatch.batchId}`, { method: 'PATCH', body: payload });
@@ -741,9 +773,38 @@ export function BatchesPage() {
 
   const batches = query.data?.batches || [];
   const courses = query.data?.courses || [];
+  const subjects = query.data?.subjects || [];
   const teachers = teachersQuery.data || [];
   const courseMap = new Map(courses.map((c) => [c.courseId, c.name]));
+  const subjectMap = new Map(subjects.map((s) => [s.subjectId, s]));
   const teacherMap = new Map(teachers.map((t) => [t.teacherId, t]));
+
+  const availableSubjectsForBatch = subjects.filter(
+    (s) => !subjectConfigs.some((c) => c.subjectId === s.subjectId)
+  );
+  const subjectFeesTotal = subjectConfigs.reduce((sum, cfg) => {
+    const fee = cfg.monthlyFee ?? subjectMap.get(cfg.subjectId)?.defaultSubjectFee ?? 0;
+    return sum + (Number.isFinite(fee) ? fee : 0);
+  }, 0);
+
+  const handleAddSubjectToBatch = (subjectId: string) => {
+    if (!subjectId || subjectConfigs.some((c) => c.subjectId === subjectId)) return;
+    const sub = subjectMap.get(subjectId);
+    const next = [
+      ...subjectConfigs,
+      {
+        subjectId,
+        teacherId: '',
+        monthlyFee: sub?.defaultSubjectFee ?? 0,
+      },
+    ];
+    setSubjectConfigs(next);
+    setSubjectToAdd('');
+    if (!editingBatch || feeType === 'PER_SUBJECT') {
+      const nextSum = next.reduce((sum, c) => sum + (Number(c.monthlyFee) || 0), 0);
+      if (nextSum > 0) setMonthlyFee(String(nextSum));
+    }
+  };
 
   const managedBatch = batches.find((b) => b.batchId === manageTeachersBatchId) || null;
   const managedTeacherIds = managedBatch?.teacherIds || [];
@@ -794,6 +855,51 @@ export function BatchesPage() {
                 </p>
                 <p className="text-[13px] text-[#172033] mt-2">{b.schedule}</p>
 
+                {/* Subjects & Subject-Wise Teachers Strip */}
+                {(() => {
+                  const batchSubs = resolveBatchSubjects({ batch: b, subjects });
+                  if (batchSubs.length === 0) return null;
+                  return (
+                    <div className="mt-3 pt-3 border-t border-[#F1F5F9]">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] mb-1.5">
+                        Subjects & Per-Subject Fees ({batchSubs.length})
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {batchSubs.map((sub) => {
+                          const tc = sub.teacherId ? teacherMap.get(sub.teacherId) : undefined;
+                          const isShare =
+                            b.revenueSharingEnabled && tc?.compensationCategory === 'REVENUE_SHARING';
+                          return (
+                            <span
+                              key={sub.subjectId}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-[#F8FAFC] border border-[#E7EBF2] text-[11px] text-[#172033]"
+                            >
+                              <span className="font-semibold">{sub.subjectName}</span>
+                              <span className="text-[#64748B] tabular-nums">{formatBdt(sub.monthlyFee)}</span>
+                              {tc && (
+                                <span className="text-[#475569]">
+                                  ·{' '}
+                                  {(() => {
+                                    const parts = tc.fullName.trim().split(/\s+/);
+                                    return parts.length > 1 && /^(dr|md|prof|mr|ms|mrs)\.?$/i.test(parts[0])
+                                      ? `${parts[0]} ${parts[1]}`
+                                      : parts[0];
+                                  })()}
+                                </span>
+                              )}
+                              {isShare && (
+                                <span className="text-[10px] font-bold text-[#4263EB] bg-[#EEF2FF] px-1 rounded">
+                                  66%
+                                </span>
+                              )}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 {/* Assigned Teachers Strip */}
                 <div className="mt-3 pt-3 border-t border-[#F1F5F9]">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] mb-1.5">
@@ -805,7 +911,11 @@ export function BatchesPage() {
                     <div className="flex flex-wrap gap-1.5">
                       {b.teacherIds.map((tid) => {
                         const tc = teacherMap.get(tid);
-                        const isRevLead = b.revenueSharingEnabled && b.revenueTeacherId === tid;
+                        const isRevLead =
+                          b.revenueSharingEnabled &&
+                          (b.revenueTeacherId === tid ||
+                            (tc?.compensationCategory === 'REVENUE_SHARING' &&
+                              (b.subjectConfigs || []).some((sc) => sc.teacherId === tid)));
                         return (
                           <Link
                             key={tid}
@@ -961,21 +1071,157 @@ export function BatchesPage() {
             )}
           </div>
 
-          {/* Assigned Teachers Checkboxes */}
+          {/* Batch Subjects, Per-Subject Fees & Subject Teachers */}
+          <div className="p-3.5 rounded-[10px] bg-[#F8FAFC] border border-[#E7EBF2] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-[12px] font-semibold text-[#243B64]">
+                  Batch Subjects, Per-Subject Fees & Teachers
+                </div>
+                <p className="text-[11px] text-[#64748B]">
+                  Assign each subject&apos;s fee and teacher. Students taking 1 or 2 subjects pay for their selected subjects, and 66% teachers earn from the subjects they teach.
+                </p>
+              </div>
+              {subjectConfigs.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setMonthlyFee(String(subjectFeesTotal))}
+                  className="text-[11px] font-semibold text-[#4263EB] hover:underline cursor-pointer"
+                >
+                  Apply Subject Total ({formatBdt(subjectFeesTotal)})
+                </button>
+              )}
+            </div>
+
+            {subjects.length === 0 ? (
+              <p className="text-[12px] text-[#64748B]">
+                No subjects in catalog yet. Add subjects in the Subjects page first.
+              </p>
+            ) : (
+              <>
+                <div className="flex items-center gap-2">
+                  <select
+                    aria-label="Select subject to add to batch"
+                    value={subjectToAdd}
+                    onChange={(e) => setSubjectToAdd(e.target.value)}
+                    className={selectClass}
+                  >
+                    <option value="">Add a subject to this batch...</option>
+                    {availableSubjectsForBatch.map((s) => (
+                      <option key={s.subjectId} value={s.subjectId}>
+                        {s.name} ({s.code}) — Default {formatBdt(s.defaultSubjectFee)}
+                      </option>
+                    ))}
+                  </select>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={!subjectToAdd}
+                    onClick={() => handleAddSubjectToBatch(subjectToAdd)}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add Subject
+                  </Button>
+                </div>
+
+                {subjectConfigs.length > 0 && (
+                  <div className="space-y-2">
+                    {subjectConfigs.map((cfg, idx) => {
+                      const sub = subjectMap.get(cfg.subjectId);
+                      return (
+                        <div
+                          key={cfg.subjectId}
+                          className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center p-2.5 rounded-[8px] bg-white border border-[#E7EBF2]"
+                        >
+                          <div className="sm:col-span-4 min-w-0">
+                            <div className="text-[13px] font-semibold text-[#172033] truncate">
+                              {sub?.name || cfg.subjectId}
+                            </div>
+                            <div className="font-mono text-[10px] text-[#4263EB]">{sub?.code || cfg.subjectId}</div>
+                          </div>
+                          <div className="sm:col-span-3">
+                            <input
+                              type="number"
+                              min={0}
+                              aria-label={`${sub?.name || cfg.subjectId} fee`}
+                              value={cfg.monthlyFee ?? ''}
+                              onChange={(e) => {
+                                const val = e.target.value === '' ? undefined : Number(e.target.value);
+                                setSubjectConfigs((prev) =>
+                                  prev.map((item, i) => (i === idx ? { ...item, monthlyFee: val } : item))
+                                );
+                              }}
+                              className={inputClass}
+                              placeholder="Fee (৳)"
+                            />
+                          </div>
+                          <div className="sm:col-span-4">
+                            <select
+                              aria-label={`${sub?.name || cfg.subjectId} teacher`}
+                              value={cfg.teacherId || ''}
+                              onChange={(e) => {
+                                const tid = e.target.value;
+                                setSubjectConfigs((prev) =>
+                                  prev.map((item, i) => (i === idx ? { ...item, teacherId: tid } : item))
+                                );
+                              }}
+                              className={selectClass}
+                            >
+                              <option value="">No teacher assigned</option>
+                              {teachers.map((t) => (
+                                <option key={t.teacherId} value={t.teacherId}>
+                                  {t.fullName} ({t.compensationCategory === 'REVENUE_SHARING' ? '66% Share' : 'Fixed Salary'})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="sm:col-span-1 flex justify-end">
+                            <button
+                              type="button"
+                              aria-label={`Remove ${sub?.name || cfg.subjectId}`}
+                              onClick={() =>
+                                setSubjectConfigs((prev) => prev.filter((item) => item.subjectId !== cfg.subjectId))
+                              }
+                              className="p-1.5 rounded-[6px] text-[#64748B] hover:text-[#D94848] hover:bg-[#FFF0F0] cursor-pointer"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    <div className="flex items-center justify-between text-[12px] text-[#64748B] pt-1">
+                      <span>{subjectConfigs.length} subject(s) configured</span>
+                      <span className="font-semibold text-[#243B64] tabular-nums">
+                        Combined Subject Fees: {formatBdt(subjectFeesTotal)}/mo
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+
+          {/* Assigned Teachers Checkboxes (Additional Batch Teachers) */}
           {teachers.length > 0 && (
             <div className="p-3.5 rounded-[10px] bg-[#F8FAFC] border border-[#E7EBF2] space-y-2">
-              <div className="text-[12px] font-semibold text-[#243B64]">Assigned Teachers</div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-32 overflow-y-auto">
+              <div className="text-[12px] font-semibold text-[#243B64]">Additional Batch Teachers</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-28 overflow-y-auto">
                 {teachers.map((t) => {
-                  const checked = selectedTeacherIds.includes(t.teacherId);
+                  const assignedViaSubject = subjectConfigs.some((c) => c.teacherId === t.teacherId);
+                  const checked = selectedTeacherIds.includes(t.teacherId) || assignedViaSubject;
                   return (
                     <label key={t.teacherId} className="flex items-center gap-2 text-[13px] text-[#172033]">
                       <input
                         type="checkbox"
                         checked={checked}
+                        disabled={assignedViaSubject}
                         onChange={() =>
                           setSelectedTeacherIds((prev) =>
-                            checked ? prev.filter((id) => id !== t.teacherId) : [...prev, t.teacherId]
+                            prev.includes(t.teacherId)
+                              ? prev.filter((id) => id !== t.teacherId)
+                              : [...prev, t.teacherId]
                           )
                         }
                       />
@@ -999,22 +1245,30 @@ export function BatchesPage() {
               Enable 66:33:1 Revenue Sharing for this batch
             </label>
             {revenueSharingEnabled && (
-              <Field label="Primary Revenue-Sharing Teacher">
-                <select
-                  value={revenueTeacherId}
-                  onChange={(e) => setRevenueTeacherId(e.target.value)}
-                  className={selectClass}
+              <>
+                <p className="text-[12px] text-[#64748B]">
+                  Each subject assigned to a <strong>Revenue-Sharing (66%)</strong> teacher above automatically credits 66% of that subject&apos;s collected revenue (after proportional batch discounts) to that teacher. Fixed-salary subjects keep 100% with Mentorium.
+                </p>
+                <Field
+                  label="Fallback Whole-Batch Revenue Teacher (Optional)"
+                  helperText="Only used when no individual subject teachers are configured above."
                 >
-                  <option value="">Select teacher</option>
-                  {teachers
-                    .filter((t) => t.compensationCategory === 'REVENUE_SHARING')
-                    .map((t) => (
-                      <option key={t.teacherId} value={t.teacherId}>
-                        {t.fullName} ({t.teacherId})
-                      </option>
-                    ))}
-                </select>
-              </Field>
+                  <select
+                    value={revenueTeacherId}
+                    onChange={(e) => setRevenueTeacherId(e.target.value)}
+                    className={selectClass}
+                  >
+                    <option value="">Use subject-assigned teachers above</option>
+                    {teachers
+                      .filter((t) => t.compensationCategory === 'REVENUE_SHARING')
+                      .map((t) => (
+                        <option key={t.teacherId} value={t.teacherId}>
+                          {t.fullName} ({t.teacherId})
+                        </option>
+                      ))}
+                  </select>
+                </Field>
+              </>
             )}
           </div>
         </div>

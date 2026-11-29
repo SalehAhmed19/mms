@@ -14,6 +14,7 @@ import {
   User,
   Receipt,
   Download,
+  Pencil,
 } from 'lucide-react';
 import { apiRequest } from '../../services/api/apiClient';
 import { useAuth } from '../../contexts/AuthContext';
@@ -35,8 +36,12 @@ import {
   Button,
   Card,
   EmptyState,
+  Field,
   LoadingSkeleton,
+  Modal,
   StatusBadge,
+  inputClass,
+  selectClass,
 } from '../../components/ui/primitives';
 import { QrIdCardModal } from '../../components/ui/QrIdCardModal';
 import { ReceiptPreviewModal } from '../../components/ui/ReceiptPreviewModal';
@@ -52,6 +57,11 @@ import {
   formatMonthYear,
   formatTimeDhaka,
 } from '../../lib/utils';
+import {
+  calculateSubjectFeeBreakdown,
+  resolveBatchSubjects,
+  resolveStudentMonthlyGrossFee,
+} from '../../lib/subjectRevenue';
 
 interface StudentDetailResponse {
   student: Student;
@@ -95,6 +105,12 @@ export function StudentDetailsPage() {
   const [activeTab, setActiveTab] = useState<DetailTab>('overview');
   const [qrOpen, setQrOpen] = useState(false);
   const [selectedReceipt, setSelectedReceipt] = useState<InstitutionalReceiptData | null>(null);
+  const [editSubjectsOpen, setEditSubjectsOpen] = useState(false);
+  const [editSubjectIds, setEditSubjectIds] = useState<string[]>([]);
+  const [editOverride, setEditOverride] = useState('');
+  const [editDiscountType, setEditDiscountType] = useState<Student['discountType']>('NONE');
+  const [editDiscountValue, setEditDiscountValue] = useState('0');
+  const [editWaiverAmount, setEditWaiverAmount] = useState('0');
 
   const canRead = can('students.read');
   const canWrite = can('students.write');
@@ -106,6 +122,40 @@ export function StudentDetailsPage() {
       return res.data!;
     },
     enabled: canRead && Boolean(id),
+  });
+
+  const academicsQuery = useQuery({
+    queryKey: ['academics'],
+    queryFn: async () => {
+      const res = await apiRequest<{ subjects: Subject[]; batches: Batch[] }>('/academics');
+      return res.data!;
+    },
+    enabled: canRead,
+  });
+
+  const updateSubjectsMutation = useMutation({
+    mutationFn: async () => {
+      return apiRequest(`/students/${id}`, {
+        method: 'PATCH',
+        body: {
+          subjectIds: editSubjectIds,
+          monthlyFeeOverride: editOverride.trim() === '' ? null : Number(editOverride),
+          discountType: editDiscountType,
+          discountValue: Number(editDiscountValue) || 0,
+          waiverAmount: Number(editWaiverAmount) || 0,
+        },
+      });
+    },
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message });
+      queryClient.invalidateQueries({ queryKey: ['student-detail', id] });
+      queryClient.invalidateQueries({ queryKey: ['students'] });
+      queryClient.invalidateQueries({ queryKey: ['finance-overview'] });
+      setEditSubjectsOpen(false);
+    },
+    onError: (err: Error) => {
+      notify({ variant: 'error', title: 'Update failed', description: err.message });
+    },
   });
 
   const regenQrMutation = useMutation({
@@ -318,47 +368,128 @@ export function StudentDetailsPage() {
         </Card>
       )}
 
-      {activeTab === 'batches' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          <Card className="p-5">
-            <h2 className="text-[15px] font-semibold text-[#243B64] mb-3">Enrolled Batches</h2>
-            {batches.length === 0 ? (
-              <EmptyState title="No active batch enrollments" />
-            ) : (
-              <div className="space-y-3">
-                {batches.map((b) => (
-                  <div key={b.batchId} className="p-3.5 rounded-[10px] border border-[#E7EBF2] bg-[#F8FAFC]">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-[#172033]">{b.name}</span>
-                      <StatusBadge status={b.visibility === 'PRIVATE' ? 'Private' : b.status} />
-                    </div>
-                    <div className="text-[12px] text-[#64748B] mt-1">
-                      {b.category} · {b.schedule} · {formatBdt(b.monthlyFee)}/mo
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </Card>
+      {activeTab === 'batches' && (() => {
+        const primaryBatch = batches[0];
+        const catalogSubjects = academicsQuery.data?.subjects || subjects;
+        const resolvedFee = resolveStudentMonthlyGrossFee({
+          monthlyFeeOverride: student.monthlyFeeOverride,
+          studentSubjectIds: student.subjectIds,
+          batch: primaryBatch,
+          subjects: catalogSubjects,
+        });
+        const breakdown = calculateSubjectFeeBreakdown({
+          takenSubjects: resolvedFee.takenSubjects,
+          grossOverride: resolvedFee.grossFee,
+          discountType: student.discountType,
+          discountValue: student.discountValue ?? 0,
+          waiverAmount: student.waiverAmount ?? 0,
+        });
 
-          <Card className="p-5">
-            <h2 className="text-[15px] font-semibold text-[#243B64] mb-3">Assigned Subjects</h2>
-            {subjects.length === 0 ? (
-              <EmptyState title="No individual subjects assigned" />
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {subjects.map((sub) => (
-                  <div key={sub.subjectId} className="p-3 rounded-[10px] border border-[#E7EBF2]">
-                    <div className="font-mono text-[11px] font-semibold text-[#4263EB]">{sub.code}</div>
-                    <div className="text-[13px] font-semibold text-[#172033]">{sub.name}</div>
-                    <div className="text-[12px] text-[#64748B]">{sub.category}</div>
+        const openEditModal = () => {
+          setEditSubjectIds(student.subjectIds || []);
+          setEditOverride(
+            student.monthlyFeeOverride !== undefined ? String(student.monthlyFeeOverride) : ''
+          );
+          setEditDiscountType(student.discountType);
+          setEditDiscountValue(String(student.discountValue || 0));
+          setEditWaiverAmount(String(student.waiverAmount || 0));
+          setEditSubjectsOpen(true);
+        };
+
+        return (
+          <div className="space-y-5">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              <Card className="p-5">
+                <h2 className="text-[15px] font-semibold text-[#243B64] mb-3">Enrolled Batches</h2>
+                {batches.length === 0 ? (
+                  <EmptyState title="No active batch enrollments" />
+                ) : (
+                  <div className="space-y-3">
+                    {batches.map((b) => (
+                      <div key={b.batchId} className="p-3.5 rounded-[10px] border border-[#E7EBF2] bg-[#F8FAFC]">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-[#172033]">{b.name}</span>
+                          <StatusBadge status={b.visibility === 'PRIVATE' ? 'Private' : b.status} />
+                        </div>
+                        <div className="text-[12px] text-[#64748B] mt-1">
+                          {b.category} · {b.schedule} · {formatBdt(b.monthlyFee)}/mo
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-            )}
-          </Card>
-        </div>
-      )}
+                )}
+              </Card>
+
+              <Card className="p-5">
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <h2 className="text-[15px] font-semibold text-[#243B64]">
+                    Assigned Subjects &amp; Proportional Net Fee
+                  </h2>
+                  {canWrite && (
+                    <Button size="sm" variant="outline" onClick={openEditModal}>
+                      <Pencil className="h-3.5 w-3.5" />
+                      Edit Subjects &amp; Fee
+                    </Button>
+                  )}
+                </div>
+                {breakdown.items.length === 0 && subjects.length === 0 ? (
+                  <EmptyState title="No individual subjects assigned" />
+                ) : (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {(breakdown.items.length > 0
+                        ? breakdown.items
+                        : subjects.map((sub) => ({
+                            subjectId: sub.subjectId,
+                            subjectCode: sub.code,
+                            subjectName: sub.name,
+                            allocatedGross: sub.defaultSubjectFee,
+                            allocatedDiscount: 0,
+                            allocatedNet: sub.defaultSubjectFee,
+                          }))
+                      ).map((item) => (
+                        <div key={item.subjectId} className="p-3 rounded-[10px] border border-[#E7EBF2]">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-[11px] font-semibold text-[#4263EB]">
+                              {item.subjectCode}
+                            </span>
+                            <span className="text-[12px] font-semibold text-[#15966A] tabular-nums">
+                              {formatBdt(item.allocatedNet, item.allocatedNet % 1 !== 0)}/mo
+                            </span>
+                          </div>
+                          <div className="text-[13px] font-semibold text-[#172033] mt-0.5">{item.subjectName}</div>
+                          {item.allocatedDiscount > 0 && (
+                            <div className="text-[11px] text-[#D99020] tabular-nums mt-0.5">
+                              Gross {formatBdt(item.allocatedGross, item.allocatedGross % 1 !== 0)} − Discount{' '}
+                              {formatBdt(item.allocatedDiscount, item.allocatedDiscount % 1 !== 0)}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                    {breakdown.items.length > 0 && (
+                      <div className="p-3 rounded-[8px] bg-[#F8FAFC] border border-[#E7EBF2] flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                        <span className="text-[#64748B]">
+                          Total Monthly Payable ({breakdown.items.length} subject
+                          {breakdown.items.length === 1 ? '' : 's'})
+                        </span>
+                        <span className="font-semibold text-[#243B64] tabular-nums">
+                          {formatBdt(breakdown.netPrincipal)}/mo
+                          {breakdown.discountAmount + breakdown.waiverAmount > 0 && (
+                            <span className="text-[#D99020] ml-1.5">
+                              (saved {formatBdt(breakdown.discountAmount + breakdown.waiverAmount)} proportionally)
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </Card>
+            </div>
+          </div>
+        );
+      })()}
 
       {activeTab === 'fees' && (
         <div className="space-y-5">
@@ -616,6 +747,167 @@ export function StudentDetailsPage() {
         regenerating={regenQrMutation.isPending}
         onRegenerate={() => regenQrMutation.mutate()}
       />
+
+      <Modal
+        open={editSubjectsOpen}
+        onClose={() => setEditSubjectsOpen(false)}
+        title={`Edit Subjects & Discount — ${student.fullName}`}
+        description="Update which subjects this student takes and any batch-level discount. Discounts cut proportionally from every taken subject."
+        size="lg"
+      >
+        {(() => {
+          const primaryBatch = batches[0];
+          const catalogSubjects = academicsQuery.data?.subjects || subjects;
+          const batchSubjects = primaryBatch
+            ? resolveBatchSubjects({ batch: primaryBatch, subjects: catalogSubjects })
+            : [];
+          const options =
+            batchSubjects.length > 0
+              ? batchSubjects
+              : catalogSubjects.map((s) => ({
+                  subjectId: s.subjectId,
+                  subjectCode: s.code,
+                  subjectName: s.name,
+                  monthlyFee: s.defaultSubjectFee,
+                  teacherId: undefined,
+                }));
+          const parsedOverride =
+            editOverride.trim() !== '' && Number.isFinite(Number(editOverride)) ? Number(editOverride) : undefined;
+          const resolved = resolveStudentMonthlyGrossFee({
+            monthlyFeeOverride: parsedOverride,
+            studentSubjectIds: editSubjectIds,
+            batch: primaryBatch,
+            subjects: catalogSubjects,
+          });
+          const preview = calculateSubjectFeeBreakdown({
+            takenSubjects:
+              resolved.takenSubjects.length > 0
+                ? resolved.takenSubjects
+                : options.filter((o) => editSubjectIds.includes(o.subjectId)),
+            grossOverride: resolved.grossFee,
+            discountType: editDiscountType,
+            discountValue: Number(editDiscountValue) || 0,
+            waiverAmount: Number(editWaiverAmount) || 0,
+          });
+
+          return (
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <div className="text-[12px] font-semibold text-[#243B64]">
+                  Enrolled Subjects ({editSubjectIds.length} / {options.length})
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {options.map((sub) => {
+                    const checked = editSubjectIds.includes(sub.subjectId);
+                    return (
+                      <label
+                        key={sub.subjectId}
+                        className={`flex items-center justify-between gap-2 p-2.5 rounded-[8px] border text-[13px] cursor-pointer ${
+                          checked ? 'bg-[#EEF2FF]/60 border-[#4263EB]/40 text-[#172033]' : 'bg-white border-[#E7EBF2] text-[#64748B]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setEditSubjectIds((prev) =>
+                                checked ? prev.filter((sid) => sid !== sub.subjectId) : [...prev, sub.subjectId]
+                              )
+                            }
+                          />
+                          <span className="font-medium">{sub.subjectName}</span>
+                        </span>
+                        <span className="text-[12px] font-semibold text-[#243B64] tabular-nums">
+                          {formatBdt(sub.monthlyFee)}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-2 border-t border-[#E7EBF2]">
+                <Field label="Fee Override (৳)">
+                  <input
+                    type="number"
+                    min={0}
+                    value={editOverride}
+                    onChange={(e) => setEditOverride(e.target.value)}
+                    className={inputClass}
+                    placeholder={`Auto (${formatBdt(resolved.grossFee)})`}
+                  />
+                </Field>
+                <Field label="Discount Type">
+                  <select
+                    value={editDiscountType}
+                    onChange={(e) => setEditDiscountType(e.target.value as Student['discountType'])}
+                    className={selectClass}
+                  >
+                    <option value="NONE">None</option>
+                    <option value="FIXED">Fixed (৳)</option>
+                    <option value="PERCENTAGE">Percentage (%)</option>
+                  </select>
+                </Field>
+                <Field label="Discount Value">
+                  <input
+                    type="number"
+                    min={0}
+                    value={editDiscountValue}
+                    onChange={(e) => setEditDiscountValue(e.target.value)}
+                    className={inputClass}
+                  />
+                </Field>
+                <Field label="Waiver (৳)">
+                  <input
+                    type="number"
+                    min={0}
+                    value={editWaiverAmount}
+                    onChange={(e) => setEditWaiverAmount(e.target.value)}
+                    className={inputClass}
+                  />
+                </Field>
+              </div>
+
+              {preview.items.length > 0 && (
+                <div className="p-3 rounded-[8px] bg-[#F8FAFC] border border-[#E7EBF2] text-[12px] space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-[#243B64]">Updated Proportional Fee Preview</span>
+                    <span className="font-semibold text-[#15966A] tabular-nums">
+                      Net {formatBdt(preview.netPrincipal)}/mo
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {preview.items.map((item) => (
+                      <span
+                        key={item.subjectId}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-white border border-[#E7EBF2] text-[11px] tabular-nums"
+                      >
+                        <span className="font-medium">{item.subjectName}:</span>
+                        <span>{formatBdt(item.allocatedNet, item.allocatedNet % 1 !== 0)}</span>
+                        {item.allocatedDiscount > 0 && (
+                          <span className="text-[#D99020]">
+                            (−{formatBdt(item.allocatedDiscount, item.allocatedDiscount % 1 !== 0)})
+                          </span>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-[#E7EBF2]">
+                <Button variant="outline" onClick={() => setEditSubjectsOpen(false)}>
+                  Cancel
+                </Button>
+                <Button onClick={() => updateSubjectsMutation.mutate()} loading={updateSubjectsMutation.isPending}>
+                  Save Subjects &amp; Fee Settings
+                </Button>
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
 
       <ReceiptPreviewModal
         receipt={selectedReceipt}

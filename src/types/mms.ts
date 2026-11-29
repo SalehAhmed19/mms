@@ -222,6 +222,12 @@ export type FeeType =
   | 'CUSTOM'
   | 'ONE_TIME';
 
+export interface BatchSubjectConfig {
+  subjectId: string;
+  teacherId?: string;
+  monthlyFee?: number;
+}
+
 export interface Batch {
   batchId: string;
   name: string;
@@ -230,6 +236,7 @@ export interface Batch {
   courseId: string;
   className: string;
   subjectIds: string[];
+  subjectConfigs?: BatchSubjectConfig[];
   teacherIds: string[];
   schedule: string;
   startDate: string;

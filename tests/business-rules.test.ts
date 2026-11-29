@@ -44,7 +44,13 @@ import {
   verifySessionToken,
 } from '../server/services/sessionToken';
 import { clearDemoRecordsInPlace } from '../src/lib/productionReset';
-import type { AttendanceSession, Batch, Course, Enrollment, Student, Teacher, TeacherAssignment } from '../src/types/mms';
+import {
+  allocatePaymentAcrossSubjects,
+  calculateSubjectFeeBreakdown,
+  resolveStudentMonthlyGrossFee,
+  summarizeTeacherSubjectEarnings,
+} from '../src/lib/subjectRevenue';
+import type { AttendanceSession, Batch, Course, Enrollment, RevenueAllocation, Student, Subject, Teacher, TeacherAssignment } from '../src/types/mms';
 
 test('ID Generation: MIE-S001, MIE-T001, MIE-ST001 formats sequentially', () => {
   assert.equal(formatInstitutionalId('STUDENT', 1), 'MIE-S001');
@@ -1121,6 +1127,239 @@ test('Live Sync Diff & HttpOnly Session Cookie + CSRF Protection', () => {
     }),
     false
   );
+});
+
+test('Subject-Wise 66:33:1 Revenue Sharing: Per-subject enrollment, mixed teacher models, proportional batch discounts & summary', () => {
+  const subjects: Pick<Subject, 'subjectId' | 'code' | 'name' | 'defaultSubjectFee'>[] = [
+    { subjectId: 'SUB-SCI', code: 'SCI-8', name: 'Science', defaultSubjectFee: 300 },
+    { subjectId: 'SUB-MTH', code: 'MTH-8', name: 'Mathematics', defaultSubjectFee: 400 },
+    { subjectId: 'SUB-ENG', code: 'ENG-8', name: 'English', defaultSubjectFee: 300 },
+  ];
+
+  const teachers: Pick<
+    Teacher,
+    'teacherId' | 'compensationCategory' | 'revenueSharePercent' | 'mentoriumSharePercent' | 'charitySharePercent'
+  >[] = [
+    {
+      teacherId: 'MIE-T001',
+      compensationCategory: 'REVENUE_SHARING',
+      revenueSharePercent: 66,
+      mentoriumSharePercent: 33,
+      charitySharePercent: 1,
+    },
+    {
+      teacherId: 'MIE-T002',
+      compensationCategory: 'REVENUE_SHARING',
+      revenueSharePercent: 66,
+      mentoriumSharePercent: 33,
+      charitySharePercent: 1,
+    },
+    {
+      teacherId: 'MIE-T003',
+      compensationCategory: 'FIXED_SALARY',
+      revenueSharePercent: 0,
+      mentoriumSharePercent: 100,
+      charitySharePercent: 0,
+    },
+  ];
+
+  const class8Batch: Pick<
+    Batch,
+    'batchId' | 'feeType' | 'monthlyFee' | 'subjectIds' | 'subjectConfigs' | 'revenueSharingEnabled' | 'revenueTeacherId'
+  > = {
+    batchId: 'BAT-C8',
+    feeType: 'PER_SUBJECT',
+    monthlyFee: 1000,
+    subjectIds: ['SUB-SCI', 'SUB-MTH', 'SUB-ENG'],
+    subjectConfigs: [
+      { subjectId: 'SUB-SCI', teacherId: 'MIE-T001', monthlyFee: 300 },
+      { subjectId: 'SUB-MTH', teacherId: 'MIE-T002', monthlyFee: 400 },
+      { subjectId: 'SUB-ENG', teacherId: 'MIE-T003', monthlyFee: 300 },
+    ],
+    revenueSharingEnabled: true,
+  };
+
+  // Student 1: takes ONLY Science (1 subject -> ৳300)
+  const s1Fee = resolveStudentMonthlyGrossFee({
+    studentSubjectIds: ['SUB-SCI'],
+    batch: class8Batch,
+    subjects,
+  });
+  assert.equal(s1Fee.grossFee, 300);
+  assert.equal(s1Fee.source, 'SUBJECT_SUM');
+
+  // Student 2: takes Science + Math (2 subjects -> ৳700)
+  const s2Fee = resolveStudentMonthlyGrossFee({
+    studentSubjectIds: ['SUB-SCI', 'SUB-MTH'],
+    batch: class8Batch,
+    subjects,
+  });
+  assert.equal(s2Fee.grossFee, 700);
+
+  // Student 3: takes ALL 3 subjects (Science ৳300 + Math ৳400 + English ৳300 = ৳1,000)
+  const s3Fee = resolveStudentMonthlyGrossFee({
+    studentSubjectIds: ['SUB-SCI', 'SUB-MTH', 'SUB-ENG'],
+    batch: class8Batch,
+    subjects,
+  });
+  assert.equal(s3Fee.grossFee, 1000);
+
+  // Exact scenario: 3 students pay full fees -> Science collects ৳300 * 3 = ৳900 -> Teacher MIE-T001 gets 66% = ৳594
+  const s1Slices = allocatePaymentAcrossSubjects({
+    principalPaid: 300,
+    studentSubjectIds: ['SUB-SCI'],
+    batch: class8Batch,
+    subjects,
+    teachers,
+  });
+  assert.equal(s1Slices.length, 1);
+  assert.equal(s1Slices[0].teacherId, 'MIE-T001');
+  assert.equal(s1Slices[0].subjectId, 'SUB-SCI');
+  assert.equal(s1Slices[0].eligibleRevenue, 300);
+  assert.equal(s1Slices[0].teacherShare, 198);
+
+  const s2Slices = allocatePaymentAcrossSubjects({
+    principalPaid: 700,
+    studentSubjectIds: ['SUB-SCI', 'SUB-MTH'],
+    batch: class8Batch,
+    subjects,
+    teachers,
+  });
+  assert.equal(s2Slices.length, 2);
+  assert.equal(s2Slices[0].teacherId, 'MIE-T001');
+  assert.equal(s2Slices[0].eligibleRevenue, 300);
+  assert.equal(s2Slices[1].teacherId, 'MIE-T002');
+  assert.equal(s2Slices[1].eligibleRevenue, 400);
+  assert.equal(s2Slices[1].teacherShare, 264);
+
+  const s3Slices = allocatePaymentAcrossSubjects({
+    principalPaid: 1000,
+    studentSubjectIds: ['SUB-SCI', 'SUB-MTH', 'SUB-ENG'],
+    batch: class8Batch,
+    subjects,
+    teachers,
+  });
+  assert.equal(s3Slices.length, 2);
+  assert.equal(s3Slices.some((s) => s.teacherId === 'MIE-T003'), false);
+  assert.equal(s3Slices[0].eligibleRevenue, 300);
+  assert.equal(s3Slices[1].eligibleRevenue, 400);
+
+  const allAllocs: Pick<
+    RevenueAllocation,
+    | 'allocationPeriod'
+    | 'teacherId'
+    | 'batchId'
+    | 'subjectId'
+    | 'studentId'
+    | 'eligibleRevenue'
+    | 'teacherShare'
+    | 'mentoriumShare'
+    | 'charityShare'
+  >[] = [
+    ...s1Slices.map((sl) => ({ allocationPeriod: '2026-11', batchId: 'BAT-C8', studentId: 'MIE-S001', ...sl })),
+    ...s2Slices.map((sl) => ({ allocationPeriod: '2026-11', batchId: 'BAT-C8', studentId: 'MIE-S002', ...sl })),
+    ...s3Slices.map((sl) => ({ allocationPeriod: '2026-11', batchId: 'BAT-C8', studentId: 'MIE-S003', ...sl })),
+  ];
+  const summary = summarizeTeacherSubjectEarnings(allAllocs);
+  const sciRow = summary.find((r) => r.subjectId === 'SUB-SCI')!;
+  const mthRow = summary.find((r) => r.subjectId === 'SUB-MTH')!;
+  assert.equal(sciRow.studentCount, 3);
+  assert.equal(sciRow.eligibleRevenue, 900);
+  assert.equal(sciRow.teacherShare, 594);
+  assert.equal(sciRow.mentoriumShare, 297);
+  assert.equal(sciRow.charityShare, 9);
+  assert.equal(mthRow.studentCount, 2);
+  assert.equal(mthRow.eligibleRevenue, 800);
+  assert.equal(mthRow.teacherShare, 528);
+
+  // Batch-level discount proportional split across ALL taken subjects (unequal fees: 300 + 400 + 300 = 1000, discount ৳200 -> net ৳800)
+  const breakdownUnequal = calculateSubjectFeeBreakdown({
+    takenSubjects: s3Fee.takenSubjects,
+    grossOverride: 1000,
+    discountType: 'FIXED',
+    discountValue: 200,
+    waiverAmount: 0,
+  });
+  assert.equal(breakdownUnequal.netPrincipal, 800);
+  assert.deepEqual(
+    breakdownUnequal.items.map((i) => ({ sub: i.subjectId, disc: i.allocatedDiscount, net: i.allocatedNet })),
+    [
+      { sub: 'SUB-SCI', disc: 60, net: 240 },
+      { sub: 'SUB-MTH', disc: 80, net: 320 },
+      { sub: 'SUB-ENG', disc: 60, net: 240 },
+    ]
+  );
+
+  const discountedSlices = allocatePaymentAcrossSubjects({
+    principalPaid: 800,
+    studentSubjectIds: ['SUB-SCI', 'SUB-MTH', 'SUB-ENG'],
+    batch: class8Batch,
+    subjects,
+    teachers,
+  });
+  assert.equal(discountedSlices.length, 2);
+  assert.equal(discountedSlices[0].eligibleRevenue, 240);
+  assert.equal(discountedSlices[0].teacherShare, 158.4);
+  assert.equal(discountedSlices[1].eligibleRevenue, 320);
+  assert.equal(discountedSlices[1].teacherShare, 211.2);
+
+  // Non-divisible equal-fee discount: 3 subjects * ৳300 = ৳900, ৳100 discount -> net ৳800 exact paisa reconciliation
+  const equalBreakdown = calculateSubjectFeeBreakdown({
+    takenSubjects: [
+      { subjectId: 'S1', subjectCode: 'S1', subjectName: 'A', monthlyFee: 300 },
+      { subjectId: 'S2', subjectCode: 'S2', subjectName: 'B', monthlyFee: 300 },
+      { subjectId: 'S3', subjectCode: 'S3', subjectName: 'C', monthlyFee: 300 },
+    ],
+    discountType: 'FIXED',
+    discountValue: 100,
+    waiverAmount: 0,
+  });
+  assert.equal(
+    Math.round(equalBreakdown.items.reduce((s, i) => s + i.allocatedNet, 0) * 100) / 100,
+    800
+  );
+  assert.deepEqual(
+    equalBreakdown.items.map((i) => i.allocatedNet),
+    [266.67, 266.67, 266.66]
+  );
+
+  // Reversal netting excludes fully reversed student from paid student count
+  const withReversal = [
+    ...allAllocs,
+    {
+      allocationPeriod: '2026-11',
+      batchId: 'BAT-C8',
+      studentId: 'MIE-S001',
+      subjectId: 'SUB-SCI',
+      teacherId: 'MIE-T001',
+      eligibleRevenue: -300,
+      teacherShare: -198,
+      mentoriumShare: -99,
+      charityShare: -3,
+    },
+  ];
+  const afterRevSummary = summarizeTeacherSubjectEarnings(withReversal);
+  const sciAfterRev = afterRevSummary.find((r) => r.subjectId === 'SUB-SCI')!;
+  assert.equal(sciAfterRev.studentCount, 2);
+  assert.equal(sciAfterRev.eligibleRevenue, 600);
+  assert.equal(sciAfterRev.teacherShare, 396);
+
+  // Backward compatibility: legacy batch without subjectConfigs falls back to batch.revenueTeacherId
+  const legacySlices = allocatePaymentAcrossSubjects({
+    principalPaid: 1000,
+    studentSubjectIds: [],
+    batch: {
+      batchId: 'BAT-LEGACY',
+      subjectIds: [],
+      revenueSharingEnabled: true,
+      revenueTeacherId: 'MIE-T001',
+    },
+    subjects,
+    teachers,
+  });
+  assert.equal(legacySlices.length, 1);
+  assert.equal(legacySlices[0].teacherId, 'MIE-T001');
+  assert.equal(legacySlices[0].teacherShare, 660);
 });
 
 

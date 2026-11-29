@@ -57,9 +57,27 @@ export function syncBatchTeacherLinks(params: {
 }): { updatedTeacherIds: string[] } {
   const { batch, teachers, teacherAssignments, effectiveDate } = params;
   const validTeacherSet = new Set(teachers.map((t) => t.teacherId));
+  const teacherMap = new Map(teachers.map((t) => [t.teacherId, t]));
+
+  const subjectConfigs = (batch.subjectConfigs || []).map((cfg) => ({
+    subjectId: cfg.subjectId,
+    teacherId: cfg.teacherId && validTeacherSet.has(cfg.teacherId) ? cfg.teacherId : undefined,
+    monthlyFee: cfg.monthlyFee,
+  }));
+  if (batch.subjectConfigs) {
+    batch.subjectConfigs = subjectConfigs;
+    const cfgSubjectIds = uniqueIds(subjectConfigs.map((c) => c.subjectId));
+    batch.subjectIds = uniqueIds([...(batch.subjectIds || []), ...cfgSubjectIds]);
+  }
+
   const combined = [...params.nextTeacherIds];
   if (batch.revenueSharingEnabled && batch.revenueTeacherId && validTeacherSet.has(batch.revenueTeacherId)) {
     combined.push(batch.revenueTeacherId);
+  }
+  for (const cfg of subjectConfigs) {
+    if (cfg.teacherId && validTeacherSet.has(cfg.teacherId)) {
+      combined.push(cfg.teacherId);
+    }
   }
   const nextIds = uniqueIds(combined).filter((tid) => validTeacherSet.has(tid));
   const nextSet = new Set(nextIds);
@@ -71,14 +89,63 @@ export function syncBatchTeacherLinks(params: {
     batch.revenueTeacherId = undefined;
   }
 
+  const subjectPairs = subjectConfigs
+    .filter((c) => Boolean(c.teacherId))
+    .map((c) => ({ subjectId: c.subjectId, teacherId: c.teacherId as string, monthlyFee: c.monthlyFee }));
+  const activeSubjectPairKeys = new Set(subjectPairs.map((p) => `${p.teacherId}|${p.subjectId}`));
+
+  // End stale subject-level assignments for this batch
+  for (const ta of teacherAssignments) {
+    if (ta.batchId === batch.batchId && ta.subjectId && ta.status === 'Active') {
+      if (!activeSubjectPairKeys.has(`${ta.teacherId}|${ta.subjectId}`)) {
+        ta.status = 'Ended';
+      }
+    }
+  }
+
+  // Upsert active subject-level assignments
+  for (const pair of subjectPairs) {
+    const teacher = teacherMap.get(pair.teacherId);
+    if (!teacher) continue;
+    const existingSubAssign = teacherAssignments.find(
+      (ta) =>
+        ta.teacherId === pair.teacherId &&
+        ta.batchId === batch.batchId &&
+        ta.subjectId === pair.subjectId &&
+        ta.status === 'Active'
+    );
+    const eligible = batch.revenueSharingEnabled && teacher.compensationCategory === 'REVENUE_SHARING';
+    if (!existingSubAssign) {
+      teacherAssignments.push({
+        assignmentId: `TA-${batch.batchId}-${pair.subjectId}-${pair.teacherId}-${Date.now()}`,
+        teacherId: pair.teacherId,
+        batchId: batch.batchId,
+        subjectId: pair.subjectId,
+        revenueEligible: eligible,
+        teacherSharePercent: teacher.revenueSharePercent,
+        mentoriumSharePercent: teacher.mentoriumSharePercent,
+        charitySharePercent: teacher.charitySharePercent,
+        effectiveDate,
+        status: 'Active',
+      });
+    } else {
+      existingSubAssign.revenueEligible = eligible;
+    }
+  }
+
   for (const teacher of teachers) {
     const isAssigned = nextSet.has(teacher.teacherId);
     if (isAssigned) {
       teacher.batchIds = addId(teacher.batchIds, batch.batchId);
+      const hasSubjectAssignment = subjectPairs.some((p) => p.teacherId === teacher.teacherId);
       const existingActive = teacherAssignments.find(
-        (ta) => ta.teacherId === teacher.teacherId && ta.batchId === batch.batchId && ta.status === 'Active'
+        (ta) =>
+          ta.teacherId === teacher.teacherId &&
+          ta.batchId === batch.batchId &&
+          !ta.subjectId &&
+          ta.status === 'Active'
       );
-      if (!existingActive) {
+      if (!existingActive && !hasSubjectAssignment) {
         teacherAssignments.push({
           assignmentId: `TA-${batch.batchId}-${teacher.teacherId}-${Date.now()}`,
           teacherId: teacher.teacherId,
@@ -93,7 +160,7 @@ export function syncBatchTeacherLinks(params: {
           effectiveDate,
           status: 'Active',
         });
-      } else {
+      } else if (existingActive) {
         existingActive.revenueEligible =
           batch.revenueSharingEnabled &&
           teacher.compensationCategory === 'REVENUE_SHARING' &&

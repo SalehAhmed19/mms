@@ -27,6 +27,7 @@ import { downloadReceiptPdf } from '../../lib/receiptPdf';
 import { useFinanceData } from './useFinanceData';
 import { exportToCsv, formatBdt } from '../../lib/utils';
 import { getDhakaDateString } from '../../lib/businessRules';
+import { summarizeTeacherSubjectEarnings } from '../../lib/subjectRevenue';
 
 export function TeacherSettlementsPage() {
   const { can, notify } = useAuth();
@@ -83,7 +84,11 @@ export function TeacherSettlementsPage() {
 
   const data = query.data;
   const teacherMap = new Map((data?.teachers || []).map((t) => [t.teacherId, t.fullName]));
+  const batchMap = new Map((data?.batches || []).map((b) => [b.batchId, b]));
+  const subjectMap = new Map((data?.subjects || []).map((s) => [s.subjectId, s]));
+  const studentMap = new Map((data?.students || []).map((s) => [s.studentId, s]));
   const allocs = data?.revenueAllocations || [];
+  const subjectEarnings = summarizeTeacherSubjectEarnings(allocs);
   const totals = allocs.reduce(
     (acc, r) => ({
       eligible: acc.eligible + r.eligibleRevenue,
@@ -244,6 +249,75 @@ export function TeacherSettlementsPage() {
         )}
       </Card>
 
+      {/* Subject-Wise Teacher Share Breakdown */}
+      <Card className="overflow-hidden">
+        <div className="px-5 py-4 border-b border-[#E7EBF2]">
+          <h2 className="text-[15px] font-semibold text-[#243B64]">
+            Subject-Wise Teacher Share Breakdown (By Batch, Subject &amp; Paid Students)
+          </h2>
+          <p className="text-[12px] text-[#64748B] mt-0.5">
+            Shows exact collected revenue and 66% teacher share per batch &amp; subject after proportional batch discounts.
+          </p>
+        </div>
+        {subjectEarnings.length === 0 ? (
+          <EmptyState title="No subject-wise revenue allocations recorded yet" />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-[13px]">
+              <thead>
+                <tr className="bg-[#F8FAFC] border-b border-[#E7EBF2] text-[12px] uppercase text-[#64748B]">
+                  <th className="px-4 py-3">Period</th>
+                  <th className="px-4 py-3">Teacher</th>
+                  <th className="px-4 py-3">Batch &amp; Subject</th>
+                  <th className="px-4 py-3 text-right">Paid Students</th>
+                  <th className="px-4 py-3 text-right">Collected (100%)</th>
+                  <th className="px-4 py-3 text-right">Teacher (66%)</th>
+                  <th className="px-4 py-3 text-right">Mentorium (33%)</th>
+                  <th className="px-4 py-3 text-right">Charity (1%)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E7EBF2]">
+                {subjectEarnings.map((row) => {
+                  const batch = batchMap.get(row.batchId);
+                  const subject = row.subjectId ? subjectMap.get(row.subjectId) : undefined;
+                  return (
+                    <tr key={row.key} className="hover:bg-[#F8FAFC]">
+                      <td className="px-4 py-3 font-medium">{row.period}</td>
+                      <td className="px-4 py-3">
+                        <div className="font-semibold text-[#172033]">
+                          {teacherMap.get(row.teacherId) || row.teacherId}
+                        </div>
+                        <div className="font-mono text-[11px] text-[#4263EB]">{row.teacherId}</div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="font-semibold text-[#172033]">
+                          {subject ? subject.name : 'Whole Batch'}
+                          {subject?.code ? (
+                            <span className="ml-1.5 font-mono text-[11px] text-[#4263EB]">{subject.code}</span>
+                          ) : null}
+                        </div>
+                        <div className="text-[12px] text-[#64748B]">{batch?.name || row.batchId}</div>
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums font-medium text-[#172033]">
+                        {row.studentCount} {row.studentCount === 1 ? 'student' : 'students'}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums">{formatBdt(row.eligibleRevenue, true)}</td>
+                      <td className="px-4 py-3 text-right tabular-nums font-semibold text-[#4263EB]">
+                        {formatBdt(row.teacherShare, true)}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums">{formatBdt(row.mentoriumShare, true)}</td>
+                      <td className="px-4 py-3 text-right tabular-nums text-[#15966A]">
+                        {formatBdt(row.charityShare, true)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
       {/* Allocation Ledger */}
       <Card className="overflow-hidden">
         <div className="px-5 py-4 border-b border-[#E7EBF2]">
@@ -254,6 +328,8 @@ export function TeacherSettlementsPage() {
             <thead>
               <tr className="bg-[#F8FAFC] border-b border-[#E7EBF2] text-[12px] uppercase text-[#64748B]">
                 <th className="px-4 py-3">Payment ID</th>
+                <th className="px-4 py-3">Student</th>
+                <th className="px-4 py-3">Batch / Subject</th>
                 <th className="px-4 py-3">Teacher</th>
                 <th className="px-4 py-3">Period</th>
                 <th className="px-4 py-3 text-right">Eligible (100%)</th>
@@ -263,19 +339,32 @@ export function TeacherSettlementsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E7EBF2]">
-              {allocs.map((a) => (
-                <tr key={a.allocationId} className={a.isReversal ? 'bg-[#FFF0F0]/50' : ''}>
-                  <td className="px-4 py-3 font-mono text-[#4263EB] font-semibold">
-                    {a.paymentId} {a.isReversal && '(Reversal)'}
-                  </td>
-                  <td className="px-4 py-3">{teacherMap.get(a.teacherId) || a.teacherId}</td>
-                  <td className="px-4 py-3">{a.allocationPeriod}</td>
-                  <td className="px-4 py-3 text-right tabular-nums">{formatBdt(a.eligibleRevenue, true)}</td>
-                  <td className="px-4 py-3 text-right tabular-nums text-[#4263EB]">{formatBdt(a.teacherShare, true)}</td>
-                  <td className="px-4 py-3 text-right tabular-nums">{formatBdt(a.mentoriumShare, true)}</td>
-                  <td className="px-4 py-3 text-right tabular-nums text-[#15966A]">{formatBdt(a.charityShare, true)}</td>
-                </tr>
-              ))}
+              {allocs.map((a) => {
+                const st = studentMap.get(a.studentId);
+                const batch = batchMap.get(a.batchId);
+                const sub = a.subjectId ? subjectMap.get(a.subjectId) : undefined;
+                return (
+                  <tr key={a.allocationId} className={a.isReversal ? 'bg-[#FFF0F0]/50' : ''}>
+                    <td className="px-4 py-3 font-mono text-[#4263EB] font-semibold">
+                      {a.paymentId} {a.isReversal && '(Reversal)'}
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="font-medium text-[#172033]">{st?.fullName || a.studentId}</div>
+                      <div className="font-mono text-[11px] text-[#64748B]">{a.studentId}</div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="font-medium text-[#172033]">{sub ? sub.name : 'Whole Batch'}</div>
+                      <div className="text-[11px] text-[#64748B]">{batch?.name || a.batchId}</div>
+                    </td>
+                    <td className="px-4 py-3">{teacherMap.get(a.teacherId) || a.teacherId}</td>
+                    <td className="px-4 py-3">{a.allocationPeriod}</td>
+                    <td className="px-4 py-3 text-right tabular-nums">{formatBdt(a.eligibleRevenue, true)}</td>
+                    <td className="px-4 py-3 text-right tabular-nums text-[#4263EB]">{formatBdt(a.teacherShare, true)}</td>
+                    <td className="px-4 py-3 text-right tabular-nums">{formatBdt(a.mentoriumShare, true)}</td>
+                    <td className="px-4 py-3 text-right tabular-nums text-[#15966A]">{formatBdt(a.charityShare, true)}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

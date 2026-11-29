@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { apiRequest } from '../../services/api/apiClient';
 import type {
+  BatchSubjectConfig,
   CharityLedgerEntry,
   DiscountRecord,
   FeeObligation,
@@ -11,6 +12,7 @@ import type {
   Payment,
   PaymentApplication,
   RevenueAllocation,
+  Subject,
   TeacherSettlement,
 } from '../../types/mms';
 
@@ -32,6 +34,7 @@ export interface FinanceOverviewPayload {
     currentClass: string;
     status: string;
     batchIds: string[];
+    subjectIds?: string[];
     guardianName?: string;
     guardianPhone: string;
     guardianWhatsapp: string;
@@ -51,10 +54,14 @@ export interface FinanceOverviewPayload {
   batches: Array<{
     batchId: string;
     name: string;
+    className?: string;
     monthlyFee: number;
     revenueSharingEnabled: boolean;
     revenueTeacherId?: string;
+    subjectIds?: string[];
+    subjectConfigs?: BatchSubjectConfig[];
   }>;
+  subjects: Array<Pick<Subject, 'subjectId' | 'code' | 'name' | 'category' | 'defaultSubjectFee'>>;
 }
 
 export function useFinanceData(enabled: boolean) {

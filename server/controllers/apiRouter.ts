@@ -330,10 +330,19 @@ export function createApiRouter() {
     }
   });
 
+  const updateStudentSchema = createStudentSchema.partial().extend({
+    monthlyFeeOverride: z.union([z.coerce.number().min(0), z.null()]).optional(),
+  });
+
   router.patch('/students/:id', requireAuth, requirePermission('students.write'), async (req, res) => {
     const areq = req as AuthenticatedRequest;
     try {
-      const updated = await mmsService.updateStudent(areq.user!, String(req.params.id), req.body, areq.requestId);
+      const parsed = updateStudentSchema.parse(req.body);
+      const patch = {
+        ...parsed,
+        monthlyFeeOverride: parsed.monthlyFeeOverride === null ? undefined : parsed.monthlyFeeOverride,
+      };
+      const updated = await mmsService.updateStudent(areq.user!, String(req.params.id), patch, areq.requestId);
       sendOk(areq, res, 'Student profile updated', { student: updated });
     } catch (err) {
       handleError(areq, res, err);
@@ -579,6 +588,12 @@ export function createApiRouter() {
     }
   });
 
+  const batchSubjectConfigSchema = z.object({
+    subjectId: z.string().min(1),
+    teacherId: z.string().optional().or(z.literal('')).transform((v) => (v ? v : undefined)),
+    monthlyFee: z.coerce.number().min(0).optional(),
+  });
+
   const batchSchema = z.object({
     name: z.string().min(2),
     category: z.enum([
@@ -593,6 +608,7 @@ export function createApiRouter() {
     courseId: z.string().default(''),
     className: z.string().min(1),
     subjectIds: z.array(z.string()).default([]),
+    subjectConfigs: z.array(batchSubjectConfigSchema).optional(),
     teacherIds: z.array(z.string()).default([]),
     schedule: z.string().min(2),
     startDate: z.string().min(8),

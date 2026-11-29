@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { flexRender, type SortingState } from '@tanstack/react-table';
@@ -42,6 +42,11 @@ import {
 import { QrIdCardModal } from '../../components/ui/QrIdCardModal';
 import { buildWhatsAppLink, exportToCsv, exportToXlsx, formatBdt } from '../../lib/utils';
 import { getDhakaDateString } from '../../lib/businessRules';
+import {
+  calculateSubjectFeeBreakdown,
+  resolveBatchSubjects,
+  resolveStudentMonthlyGrossFee,
+} from '../../lib/subjectRevenue';
 
 type StudentRow = Student & {
   latestPaymentStatus: string;
@@ -90,6 +95,7 @@ export function StudentsPage() {
   const [sorting, setSorting] = useState<SortingState>([]);
   const [addOpen, setAddOpen] = useState(searchParams.get('action') === 'add');
   const [qrTarget, setQrTarget] = useState<StudentRow | null>(null);
+  const [selectedSubjectIds, setSelectedSubjectIds] = useState<string[]>([]);
 
   const canRead = can('students.read');
   const canWrite = can('students.write');
@@ -156,6 +162,70 @@ export function StudentsPage() {
     },
   });
 
+  const watchedBatchId = form.watch('batchId');
+  const watchedOverride = form.watch('monthlyFeeOverride');
+  const watchedDiscountType = form.watch('discountType');
+  const watchedDiscountValue = form.watch('discountValue');
+  const watchedWaiverAmount = form.watch('waiverAmount');
+
+  const selectedBatch = watchedBatchId ? batchMap.get(watchedBatchId) : undefined;
+  const allSubjects = academicsQuery.data?.subjects || [];
+  const availableSubjectOptions = useMemo(() => {
+    if (selectedBatch) {
+      const batchSubs = resolveBatchSubjects({ batch: selectedBatch, subjects: allSubjects });
+      if (batchSubs.length > 0) return batchSubs;
+    }
+    return allSubjects.map((s) => ({
+      subjectId: s.subjectId,
+      subjectCode: s.code,
+      subjectName: s.name,
+      monthlyFee: s.defaultSubjectFee,
+      teacherId: undefined,
+    }));
+  }, [selectedBatch, allSubjects]);
+
+  useEffect(() => {
+    if (selectedBatch) {
+      const batchSubs = resolveBatchSubjects({ batch: selectedBatch, subjects: allSubjects });
+      setSelectedSubjectIds(batchSubs.map((s) => s.subjectId));
+    } else {
+      setSelectedSubjectIds([]);
+    }
+  }, [selectedBatch?.batchId, allSubjects.length]);
+
+  const feePreview = useMemo(() => {
+    const parsedOverride =
+      watchedOverride && watchedOverride.trim() !== '' && Number.isFinite(Number(watchedOverride))
+        ? Number(watchedOverride)
+        : undefined;
+    const resolved = resolveStudentMonthlyGrossFee({
+      monthlyFeeOverride: parsedOverride,
+      studentSubjectIds: selectedSubjectIds,
+      batch: selectedBatch,
+      subjects: allSubjects,
+    });
+    const taken = selectedBatch
+      ? resolved.takenSubjects
+      : availableSubjectOptions.filter((s) => selectedSubjectIds.includes(s.subjectId));
+    const breakdown = calculateSubjectFeeBreakdown({
+      takenSubjects: taken,
+      grossOverride: resolved.grossFee,
+      discountType: watchedDiscountType || 'NONE',
+      discountValue: Number(watchedDiscountValue) || 0,
+      waiverAmount: Number(watchedWaiverAmount) || 0,
+    });
+    return { ...resolved, breakdown };
+  }, [
+    watchedOverride,
+    selectedSubjectIds,
+    selectedBatch,
+    allSubjects,
+    availableSubjectOptions,
+    watchedDiscountType,
+    watchedDiscountValue,
+    watchedWaiverAmount,
+  ]);
+
   const createMutation = useMutation({
     mutationFn: async (values: AddStudentForm) => {
       const batch = values.batchId ? batchMap.get(values.batchId) : undefined;
@@ -171,8 +241,8 @@ export function StudentsPage() {
           currentClass: values.currentClass,
           sessionId: values.sessionId,
           academicGroup: values.academicGroup,
-          courseIds: batch ? [batch.courseId] : [],
-          subjectIds: batch ? batch.subjectIds : [],
+          courseIds: batch?.courseId ? [batch.courseId] : [],
+          subjectIds: selectedSubjectIds.length > 0 ? selectedSubjectIds : batch ? batch.subjectIds : [],
           batchIds: values.batchId ? [values.batchId] : [],
           guardianName: values.guardianName,
           guardianRelationship: values.guardianRelationship,
@@ -195,6 +265,7 @@ export function StudentsPage() {
       queryClient.invalidateQueries({ queryKey: ['students'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       setAddOpen(false);
+      setSelectedSubjectIds([]);
       form.reset();
     },
     onError: (err: Error) => {
@@ -654,6 +725,63 @@ export function StudentsPage() {
             </Field>
           </div>
 
+          {availableSubjectOptions.length > 0 && (
+            <div className="p-3.5 rounded-[10px] bg-[#F8FAFC] border border-[#E7EBF2] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[12px] font-semibold text-[#243B64]">
+                    Enrolled Subjects ({selectedSubjectIds.length} / {availableSubjectOptions.length})
+                  </div>
+                  <p className="text-[11px] text-[#64748B]">
+                    Select 1, 2, or all subjects this student attends. Monthly fee &amp; 66% teacher shares calculate from selected subjects.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedSubjectIds(
+                      selectedSubjectIds.length === availableSubjectOptions.length
+                        ? []
+                        : availableSubjectOptions.map((s) => s.subjectId)
+                    )
+                  }
+                  className="text-[11px] font-semibold text-[#4263EB] hover:underline cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  {selectedSubjectIds.length === availableSubjectOptions.length ? 'Clear All' : 'Select All'}
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {availableSubjectOptions.map((sub) => {
+                  const checked = selectedSubjectIds.includes(sub.subjectId);
+                  return (
+                    <label
+                      key={sub.subjectId}
+                      className={`flex items-center justify-between gap-2 p-2.5 rounded-[8px] border text-[13px] cursor-pointer ${
+                        checked ? 'bg-[#EEF2FF]/60 border-[#4263EB]/40 text-[#172033]' : 'bg-white border-[#E7EBF2] text-[#64748B]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setSelectedSubjectIds((prev) =>
+                              checked ? prev.filter((id) => id !== sub.subjectId) : [...prev, sub.subjectId]
+                            )
+                          }
+                        />
+                        <span className="font-medium truncate">{sub.subjectName}</span>
+                      </span>
+                      <span className="text-[12px] font-semibold text-[#243B64] tabular-nums shrink-0">
+                        {formatBdt(sub.monthlyFee)}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <Field label="Present Address" required error={form.formState.errors.presentAddress?.message}>
             <input {...form.register('presentAddress')} className={inputClass} placeholder="House, Road, Area, Dhaka" />
           </Field>
@@ -681,11 +809,16 @@ export function StudentsPage() {
             </div>
           </div>
 
-          <div className="pt-2 border-t border-[#E7EBF2]">
-            <h3 className="text-[13px] font-semibold text-[#243B64] mb-3">Fee & Discount Configuration (BDT)</h3>
+          <div className="pt-2 border-t border-[#E7EBF2] space-y-3">
+            <h3 className="text-[13px] font-semibold text-[#243B64]">Fee &amp; Discount Configuration (BDT)</h3>
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-              <Field label="Custom Fee Override (৳)">
-                <input type="number" {...form.register('monthlyFeeOverride')} className={inputClass} placeholder="Batch default" />
+              <Field label="Fee Override (৳)">
+                <input
+                  type="number"
+                  {...form.register('monthlyFeeOverride')}
+                  className={inputClass}
+                  placeholder={`Auto (${formatBdt(feePreview.grossFee)})`}
+                />
               </Field>
               <Field label="Discount Type">
                 <select {...form.register('discountType')} className={selectClass}>
@@ -701,6 +834,43 @@ export function StudentsPage() {
                 <input type="number" {...form.register('waiverAmount')} className={inputClass} min={0} />
               </Field>
             </div>
+
+            {feePreview.breakdown.items.length > 0 && (
+              <div className="p-3 rounded-[8px] bg-[#F8FAFC] border border-[#E7EBF2] text-[12px] space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-[#243B64]">
+                    Monthly Fee Preview ({feePreview.breakdown.items.length} subject
+                    {feePreview.breakdown.items.length === 1 ? '' : 's'})
+                  </span>
+                  <span className="tabular-nums font-semibold text-[#15966A]">
+                    Gross {formatBdt(feePreview.breakdown.grossTotal)}
+                    {feePreview.breakdown.discountAmount + feePreview.breakdown.waiverAmount > 0 && (
+                      <span className="text-[#D99020]">
+                        {' '}
+                        − {formatBdt(feePreview.breakdown.discountAmount + feePreview.breakdown.waiverAmount)}
+                      </span>
+                    )}{' '}
+                    = Net {formatBdt(feePreview.breakdown.netPrincipal)}/mo
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {feePreview.breakdown.items.map((item) => (
+                    <span
+                      key={item.subjectId}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-white border border-[#E7EBF2] text-[11px] text-[#172033] tabular-nums"
+                    >
+                      <span className="font-medium">{item.subjectName}:</span>
+                      <span>{formatBdt(item.allocatedNet, item.allocatedNet % 1 !== 0)}</span>
+                      {item.allocatedDiscount > 0 && (
+                        <span className="text-[#D99020]">
+                          (−{formatBdt(item.allocatedDiscount, item.allocatedDiscount % 1 !== 0)})
+                        </span>
+                      )}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="flex justify-end gap-2 pt-3 border-t border-[#E7EBF2]">

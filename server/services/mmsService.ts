@@ -39,7 +39,6 @@ import type {
 import {
   calculateMonthlyFineAndStatus,
   calculateNetMonthlyFee,
-  calculateRevenueDistribution,
   canAccessPrivateBatch,
   computeDurationMinutes,
   computeObligationFeeAdjustment,
@@ -48,6 +47,11 @@ import {
   hasFineRecordForDate,
   validateAttendanceTransition,
 } from '../../src/lib/businessRules';
+import {
+  allocatePaymentAcrossSubjects,
+  normalizeBatchSubjectConfigs,
+  resolveStudentMonthlyGrossFee,
+} from '../../src/lib/subjectRevenue';
 import {
   addId,
   cleanupDeletedBatchReferences,
@@ -1005,8 +1009,17 @@ export const mmsService = {
         const n = Number(b.batchId.replace(/\D/g, ''));
         return Number.isFinite(n) ? Math.max(m, n) : m;
       }, 0);
+      const normalizedConfigs = input.subjectConfigs
+        ? normalizeBatchSubjectConfigs(input.subjectConfigs, input.subjectIds)
+        : undefined;
+      const mergedSubjectIds = normalizedConfigs
+        ? Array.from(new Set([...(input.subjectIds || []), ...normalizedConfigs.map((c) => c.subjectId)]))
+        : input.subjectIds;
+
       const batch: Batch = {
         ...input,
+        subjectIds: mergedSubjectIds,
+        subjectConfigs: normalizedConfigs,
         batchId: `BAT-${String(maxNum + 1).padStart(3, '0')}`,
         createdAt: new Date().toISOString(),
       };
@@ -1040,14 +1053,25 @@ export const mmsService = {
       }
 
       const prev = { ...batch };
-      const { teacherIds, ...rest } = patch;
+      const { teacherIds, subjectConfigs, ...rest } = patch;
       Object.assign(batch, rest, { batchId: prev.batchId });
+
+      if (subjectConfigs !== undefined) {
+        const normalized = normalizeBatchSubjectConfigs(subjectConfigs, []);
+        batch.subjectConfigs = normalized;
+        batch.subjectIds = Array.from(new Set(normalized.map((c) => c.subjectId)));
+      }
 
       if (!batch.revenueSharingEnabled) {
         batch.revenueTeacherId = undefined;
       }
 
-      if (teacherIds !== undefined || patch.revenueTeacherId !== undefined || patch.revenueSharingEnabled !== undefined) {
+      if (
+        teacherIds !== undefined ||
+        subjectConfigs !== undefined ||
+        patch.revenueTeacherId !== undefined ||
+        patch.revenueSharingEnabled !== undefined
+      ) {
         syncBatchTeacherLinks({
           batch,
           nextTeacherIds: teacherIds ?? batch.teacherIds,
@@ -1214,6 +1238,7 @@ export const mmsService = {
         currentClass: s.currentClass,
         status: s.status,
         batchIds: s.batchIds,
+        subjectIds: s.subjectIds,
         guardianName: s.guardianName,
         guardianPhone: s.guardianPhone,
         guardianWhatsapp: s.guardianWhatsapp,
@@ -1233,9 +1258,19 @@ export const mmsService = {
       batches: db.batches.map((b) => ({
         batchId: b.batchId,
         name: b.name,
+        className: b.className,
         monthlyFee: b.monthlyFee,
         revenueSharingEnabled: b.revenueSharingEnabled,
         revenueTeacherId: b.revenueTeacherId,
+        subjectIds: b.subjectIds,
+        subjectConfigs: b.subjectConfigs,
+      })),
+      subjects: db.subjects.map((sub) => ({
+        subjectId: sub.subjectId,
+        code: sub.code,
+        name: sub.name,
+        category: sub.category,
+        defaultSubjectFee: sub.defaultSubjectFee,
       })),
     };
   },
@@ -1423,7 +1458,13 @@ export const mmsService = {
         }
 
         const primaryBatch = db.batches.find((b) => student.batchIds.includes(b.batchId));
-        const originalFee = student.monthlyFeeOverride ?? primaryBatch?.monthlyFee ?? 1500;
+        const { grossFee: originalFee } = resolveStudentMonthlyGrossFee({
+          monthlyFeeOverride: student.monthlyFeeOverride,
+          studentSubjectIds: student.subjectIds,
+          batch: primaryBatch,
+          subjects: db.subjects,
+          teacherAssignments: db.teacherAssignments,
+        });
         const { discountAmount, waiverAmount, netPrincipal } = calculateNetMonthlyFee({
           originalFee,
           discountType: student.discountType,
@@ -1592,86 +1633,109 @@ export const mmsService = {
         createdAt: nowIso,
       });
 
-      // Eligible Revenue Allocation (66% Teacher / 33% Mentorium / 1% Charity) ONLY on eligible collected principal
-      let allocation: RevenueAllocation | null = null;
+      // Eligible Revenue Allocation (66% Teacher / 33% Mentorium / 1% Charity) ONLY on eligible collected principal,
+      // split proportionally across the student's taken subjects (so batch discounts cut proportionally across all subjects).
+      const allocations: RevenueAllocation[] = [];
       const batch = db.batches.find((b) => b.batchId === obl.batchId);
-      if (principalPaid > 0 && batch?.revenueSharingEnabled && batch.revenueTeacherId) {
-        const dist = calculateRevenueDistribution(principalPaid, {
-          teacherPct: db.systemSettings.revenueShareTeacherPct,
-          mentoriumPct: db.systemSettings.revenueShareMentoriumPct,
-          charityPct: db.systemSettings.revenueShareCharityPct,
+      const student = db.students.find((s) => s.studentId === obl.studentId);
+
+      if (principalPaid > 0 && batch?.revenueSharingEnabled) {
+        const slices = allocatePaymentAcrossSubjects({
+          principalPaid,
+          studentSubjectIds: student?.subjectIds || [],
+          batch,
+          subjects: db.subjects,
+          teachers: db.teachers,
+          teacherAssignments: db.teacherAssignments,
+          defaultPercents: {
+            teacherPct: db.systemSettings.revenueShareTeacherPct,
+            mentoriumPct: db.systemSettings.revenueShareMentoriumPct,
+            charityPct: db.systemSettings.revenueShareCharityPct,
+          },
         });
+
         const period = `${obl.billingYear}-${String(obl.billingMonth).padStart(2, '0')}`;
-        allocation = {
-          allocationId: `REV-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
-          paymentId,
-          studentId: obl.studentId,
-          batchId: batch.batchId,
-          teacherId: batch.revenueTeacherId,
-          allocationPeriod: period,
-          eligibleRevenue: dist.eligibleRevenue,
-          teacherPercent: dist.teacherPercent,
-          mentoriumPercent: dist.mentoriumPercent,
-          charityPercent: dist.charityPercent,
-          teacherShare: dist.teacherShare,
-          mentoriumShare: dist.mentoriumShare,
-          charityShare: dist.charityShare,
-          isReversal: false,
-          createdAt: nowIso,
-        };
-        db.revenueAllocations.unshift(allocation);
+        const subjectMap = new Map(db.subjects.map((sub) => [sub.subjectId, sub.name]));
 
-        // Separate Charity Ledger 1% credit
-        const currentCharityBal = db.charityLedger.reduce((s, c) => s + c.amount, 0);
-        const newCharityBal = Math.round((currentCharityBal + dist.charityShare) * 100) / 100;
-        db.charityLedger.unshift({
-          charityId: `CHR-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
-          entryType: 'ALLOCATION',
-          sourcePaymentId: paymentId,
-          sourceAllocationId: allocation.allocationId,
-          amount: dist.charityShare,
-          balanceAfter: newCharityBal,
-          purpose: `1% charity share from ${paymentId} (${obl.studentId})`,
-          date: payment.paymentDate,
-          recordedBy: actor.fullName,
-          createdAt: nowIso,
-        });
-
-        // Update or create Teacher Settlement for this period
-        const existingSet = db.teacherSettlements.find(
-          (st) => st.teacherId === batch.revenueTeacherId && st.period === period
-        );
-        if (existingSet) {
-          existingSet.eligibleCollectedRevenue =
-            Math.round((existingSet.eligibleCollectedRevenue + dist.eligibleRevenue) * 100) / 100;
-          existingSet.teacherShare = Math.round((existingSet.teacherShare + dist.teacherShare) * 100) / 100;
-          existingSet.currentPayable = Math.max(
-            0,
-            Math.round((existingSet.teacherShare + existingSet.previousOutstanding - existingSet.paidAmount) * 100) / 100
-          );
-          existingSet.status =
-            existingSet.currentPayable === 0
-              ? 'Settled'
-              : existingSet.paidAmount > 0
-                ? 'Partially Settled'
-                : 'Pending';
-          existingSet.updatedAt = nowIso;
-        } else {
-          db.teacherSettlements.unshift({
-            settlementId: `SET-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
-            teacherId: batch.revenueTeacherId,
-            period,
-            batchIds: [batch.batchId],
-            eligibleCollectedRevenue: dist.eligibleRevenue,
-            teacherShare: dist.teacherShare,
-            previousOutstanding: 0,
-            paidAmount: 0,
-            currentPayable: dist.teacherShare,
-            status: 'Pending',
-            processedBy: actor.fullName,
+        for (const slice of slices) {
+          const allocation: RevenueAllocation = {
+            allocationId: `REV-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+            paymentId,
+            studentId: obl.studentId,
+            batchId: batch.batchId,
+            subjectId: slice.subjectId,
+            teacherId: slice.teacherId,
+            allocationPeriod: period,
+            eligibleRevenue: slice.eligibleRevenue,
+            teacherPercent: slice.teacherPercent,
+            mentoriumPercent: slice.mentoriumPercent,
+            charityPercent: slice.charityPercent,
+            teacherShare: slice.teacherShare,
+            mentoriumShare: slice.mentoriumShare,
+            charityShare: slice.charityShare,
+            isReversal: false,
             createdAt: nowIso,
-            updatedAt: nowIso,
+          };
+          db.revenueAllocations.unshift(allocation);
+          allocations.push(allocation);
+
+          const subjectLabel = slice.subjectId ? ` · ${subjectMap.get(slice.subjectId) || slice.subjectId}` : '';
+
+          // Separate Charity Ledger 1% credit
+          const currentCharityBal = db.charityLedger.reduce((s, c) => s + c.amount, 0);
+          const newCharityBal = Math.round((currentCharityBal + slice.charityShare) * 100) / 100;
+          db.charityLedger.unshift({
+            charityId: `CHR-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+            entryType: 'ALLOCATION',
+            sourcePaymentId: paymentId,
+            sourceAllocationId: allocation.allocationId,
+            amount: slice.charityShare,
+            balanceAfter: newCharityBal,
+            purpose: `1% charity share from ${paymentId} (${obl.studentId}${subjectLabel})`,
+            date: payment.paymentDate,
+            recordedBy: actor.fullName,
+            createdAt: nowIso,
           });
+
+          // Update or create Teacher Settlement for this teacher & period
+          const existingSet = db.teacherSettlements.find(
+            (st) => st.teacherId === slice.teacherId && st.period === period
+          );
+          if (existingSet) {
+            if (!existingSet.batchIds.includes(batch.batchId)) {
+              existingSet.batchIds.push(batch.batchId);
+            }
+            existingSet.eligibleCollectedRevenue =
+              Math.round((existingSet.eligibleCollectedRevenue + slice.eligibleRevenue) * 100) / 100;
+            existingSet.teacherShare = Math.round((existingSet.teacherShare + slice.teacherShare) * 100) / 100;
+            existingSet.currentPayable = Math.max(
+              0,
+              Math.round((existingSet.teacherShare + existingSet.previousOutstanding - existingSet.paidAmount) * 100) / 100
+            );
+            existingSet.status =
+              existingSet.currentPayable === 0
+                ? 'Settled'
+                : existingSet.paidAmount > 0
+                  ? 'Partially Settled'
+                  : 'Pending';
+            existingSet.updatedAt = nowIso;
+          } else {
+            db.teacherSettlements.unshift({
+              settlementId: `SET-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+              teacherId: slice.teacherId,
+              period,
+              batchIds: [batch.batchId],
+              eligibleCollectedRevenue: slice.eligibleRevenue,
+              teacherShare: slice.teacherShare,
+              previousOutstanding: 0,
+              paidAmount: 0,
+              currentPayable: slice.teacherShare,
+              status: 'Pending',
+              processedBy: actor.fullName,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            });
+          }
         }
       }
 
@@ -1680,9 +1744,10 @@ export const mmsService = {
         studentId: obl.studentId,
         principalPaid,
         finePaid,
+        allocationCount: allocations.length,
       });
 
-      return { payment, obligation: obl, allocation };
+      return { payment, obligation: obl, allocation: allocations[0] ?? null, allocations };
     });
   },
 
@@ -1727,12 +1792,12 @@ export const mmsService = {
         createdAt: nowIso,
       });
 
-      // Reverse any associated revenue allocation & charity allocation
-      const origAlloc = db.revenueAllocations.find((a) => a.paymentId === payment.paymentId && !a.isReversal);
-      if (origAlloc) {
+      // Reverse ALL associated per-subject revenue allocations, charity credits, and teacher settlements
+      const origAllocs = db.revenueAllocations.filter((a) => a.paymentId === payment.paymentId && !a.isReversal);
+      for (const origAlloc of origAllocs) {
         const revAlloc: RevenueAllocation = {
           ...origAlloc,
-          allocationId: `REV-R-${Date.now()}`,
+          allocationId: `REV-R-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
           eligibleRevenue: -origAlloc.eligibleRevenue,
           teacherShare: -origAlloc.teacherShare,
           mentoriumShare: -origAlloc.mentoriumShare,
@@ -1746,7 +1811,7 @@ export const mmsService = {
         const curBal = db.charityLedger.reduce((s, c) => s + c.amount, 0);
         const nextBal = Math.round((curBal - origAlloc.charityShare) * 100) / 100;
         db.charityLedger.unshift({
-          charityId: `CHR-R-${Date.now()}`,
+          charityId: `CHR-R-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
           entryType: 'REVERSAL',
           sourcePaymentId: payment.paymentId,
           sourceAllocationId: revAlloc.allocationId,
@@ -1757,6 +1822,31 @@ export const mmsService = {
           recordedBy: actor.fullName,
           createdAt: nowIso,
         });
+
+        const settlement = db.teacherSettlements.find(
+          (st) => st.teacherId === origAlloc.teacherId && st.period === origAlloc.allocationPeriod
+        );
+        if (settlement) {
+          settlement.eligibleCollectedRevenue = Math.max(
+            0,
+            Math.round((settlement.eligibleCollectedRevenue - origAlloc.eligibleRevenue) * 100) / 100
+          );
+          settlement.teacherShare = Math.max(
+            0,
+            Math.round((settlement.teacherShare - origAlloc.teacherShare) * 100) / 100
+          );
+          settlement.currentPayable = Math.max(
+            0,
+            Math.round((settlement.teacherShare + settlement.previousOutstanding - settlement.paidAmount) * 100) / 100
+          );
+          settlement.status =
+            settlement.currentPayable === 0
+              ? 'Settled'
+              : settlement.paidAmount > 0
+                ? 'Partially Settled'
+                : 'Pending';
+          settlement.updatedAt = nowIso;
+        }
       }
 
       addAudit(db, actor, 'PAYMENT_REVERSED', 'Payment', paymentId, requestId, { status: 'Completed' }, { status: 'Reversed', reason });
