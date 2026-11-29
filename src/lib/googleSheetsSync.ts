@@ -469,3 +469,43 @@ export function buildWorkbookSnapshotPayload(data: SnapshotSourceData): Workbook
     totalRows,
   };
 }
+
+/**
+ * Computes the minimal subset of Google Sheet tabs that actually changed between
+ * two workbook snapshots, keeping per-mutation live Google Sheet sync fast (~1s)
+ * and 100% compatible with existing deployed Apps Script sync.snapshot handlers.
+ */
+export function diffChangedWorkbookSheets(
+  before: WorkbookSnapshotPayload,
+  after: WorkbookSnapshotPayload
+): WorkbookSnapshotPayload {
+  const changedSheets: Record<string, SheetTablePayload> = {};
+  let totalRows = 0;
+
+  for (const [sheetName, afterTable] of Object.entries(after.sheets)) {
+    const beforeTable = before.sheets[sheetName];
+    let isChanged = false;
+    if (!beforeTable) {
+      isChanged = true;
+    } else if (sheetName === 'SystemSettings') {
+      // Ignore generated timestamp column (index 2) when comparing SystemSettings rows
+      const beforePairs = beforeTable.rows.map((r) => [r[0], r[1]]);
+      const afterPairs = afterTable.rows.map((r) => [r[0], r[1]]);
+      isChanged = JSON.stringify(beforePairs) !== JSON.stringify(afterPairs);
+    } else {
+      isChanged = JSON.stringify(beforeTable) !== JSON.stringify(afterTable);
+    }
+
+    if (isChanged) {
+      changedSheets[sheetName] = afterTable;
+      totalRows += afterTable.rows.length;
+    }
+  }
+
+  return {
+    generatedAt: after.generatedAt,
+    institutionName: after.institutionName,
+    sheets: changedSheets,
+    totalRows,
+  };
+}

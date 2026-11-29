@@ -2520,7 +2520,7 @@ export const mmsService = {
           sync: remoteData,
           status: this.getGoogleSyncStatus(),
         };
-      });
+      }, { skipSheetTables: true, skipRemoteRefresh: true });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to push workbook snapshot to Google Sheets.';
       await mmsRepository.withWriteLock((db) => {
@@ -2537,7 +2537,7 @@ export const mmsService = {
           payloadSummary: `Full workbook sync failed (${snapshot.totalRows} rows)`,
           createdAt: nowIso,
         });
-      });
+      }, { skipSheetTables: true });
       throw appError(message, 'EXTERNAL_SERVICE_ERROR', 502);
     }
   },
@@ -2557,17 +2557,20 @@ export const mmsService = {
       // Create a local pre-restore safety snapshot before overwriting state
       mmsRepository.createBackupFile(`${actor.fullName} (Pre-Google-Pull Safety Copy)`);
       const pulled = await mmsRepository.pullRemoteState(url, actor.fullName);
-      return await mmsRepository.withWriteLock((db) => {
-        addAudit(db, actor, 'GOOGLE_SHEETS_STATE_PULLED', 'SystemSettings', 'GOOGLE_SYNC', requestId, undefined, {
-          savedAt: pulled.savedAt,
-          studentCount: pulled.studentCount,
-          paymentCount: pulled.paymentCount,
-        });
-        return {
-          pulled,
-          status: this.getGoogleSyncStatus(),
-        };
-      });
+      return await mmsRepository.withWriteLock(
+        (db) => {
+          addAudit(db, actor, 'GOOGLE_SHEETS_STATE_PULLED', 'SystemSettings', 'GOOGLE_SYNC', requestId, undefined, {
+            savedAt: pulled.savedAt,
+            studentCount: pulled.studentCount,
+            paymentCount: pulled.paymentCount,
+          });
+          return {
+            pulled,
+            status: this.getGoogleSyncStatus(),
+          };
+        },
+        { skipSheetTables: true, skipRemoteRefresh: true }
+      );
     } catch (err) {
       throw appError(
         err instanceof Error ? err.message : 'Unable to pull saved state from Google Sheet.',
@@ -2759,20 +2762,23 @@ export const mmsService = {
     const safetyBackup = mmsRepository.createBackupFile(`${actor.fullName} (Pre-Go-Live Safety Copy)`);
 
     const year = Number(getDhakaDateString().split('-')[0]) || new Date().getFullYear();
-    const result = await mmsRepository.withWriteLock((db) => {
-      const summary = clearDemoRecordsInPlace(db, year);
-      addAudit(db, actor, 'DEMO_DATA_CLEARED', 'SystemSettings', 'GO_LIVE_RESET', requestId, { demoMode: true }, {
-        demoMode: false,
-        safetyBackupId: safetyBackup.backupId,
-        ...summary,
-      });
-      return {
-        summary,
-        safetyBackupId: safetyBackup.backupId,
-        remoteUrl: resolveActiveAppsScriptUrl(db).url,
-        settings: db.systemSettings,
-      };
-    });
+    const result = await mmsRepository.withWriteLock(
+      (db) => {
+        const summary = clearDemoRecordsInPlace(db, year);
+        addAudit(db, actor, 'DEMO_DATA_CLEARED', 'SystemSettings', 'GO_LIVE_RESET', requestId, { demoMode: true }, {
+          demoMode: false,
+          safetyBackupId: safetyBackup.backupId,
+          ...summary,
+        });
+        return {
+          summary,
+          safetyBackupId: safetyBackup.backupId,
+          remoteUrl: resolveActiveAppsScriptUrl(db).url,
+          settings: db.systemSettings,
+        };
+      },
+      { skipSheetTables: true }
+    );
 
     // If Google Sheets is connected, also push the clean empty production workbook & _MMS_State
     let googleSheetsCleared = false;

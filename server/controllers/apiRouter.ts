@@ -4,8 +4,45 @@ import { z } from 'zod';
 import type { ApiResponse, Permission, PublicUser } from '../../src/types/mms';
 import { hasPermission, ROLE_PERMISSIONS } from '../../src/lib/businessRules';
 import { authService } from '../services/authService';
+import {
+  buildSessionCookieHeader,
+  isValidCookieCsrfRequest,
+  parseCookieHeader,
+  SESSION_COOKIE_NAME,
+} from '../services/sessionToken';
 import { mmsService } from '../services/mmsService';
 import { mmsRepository } from '../repositories/mmsRepository';
+
+const SESSION_COOKIE_MAX_AGE_SEC = 12 * 60 * 60; // 12 hours
+
+function isHttpsRequest(req: Request): boolean {
+  if (req.secure) return true;
+  const proto = String(req.headers['x-forwarded-proto'] || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  return proto === 'https';
+}
+
+function setSessionCookie(req: Request, res: Response, token: string) {
+  res.setHeader(
+    'Set-Cookie',
+    buildSessionCookieHeader(token, {
+      isHttps: isHttpsRequest(req),
+      maxAgeSeconds: SESSION_COOKIE_MAX_AGE_SEC,
+    })
+  );
+}
+
+function clearSessionCookie(req: Request, res: Response) {
+  res.setHeader(
+    'Set-Cookie',
+    buildSessionCookieHeader('', {
+      isHttps: isHttpsRequest(req),
+      maxAgeSeconds: 0,
+    })
+  );
+}
 
 interface AuthenticatedRequest extends Request {
   user?: PublicUser;
@@ -14,7 +51,7 @@ interface AuthenticatedRequest extends Request {
 }
 
 function sendOk<T>(req: AuthenticatedRequest, res: Response, message: string, data: T, status = 200) {
-  const demoMode = mmsRepository.load().systemSettings.demoMode;
+  const db = mmsRepository.load();
   const payload: ApiResponse<T> = {
     success: true,
     message,
@@ -22,7 +59,8 @@ function sendOk<T>(req: AuthenticatedRequest, res: Response, message: string, da
     meta: {
       requestId: req.requestId,
       timestamp: new Date().toISOString(),
-      demoData: demoMode,
+      demoData: db.systemSettings.demoMode,
+      stateVersion: db.stateVersion ?? 0,
     },
   };
   res.status(status).json(payload);
@@ -69,7 +107,26 @@ function handleError(req: AuthenticatedRequest, res: Response, err: unknown) {
 function requireAuth(req: Request, res: Response, next: NextFunction) {
   const areq = req as AuthenticatedRequest;
   const authHeader = req.headers.authorization;
-  const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
+  const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
+  const cookieToken = !bearerToken
+    ? parseCookieHeader(req.headers.cookie, SESSION_COOKIE_NAME)
+    : undefined;
+
+  if (!bearerToken && cookieToken) {
+    const csrfOk = isValidCookieCsrfRequest({
+      method: req.method,
+      requestedWith: typeof req.headers['x-requested-with'] === 'string' ? req.headers['x-requested-with'] : undefined,
+      origin: typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
+      host: typeof req.headers.host === 'string' ? req.headers.host : undefined,
+      forwardedHost:
+        typeof req.headers['x-forwarded-host'] === 'string' ? req.headers['x-forwarded-host'] : undefined,
+    });
+    if (!csrfOk) {
+      return sendErr(areq, res, 403, 'ACCESS_DENIED', 'Cross-site state-changing request rejected.');
+    }
+  }
+
+  const token = bearerToken || cookieToken;
   const user = authService.verifySession(token);
   if (!user) {
     return sendErr(areq, res, 401, 'AUTH_REQUIRED', 'Authentication required. Please sign in.');
@@ -120,7 +177,16 @@ export function createApiRouter() {
 
   router.get('/auth/bootstrap-status', (req, res) => {
     const areq = req as AuthenticatedRequest;
-    sendOk(areq, res, 'Bootstrap status retrieved', authService.getBootstrapStatus());
+    const authHeader = req.headers.authorization;
+    const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
+    const cookieToken = !bearerToken
+      ? parseCookieHeader(req.headers.cookie, SESSION_COOKIE_NAME)
+      : undefined;
+    const activeUser = authService.verifySession(bearerToken || cookieToken);
+    sendOk(areq, res, 'Bootstrap status retrieved', {
+      ...authService.getBootstrapStatus(),
+      user: activeUser,
+    });
   });
 
   const bootstrapSchema = z.object({
@@ -137,6 +203,7 @@ export function createApiRouter() {
         ...parsed,
         requestId: areq.requestId,
       });
+      setSessionCookie(req, res, result.token);
       sendOk(areq, res, 'Super Administrator account created and signed in.', result, 201);
     } catch (err) {
       handleError(areq, res, err);
@@ -158,6 +225,7 @@ export function createApiRouter() {
         ip: req.ip || 'unknown',
         requestId: areq.requestId,
       });
+      setSessionCookie(req, res, result.token);
       sendOk(areq, res, 'Signed in successfully', result);
     } catch (err) {
       handleError(areq, res, err);
@@ -167,6 +235,7 @@ export function createApiRouter() {
   router.post('/auth/logout', requireAuth, (req, res) => {
     const areq = req as AuthenticatedRequest;
     authService.logout(areq.token);
+    clearSessionCookie(req, res);
     sendOk(areq, res, 'Signed out successfully', { loggedOut: true });
   });
 

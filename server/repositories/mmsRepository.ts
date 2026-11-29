@@ -39,9 +39,12 @@ import {
   getDhakaDateString,
 } from '../../src/lib/businessRules';
 import {
+  buildWorkbookSnapshotPayload,
   chunkString,
+  diffChangedWorkbookSheets,
   reassembleChunks,
   validateAppsScriptWebAppUrl,
+  type WorkbookSnapshotPayload,
 } from '../../src/lib/googleSheetsSync';
 import { invokeAppsScript } from '../services/googleAppsScriptClient';
 
@@ -72,6 +75,7 @@ interface RemoteStateSaveData {
 
 export interface MmsDatabaseSchema {
   version: number;
+  stateVersion?: number;
   bootstrapped: boolean;
   users: UserRecord[];
   students: Student[];
@@ -1698,6 +1702,7 @@ function buildDemoSeed(): MmsDatabaseSchema {
 
   return {
     version: 1,
+    stateVersion: 1,
     bootstrapped: false,
     users: [],
     students,
@@ -1761,6 +1766,7 @@ class MmsRepository {
   private writeQueue: Promise<void> = Promise.resolve();
   private hydrationPromise: Promise<void> | null = null;
   private hydratedFromRemote = false;
+  private lastRemoteLoadAt = 0;
 
   private ensureDirs() {
     if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -1773,47 +1779,83 @@ class MmsRepository {
     return (process.env.MMS_APPS_SCRIPT_URL || '').trim();
   }
 
-  /**
-   * Hydrates repository state from the user's connected Google Sheet (_MMS_State)
-   * on serverless cold starts (Netlify Functions) when MMS_APPS_SCRIPT_URL is configured.
-   */
-  public async ensureHydrated(): Promise<void> {
-    if (this.hydratedFromRemote) return;
-    if (this.hydrationPromise) return this.hydrationPromise;
+  public getStateVersion(): number {
+    return this.load().stateVersion ?? 0;
+  }
 
-    this.hydrationPromise = (async () => {
-      const localDb = this.load();
-      const remoteUrl = this.getConfiguredRemoteUrl(localDb);
-      if (!remoteUrl || !validateAppsScriptWebAppUrl(remoteUrl).valid) {
-        this.hydratedFromRemote = true;
-        return;
-      }
-
-      try {
-        const res = await invokeAppsScript<RemoteStateLoadData>(
-          remoteUrl,
-          'state.load',
-          {},
-          'MMS Serverless Hydrator'
-        );
-        if (res.data?.exists && Array.isArray(res.data.chunks) && res.data.chunks.length > 0) {
-          const rawJson = reassembleChunks(res.data.chunks);
-          const parsed = JSON.parse(rawJson) as MmsDatabaseSchema;
-          if (parsed && Array.isArray(parsed.students) && Array.isArray(parsed.users)) {
-            parsed.systemSettings = {
-              ...localDb.systemSettings,
-              ...parsed.systemSettings,
-              appsScriptWebAppUrl: remoteUrl,
-              googleSheetsConnected: true,
-              googleIntegrationMode: 'APPS_SCRIPT_WEB_APP',
-              ...(res.data.spreadsheetName ? { connectedSpreadsheetName: res.data.spreadsheetName } : {}),
-              ...(res.data.spreadsheetUrl ? { connectedSpreadsheetUrl: res.data.spreadsheetUrl } : {}),
-              ...(res.data.ownerEmail ? { connectedGoogleEmail: res.data.ownerEmail } : {}),
-            };
-            this.db = parsed;
-            this.persistSync();
-          }
+  private async fetchAndApplyRemoteState(remoteUrl: string): Promise<void> {
+    const localDb = this.load();
+    const res = await invokeAppsScript<RemoteStateLoadData>(
+      remoteUrl,
+      'state.load',
+      {},
+      'MMS Serverless Hydrator'
+    );
+    if (res.data?.exists && Array.isArray(res.data.chunks) && res.data.chunks.length > 0) {
+      const rawJson = reassembleChunks(res.data.chunks);
+      const parsed = JSON.parse(rawJson) as MmsDatabaseSchema;
+      if (parsed && Array.isArray(parsed.students) && Array.isArray(parsed.users)) {
+        parsed.systemSettings = {
+          ...localDb.systemSettings,
+          ...parsed.systemSettings,
+          appsScriptWebAppUrl: remoteUrl,
+          googleSheetsConnected: true,
+          googleIntegrationMode: 'APPS_SCRIPT_WEB_APP',
+          ...(res.data.spreadsheetName ? { connectedSpreadsheetName: res.data.spreadsheetName } : {}),
+          ...(res.data.spreadsheetUrl ? { connectedSpreadsheetUrl: res.data.spreadsheetUrl } : {}),
+          ...(res.data.ownerEmail ? { connectedGoogleEmail: res.data.ownerEmail } : {}),
+        };
+        if (typeof parsed.stateVersion !== 'number') {
+          parsed.stateVersion = 1;
         }
+        this.db = parsed;
+        this.persistSync();
+      }
+    }
+    this.lastRemoteLoadAt = Date.now();
+  }
+
+  /**
+   * Hydrates repository state from the user's connected Google Sheet (_MMS_State).
+   * On serverless runtimes (Netlify Functions), keeps warm Lambda containers consistent by:
+   * - Refreshing immediately whenever `force` is true (always before writes)
+   * - Refreshing immediately whenever the caller's `minVersion` exceeds cached `stateVersion`
+   * - Refreshing reads automatically when cached state is older than 4 seconds
+   */
+  public async ensureHydrated(options?: { force?: boolean; minVersion?: number }): Promise<void> {
+    const force = Boolean(options?.force);
+    const minVersion = typeof options?.minVersion === 'number' && options.minVersion > 0 ? options.minVersion : 0;
+
+    const localDb = this.load();
+    const remoteUrl = this.getConfiguredRemoteUrl(localDb);
+    if (!remoteUrl || !validateAppsScriptWebAppUrl(remoteUrl).valid) {
+      this.hydratedFromRemote = true;
+      return;
+    }
+
+    const currentVersion = localDb.stateVersion ?? 0;
+    const isStaleOnServerless =
+      isServerlessRuntime() &&
+      (minVersion > currentVersion || Date.now() - this.lastRemoteLoadAt > 4000);
+
+    if (!force && this.hydratedFromRemote && !isStaleOnServerless) {
+      return;
+    }
+
+    // If a refresh is already running:
+    // - Non-forced callers coalesce onto it.
+    // - Forced callers (writes) wait for it to finish, then run a fresh read so writes never see stale state.
+    if (this.hydrationPromise) {
+      await this.hydrationPromise;
+      if (!force) {
+        const refreshedVersion = this.db?.stateVersion ?? 0;
+        if (minVersion <= refreshedVersion) return;
+      }
+    }
+
+    const runRefresh = (async () => {
+      try {
+        await this.fetchAndApplyRemoteState(remoteUrl);
       } catch (err) {
         console.warn(
           '[MMS] Remote Google Sheet hydration skipped:',
@@ -1824,7 +1866,14 @@ class MmsRepository {
       }
     })();
 
-    return this.hydrationPromise;
+    this.hydrationPromise = runRefresh;
+    try {
+      await runRefresh;
+    } finally {
+      if (this.hydrationPromise === runRefresh) {
+        this.hydrationPromise = null;
+      }
+    }
   }
 
   public async pushRemoteState(remoteUrl: string, actorName: string): Promise<RemoteStateSaveData | undefined> {
@@ -1836,6 +1885,7 @@ class MmsRepository {
       { chunks },
       actorName
     );
+    this.lastRemoteLoadAt = Date.now();
     return res.data;
   }
 
@@ -1907,10 +1957,18 @@ class MmsRepository {
   /**
    * Serialized write lock (analogous to Apps Script LockService.getScriptLock())
    * to prevent concurrent ID counter collisions, duplicate payments, and torn updates.
-   * On serverless runtimes (Netlify Functions), flushes state durably to Google Sheets
-   * when MMS_APPS_SCRIPT_URL is configured.
+   *
+   * On serverless runtimes (Netlify Functions):
+   * 1. Forces a fresh Google Sheet _MMS_State read right before mutating (eliminating split-brain
+   *    across warm Lambda containers).
+   * 2. Saves updated _MMS_State durably to Google Sheets.
+   * 3. Automatically pushes ONLY changed visible tabs (Teachers, Students, Payments, etc.) to
+   *    Google Sheets via sync.snapshot so the spreadsheet and website always stay 100% in sync.
    */
-  public async withWriteLock<T>(fn: (db: MmsDatabaseSchema) => T | Promise<T>): Promise<T> {
+  public async withWriteLock<T>(
+    fn: (db: MmsDatabaseSchema) => T | Promise<T>,
+    options?: { skipSheetTables?: boolean; skipRemoteRefresh?: boolean }
+  ): Promise<T> {
     let release!: () => void;
     const prev = this.writeQueue;
     this.writeQueue = new Promise<void>((res) => {
@@ -1918,18 +1976,52 @@ class MmsRepository {
     });
     await prev;
     try {
+      if (isServerlessRuntime() && !options?.skipRemoteRefresh) {
+        await this.ensureHydrated({ force: true });
+      }
+
       const db = this.load();
+      const preRemoteUrl = this.getConfiguredRemoteUrl(db);
+      const shouldAutoSyncTables =
+        !options?.skipSheetTables &&
+        Boolean(preRemoteUrl && validateAppsScriptWebAppUrl(preRemoteUrl).valid) &&
+        (isServerlessRuntime() || db.systemSettings.googleSheetsConnected);
+
+      const beforeSnapshot: WorkbookSnapshotPayload | null = shouldAutoSyncTables
+        ? buildWorkbookSnapshotPayload(db)
+        : null;
+
       const result = await fn(db);
+      db.stateVersion = (db.stateVersion ?? 0) + 1;
       this.persistSync();
 
-      if (isServerlessRuntime()) {
-        const remoteUrl = this.getConfiguredRemoteUrl(db);
-        if (remoteUrl && validateAppsScriptWebAppUrl(remoteUrl).valid) {
+      const remoteUrl = this.getConfiguredRemoteUrl(db);
+      const remoteEnabled =
+        Boolean(remoteUrl && validateAppsScriptWebAppUrl(remoteUrl).valid) &&
+        (isServerlessRuntime() || db.systemSettings.googleSheetsConnected);
+
+      if (remoteEnabled) {
+        try {
+          await this.pushRemoteState(remoteUrl, 'MMS Auto-Sync');
+        } catch (err) {
+          console.warn(
+            '[MMS] Remote state save warning:',
+            err instanceof Error ? err.message : String(err)
+          );
+        }
+
+        if (!options?.skipSheetTables && beforeSnapshot) {
           try {
-            await this.pushRemoteState(remoteUrl, 'MMS Serverless Write');
+            const afterSnapshot = buildWorkbookSnapshotPayload(db);
+            const changedPayload = diffChangedWorkbookSheets(beforeSnapshot, afterSnapshot);
+            if (Object.keys(changedPayload.sheets).length > 0) {
+              await invokeAppsScript(remoteUrl, 'sync.snapshot', changedPayload, 'MMS Auto-Sync');
+              db.systemSettings.lastGoogleSyncAt = new Date().toISOString();
+              this.persistSync();
+            }
           } catch (err) {
             console.warn(
-              '[MMS] Serverless remote state save warning:',
+              '[MMS] Live Google Sheet table sync warning:',
               err instanceof Error ? err.message : String(err)
             );
           }

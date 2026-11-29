@@ -6,26 +6,29 @@ import { mmsRepository } from '../../server/repositories/mmsRepository';
 
 const app = express();
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 app.use(express.json({ limit: '2mb' }));
 
-// Ensure Google Sheet state hydration and env-configured Super Admin sync once per cold start
-let bootPromise: Promise<void> | null = null;
-function ensureBootstrapped(): Promise<void> {
-  if (!bootPromise) {
-    bootPromise = (async () => {
-      await mmsRepository.ensureHydrated();
-      await authService.ensureEnvAdminSync();
-    })().catch((err) => {
-      bootPromise = null;
-      throw err;
-    });
-  }
-  return bootPromise;
-}
+let envAdminSynced = false;
 
-app.use(async (_req, _res, next) => {
+app.use(async (req, _res, next) => {
   try {
-    await ensureBootstrapped();
+    const rawMinVer = req.headers['x-mms-min-version'];
+    const parsedMinVer =
+      typeof rawMinVer === 'string' && /^\d+$/.test(rawMinVer.trim())
+        ? Number.parseInt(rawMinVer.trim(), 10)
+        : 0;
+    const minVersion = Number.isSafeInteger(parsedMinVer) && parsedMinVer > 0 ? parsedMinVer : 0;
+
+    await mmsRepository.ensureHydrated({ minVersion });
+
+    if (!envAdminSynced) {
+      envAdminSynced = true;
+      await authService.ensureEnvAdminSync().catch((err) => {
+        envAdminSynced = false;
+        throw err;
+      });
+    }
     next();
   } catch (err) {
     next(err);

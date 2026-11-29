@@ -39,6 +39,7 @@ export interface ApiMeta {
   requestId: string;
   timestamp: string;
   demoData?: boolean;
+  stateVersion?: number;
 }
 
 export interface ApiErrorDetail {

@@ -214,23 +214,26 @@ export const authService = {
 
     loginAttempts.delete(rateKey);
 
-    await mmsRepository.withWriteLock((store) => {
-      const target = store.users.find((u) => u.userId === user.userId);
-      if (target) {
-        target.lastLoginAt = new Date().toISOString();
-      }
-      store.auditLogs.unshift({
-        auditId: `AUD-${Date.now()}`,
-        userId: user.userId,
-        userName: user.fullName,
-        userRole: user.role,
-        actionType: 'USER_LOGIN',
-        affectedEntity: 'Session',
-        affectedRecordId: user.userId,
-        timestamp: new Date().toISOString(),
-        requestId: params.requestId,
-      });
-    });
+    await mmsRepository.withWriteLock(
+      (store) => {
+        const target = store.users.find((u) => u.userId === user.userId);
+        if (target) {
+          target.lastLoginAt = new Date().toISOString();
+        }
+        store.auditLogs.unshift({
+          auditId: `AUD-${Date.now()}`,
+          userId: user.userId,
+          userName: user.fullName,
+          userRole: user.role,
+          actionType: 'USER_LOGIN',
+          affectedEntity: 'Session',
+          affectedRecordId: user.userId,
+          timestamp: new Date().toISOString(),
+          requestId: params.requestId,
+        });
+      },
+      { skipSheetTables: true }
+    );
 
     const session = issueSession(user);
     return {
@@ -347,12 +350,15 @@ export const authService = {
   },
 
   async updateLanguage(userId: string, language: 'en' | 'bn'): Promise<PublicUser | null> {
-    return mmsRepository.withWriteLock((db) => {
-      const target = db.users.find((u) => u.userId === userId);
-      if (!target) return null;
-      target.preferredLanguage = language;
-      return toPublicUser(target);
-    });
+    return mmsRepository.withWriteLock(
+      (db) => {
+        const target = db.users.find((u) => u.userId === userId);
+        if (!target) return null;
+        target.preferredLanguage = language;
+        return toPublicUser(target);
+      },
+      { skipSheetTables: true }
+    );
   },
 
   listUsers(): PublicUser[] {

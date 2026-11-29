@@ -68,19 +68,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
-    apiRequest<{ needsSetup: boolean; envConfigured: boolean }>('/auth/bootstrap-status')
-      .then((res) => {
+    (async () => {
+      try {
+        const statusRes = await apiRequest<{
+          needsSetup: boolean;
+          envConfigured: boolean;
+          user?: PublicUser | null;
+        }>('/auth/bootstrap-status');
         if (!active) return;
-        setNeedsSetup(Boolean(res.data?.needsSetup));
-      })
-      .catch(() => {})
-      .finally(() => {
+        const setupNeeded = Boolean(statusRes.data?.needsSetup);
+        setNeedsSetup(setupNeeded);
+
+        if (!setupNeeded && statusRes.data?.user) {
+          setUser(statusRes.data.user);
+          applyLanguage(statusRes.data.user.preferredLanguage || 'en');
+        }
+      } catch {
+        // Ignore transient startup network errors
+      } finally {
         if (active) setLoading(false);
-      });
+      }
+    })();
     return () => {
       active = false;
     };
-  }, []);
+  }, [applyLanguage]);
 
   const bootstrapSuperAdmin = useCallback(
     async (input: { fullName: string; email: string; password: string }) => {

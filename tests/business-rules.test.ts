@@ -29,12 +29,20 @@ import {
 import {
   buildWorkbookSnapshotPayload,
   chunkString,
+  diffChangedWorkbookSheets,
   isAllowedAppsScriptRedirectUrl,
   isSafeGoogleDriveUrl,
   reassembleChunks,
   validateAppsScriptWebAppUrl,
 } from '../src/lib/googleSheetsSync';
-import { signSessionToken, verifySessionToken } from '../server/services/sessionToken';
+import {
+  buildSessionCookieHeader,
+  isValidCookieCsrfRequest,
+  parseCookieHeader,
+  SESSION_COOKIE_NAME,
+  signSessionToken,
+  verifySessionToken,
+} from '../server/services/sessionToken';
 import { clearDemoRecordsInPlace } from '../src/lib/productionReset';
 import type { AttendanceSession, Batch, Course, Enrollment, Student, Teacher, TeacherAssignment } from '../src/types/mms';
 
@@ -985,6 +993,134 @@ test('Production Go-Live Reset: Clears all demo records, resets ID counters to 0
   assert.equal(store.systemSettings.demoMode, false);
   assert.equal(store.systemSettings.googleSheetsConnected, true);
   assert.ok(store.systemSettings.appsScriptWebAppUrl?.includes('script.google.com'));
+});
+
+test('Live Sync Diff & HttpOnly Session Cookie + CSRF Protection', () => {
+  const baseSettings = {
+    institutionNameEn: 'Mentorium: Institute of Excellence',
+    institutionNameBn: 'মেন্টোরিয়াম',
+    currency: 'BDT' as const,
+    currencySymbol: '৳' as const,
+    timezone: 'Asia/Dhaka' as const,
+    defaultLanguage: 'en' as const,
+    paymentWindowStartDay: 5,
+    paymentWindowEndDay: 15,
+    lateFineStartDay: 16,
+    dailyLateFineBdt: 50,
+    revenueShareTeacherPct: 66,
+    revenueShareMentoriumPct: 33,
+    revenueShareCharityPct: 1,
+    googleSheetsConnected: true,
+    googleIntegrationMode: 'APPS_SCRIPT_WEB_APP' as const,
+    spreadsheetMaskedId: 'abc...xyz',
+    demoMode: false,
+  };
+
+  const baseData = {
+    users: [],
+    students: [],
+    teachers: [] as Teacher[],
+    staff: [],
+    courses: [],
+    subjects: [],
+    academicSessions: [],
+    batches: [],
+    enrollments: [],
+    teacherAssignments: [],
+    feeStructures: [],
+    feeObligations: [],
+    discounts: [],
+    payments: [],
+    financialLedger: [],
+    lateFines: [],
+    paymentApplications: [],
+    fineExemptions: [],
+    revenueAllocations: [],
+    teacherSettlements: [],
+    teacherSalaries: [],
+    charityLedger: [],
+    qrTokens: [],
+    attendanceSessions: [],
+    attendanceEvents: [],
+    googleSyncLogs: [],
+    auditLogs: [],
+    systemSettings: baseSettings,
+  };
+
+  const beforeSnap = buildWorkbookSnapshotPayload(baseData);
+  const afterSnap = buildWorkbookSnapshotPayload({
+    ...baseData,
+    teachers: [
+      {
+        internalId: 'tch-1',
+        teacherId: 'MIE-T001',
+        fullName: 'Saleh Ahmed Mahin',
+        phone: '+8801316269999',
+        whatsapp: '+8801316269999',
+        email: 'saleh@example.com',
+        qualification: 'B.Sc. in CSE',
+        specialization: 'ICT',
+        subjectIds: [],
+        courseIds: [],
+        batchIds: [],
+        joiningDate: '2026-11-29',
+        status: 'Active',
+        compensationCategory: 'REVENUE_SHARING',
+        fixedSalary: 0,
+        revenueSharePercent: 66,
+        mentoriumSharePercent: 33,
+        charitySharePercent: 1,
+        effectiveDate: '2026-11-29',
+        qrTokenId: 'QRT-T001',
+        createdAt: '2026-11-29T00:00:00.000Z',
+        updatedAt: '2026-11-29T00:00:00.000Z',
+      },
+    ],
+  });
+
+  const diff = diffChangedWorkbookSheets(beforeSnap, afterSnap);
+  assert.deepEqual(Object.keys(diff.sheets), ['Teachers']);
+  assert.equal(diff.sheets.Teachers.rows.length, 1);
+  assert.equal(diff.sheets.Teachers.rows[0][0], 'MIE-T001');
+
+  // Cookie parsing & serialization
+  const httpsCookie = buildSessionCookieHeader('abc.def', { isHttps: true, maxAgeSeconds: 43200 });
+  assert.ok(httpsCookie.includes(`${SESSION_COOKIE_NAME}=abc.def`));
+  assert.ok(httpsCookie.includes('HttpOnly'));
+  assert.ok(httpsCookie.includes('Secure'));
+  assert.ok(httpsCookie.includes('SameSite=None'));
+  assert.ok(httpsCookie.includes('Partitioned'));
+
+  const parsed = parseCookieHeader(`other=1; ${SESSION_COOKIE_NAME}=abc.def; theme=light`, SESSION_COOKIE_NAME);
+  assert.equal(parsed, 'abc.def');
+  assert.equal(parseCookieHeader('other=1', SESSION_COOKIE_NAME), undefined);
+
+  // CSRF validation on cookie-authenticated mutations
+  assert.equal(isValidCookieCsrfRequest({ method: 'GET' }), true);
+  assert.equal(isValidCookieCsrfRequest({ method: 'POST', requestedWith: 'XMLHttpRequest' }), true);
+  assert.equal(
+    isValidCookieCsrfRequest({
+      method: 'POST',
+      origin: 'https://mie-mms.netlify.app',
+      forwardedHost: 'mie-mms.netlify.app',
+    }),
+    true
+  );
+  assert.equal(
+    isValidCookieCsrfRequest({
+      method: 'POST',
+      origin: 'https://evil-attacker.example',
+      host: 'mie-mms.netlify.app',
+    }),
+    false
+  );
+  assert.equal(
+    isValidCookieCsrfRequest({
+      method: 'DELETE',
+      host: 'mie-mms.netlify.app',
+    }),
+    false
+  );
 });
 
 

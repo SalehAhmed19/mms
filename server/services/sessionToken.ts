@@ -75,3 +75,85 @@ export function verifySessionToken(
     return null;
   }
 }
+
+export const SESSION_COOKIE_NAME = 'mms_session';
+
+/**
+ * Safely extracts a single cookie value from an HTTP Cookie header without ReDoS risk.
+ */
+export function parseCookieHeader(cookieHeader: string | undefined, name: string): string | undefined {
+  if (!cookieHeader || !name) return undefined;
+  const pairs = cookieHeader.split(';');
+  for (const pair of pairs) {
+    const eqIdx = pair.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = pair.slice(0, eqIdx).trim();
+    if (key === name) {
+      const rawVal = pair.slice(eqIdx + 1).trim();
+      try {
+        return decodeURIComponent(rawVal);
+      } catch {
+        return rawVal;
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Builds an HttpOnly session Set-Cookie header.
+ * Uses Secure; SameSite=None; Partitioned on HTTPS (Netlify & iframe previews),
+ * and HttpOnly; Path=/ on plain HTTP localhost dev.
+ */
+export function buildSessionCookieHeader(
+  token: string,
+  options: { isHttps: boolean; maxAgeSeconds: number }
+): string {
+  const value = token ? encodeURIComponent(token) : '';
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${value}`,
+    'Path=/',
+    `Max-Age=${Math.max(0, Math.floor(options.maxAgeSeconds))}`,
+    'HttpOnly',
+  ];
+  if (options.isHttps) {
+    parts.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  return parts.join('; ');
+}
+
+/**
+ * Verifies CSRF protection on cookie-authenticated state-changing requests.
+ * Requires either the custom X-Requested-With header or an Origin matching Host / X-Forwarded-Host.
+ */
+export function isValidCookieCsrfRequest(params: {
+  method: string;
+  requestedWith?: string;
+  origin?: string;
+  host?: string;
+  forwardedHost?: string;
+}): boolean {
+  const upperMethod = params.method.toUpperCase();
+  if (upperMethod === 'GET' || upperMethod === 'HEAD' || upperMethod === 'OPTIONS') {
+    return true;
+  }
+
+  if (params.requestedWith && params.requestedWith.trim().toLowerCase() === 'xmlhttprequest') {
+    return true;
+  }
+
+  const origin = params.origin?.trim();
+  if (!origin) return false;
+
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    const expectedHosts = [params.forwardedHost, params.host]
+      .filter((h): h is string => Boolean(h && h.trim()))
+      .flatMap((h) => h.split(',').map((part) => part.trim().toLowerCase()));
+    return expectedHosts.includes(originHost);
+  } catch {
+    return false;
+  }
+}
