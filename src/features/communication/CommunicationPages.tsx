@@ -102,11 +102,19 @@ export function WhatsAppContactsPage() {
           aria-label="Filter by Class"
         >
           <option value="ALL">All Classes</option>
-          <option value="Class 8">Class 8</option>
-          <option value="Class 9">Class 9</option>
-          <option value="Class 10">Class 10</option>
-          <option value="HSC 1st Year">HSC 1st Year</option>
-          <option value="HSC 2nd Year">HSC 2nd Year</option>
+          {Array.from(
+            new Set(
+              (studentsQuery.data || [])
+                .map((s) => s.currentClass?.trim())
+                .filter((c): c is string => Boolean(c))
+            )
+          )
+            .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+            .map((cls) => (
+              <option key={cls} value={cls}>
+                {cls}
+              </option>
+            ))}
         </select>
         <span className="text-[13px] text-[#64748B]">{students.length} guardian contacts</span>
       </Card>

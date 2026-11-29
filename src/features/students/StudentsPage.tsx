@@ -61,7 +61,7 @@ const addStudentSchema = z.object({
   presentAddress: z.string().min(2, 'Address is required'),
   institution: z.string().min(2, 'School/College name is required'),
   academicLevel: z.string().min(2, 'Academic level is required'),
-  currentClass: z.string().min(1, 'Class is required'),
+  currentClass: z.string().trim().min(1, 'Class is required'),
   sessionId: z.string().min(1),
   academicGroup: z.enum(['Science', 'Commerce', 'Humanities', 'General']),
   batchId: z.string().optional(),
@@ -135,6 +135,51 @@ export function StudentsPage() {
     return map;
   }, [academicsQuery.data]);
 
+  const classSuggestions = useMemo(() => {
+    const defaults = [
+      'Play',
+      'Nursery',
+      'KG',
+      'Class 1',
+      'Class 2',
+      'Class 3',
+      'Class 4',
+      'Class 5',
+      'Class 6',
+      'Class 7',
+      'Class 8',
+      'Class 9',
+      'Class 10',
+      'SSC Candidate',
+      'HSC 1st Year',
+      'HSC 2nd Year',
+      'HSC Candidate',
+      'O Level',
+      'A Level',
+      'Admission',
+      'Honours',
+    ];
+    const dynamic = [
+      ...(studentsQuery.data || []).map((s) => s.currentClass),
+      ...(academicsQuery.data?.batches || []).map((b) => b.className),
+    ].filter((c): c is string => Boolean(c && c.trim()));
+    return Array.from(new Set([...dynamic, ...defaults]));
+  }, [studentsQuery.data, academicsQuery.data]);
+
+  const filterClassOptions = useMemo(() => {
+    const set = new Set<string>();
+    (studentsQuery.data || []).forEach((s) => {
+      if (s.currentClass?.trim()) set.add(s.currentClass.trim());
+    });
+    (academicsQuery.data?.batches || []).forEach((b) => {
+      if (b.className?.trim()) set.add(b.className.trim());
+    });
+    if (classFilter !== 'ALL' && classFilter.trim()) {
+      set.add(classFilter.trim());
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  }, [studentsQuery.data, academicsQuery.data, classFilter]);
+
   const form = useForm<AddStudentForm>({
     resolver: zodResolver(addStudentSchema) as never,
     defaultValues: {
@@ -144,7 +189,7 @@ export function StudentsPage() {
       presentAddress: '',
       institution: '',
       academicLevel: 'Secondary (SSC)',
-      currentClass: 'Class 10',
+      currentClass: '',
       sessionId: 'SES-2026',
       academicGroup: 'Science',
       batchId: '',
@@ -524,11 +569,11 @@ export function StudentsPage() {
             aria-label="Filter by Class"
           >
             <option value="ALL">All Classes</option>
-            <option value="Class 8">Class 8</option>
-            <option value="Class 9">Class 9</option>
-            <option value="Class 10">Class 10</option>
-            <option value="HSC 1st Year">HSC 1st Year</option>
-            <option value="HSC 2nd Year">HSC 2nd Year</option>
+            {filterClassOptions.map((cls) => (
+              <option key={cls} value={cls}>
+                {cls}
+              </option>
+            ))}
           </select>
 
           <select
@@ -694,13 +739,18 @@ export function StudentsPage() {
               <input {...form.register('institution')} className={inputClass} placeholder="e.g. Viqarunnisa Noon School" />
             </Field>
             <Field label="Current Class" required error={form.formState.errors.currentClass?.message}>
-              <select {...form.register('currentClass')} className={selectClass}>
-                <option value="Class 8">Class 8</option>
-                <option value="Class 9">Class 9</option>
-                <option value="Class 10">Class 10</option>
-                <option value="HSC 1st Year">HSC 1st Year</option>
-                <option value="HSC 2nd Year">HSC 2nd Year</option>
-              </select>
+              <input
+                type="text"
+                list="student-class-suggestions"
+                {...form.register('currentClass')}
+                className={inputClass}
+                placeholder="e.g. Class 5, Class 8, SSC, HSC 1st Year"
+              />
+              <datalist id="student-class-suggestions">
+                {classSuggestions.map((cls) => (
+                  <option key={cls} value={cls} />
+                ))}
+              </datalist>
             </Field>
             <Field label="Academic Group" required>
               <select {...form.register('academicGroup')} className={selectClass}>
