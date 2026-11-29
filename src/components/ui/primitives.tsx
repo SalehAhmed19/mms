@@ -1,8 +1,11 @@
 import React from 'react';
+import { useLocation } from 'react-router-dom';
 import { AlertCircle, CheckCircle2, Info, Loader2, X, AlertTriangle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../../lib/utils';
 import { useAuth } from '../../contexts/AuthContext';
+import { getGuideByPathname, type BilingualGuide } from '../../lib/featureGuides';
+import { PageGuideBadge } from './HelpTooltip';
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger';
@@ -74,17 +77,25 @@ export function PageHeader({
   title,
   description,
   actions,
+  guide,
 }: {
   title: string;
   description?: string;
   actions?: React.ReactNode;
+  guide?: BilingualGuide;
 }) {
+  const location = useLocation();
+  const resolvedGuide = guide ?? getGuideByPathname(location.pathname);
+
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-6">
       <div className="min-w-0">
-        <h1 className="text-[24px] sm:text-[26px] font-bold tracking-[-0.02em] text-[#243B64] leading-tight">
-          {title}
-        </h1>
+        <div className="flex items-center gap-2">
+          <h1 className="text-[24px] sm:text-[26px] font-bold tracking-[-0.02em] text-[#243B64] leading-tight">
+            {title}
+          </h1>
+          <PageGuideBadge guide={resolvedGuide} />
+        </div>
         {description && (
           <p className="text-[14px] text-[#64748B] mt-1 leading-relaxed">{description}</p>
         )}

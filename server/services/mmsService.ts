@@ -56,6 +56,7 @@ import {
   addId,
   cleanupDeletedBatchReferences,
   cleanupDeletedCourseReferences,
+  cleanupDeletedSubjectReferences,
   removeId,
   syncBatchTeacherLinks,
   syncCourseTeacherLinks,
@@ -986,17 +987,76 @@ export const mmsService = {
 
   async createSubject(actor: PublicUser, input: Omit<Subject, 'subjectId'>, requestId: string) {
     return mmsRepository.withWriteLock((db) => {
+      const normalizedCode = input.code.trim().toUpperCase();
+      if (db.subjects.some((s) => s.code.trim().toUpperCase() === normalizedCode)) {
+        throw appError(`Subject code "${normalizedCode}" already exists.`, 'DUPLICATE_SUBJECT_CODE', 409);
+      }
       const maxNum = db.subjects.reduce((m, s) => {
         const n = Number(s.subjectId.replace(/\D/g, ''));
         return Number.isFinite(n) ? Math.max(m, n) : m;
       }, 0);
       const subject: Subject = {
         ...input,
+        code: normalizedCode,
+        name: input.name.trim(),
+        category: input.category.trim(),
         subjectId: `SUB-${String(maxNum + 1).padStart(3, '0')}`,
       };
       db.subjects.push(subject);
       addAudit(db, actor, 'SUBJECT_CREATED', 'Subject', subject.subjectId, requestId, undefined, subject);
       return subject;
+    });
+  },
+
+  async updateSubject(
+    actor: PublicUser,
+    subjectId: string,
+    patch: Partial<Omit<Subject, 'subjectId'>>,
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      const subject = db.subjects.find((s) => s.subjectId === subjectId);
+      if (!subject) throw appError('Subject not found.', 'RECORD_NOT_FOUND', 404);
+      const prev = { ...subject };
+
+      const nextPatch: Partial<Omit<Subject, 'subjectId'>> = { ...patch };
+      if (nextPatch.code !== undefined) {
+        const normalizedCode = nextPatch.code.trim().toUpperCase();
+        if (
+          db.subjects.some(
+            (s) => s.subjectId !== subjectId && s.code.trim().toUpperCase() === normalizedCode
+          )
+        ) {
+          throw appError(`Subject code "${normalizedCode}" already exists.`, 'DUPLICATE_SUBJECT_CODE', 409);
+        }
+        nextPatch.code = normalizedCode;
+      }
+      if (nextPatch.name !== undefined) nextPatch.name = nextPatch.name.trim();
+      if (nextPatch.category !== undefined) nextPatch.category = nextPatch.category.trim();
+
+      Object.assign(subject, nextPatch, { subjectId: prev.subjectId });
+      addAudit(db, actor, 'SUBJECT_UPDATED', 'Subject', subjectId, requestId, prev, subject);
+      return subject;
+    });
+  },
+
+  async deleteSubject(actor: PublicUser, subjectId: string, requestId: string) {
+    return mmsRepository.withWriteLock((db) => {
+      const idx = db.subjects.findIndex((s) => s.subjectId === subjectId);
+      if (idx === -1) throw appError('Subject not found.', 'RECORD_NOT_FOUND', 404);
+      const [removed] = db.subjects.splice(idx, 1);
+
+      const summary = cleanupDeletedSubjectReferences({
+        subjectId,
+        students: db.students,
+        teachers: db.teachers,
+        courses: db.courses,
+        batches: db.batches,
+        teacherAssignments: db.teacherAssignments,
+      });
+
+      addAudit(db, actor, 'SUBJECT_DELETED', 'Subject', subjectId, requestId, removed, summary);
+      return { deletedSubjectId: subjectId, ...summary };
     });
   },
 

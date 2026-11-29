@@ -40,6 +40,8 @@ import {
   selectClass,
 } from '../../components/ui/primitives';
 import { QrIdCardModal } from '../../components/ui/QrIdCardModal';
+import { HelpTooltip } from '../../components/ui/HelpTooltip';
+import { FEATURE_GUIDES } from '../../lib/featureGuides';
 import { buildWhatsAppLink, exportToCsv, exportToXlsx, formatBdt } from '../../lib/utils';
 import { getDhakaDateString } from '../../lib/businessRules';
 import {
@@ -539,10 +541,12 @@ export function StudentsPage() {
               Excel
             </Button>
             {canWrite && (
-              <Button size="sm" onClick={() => setAddOpen(true)}>
-                <Plus className="h-4 w-4" />
-                {t('students.addStudent')}
-              </Button>
+              <HelpTooltip guide={FEATURE_GUIDES['action-add-student']} placement="bottom">
+                <Button size="sm" onClick={() => setAddOpen(true)}>
+                  <Plus className="h-4 w-4" />
+                  {t('students.addStudent')}
+                </Button>
+              </HelpTooltip>
             )}
           </>
         }

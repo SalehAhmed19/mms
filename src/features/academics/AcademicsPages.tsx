@@ -32,6 +32,8 @@ import {
 import { formatBdt } from '../../lib/utils';
 import { getDhakaDateString } from '../../lib/businessRules';
 import { resolveBatchSubjects } from '../../lib/subjectRevenue';
+import { FEATURE_GUIDES } from '../../lib/featureGuides';
+import { HelpTooltip } from '../../components/ui/HelpTooltip';
 
 interface AcademicsPayload {
   courses: Course[];
@@ -186,10 +188,12 @@ export function CoursesPage() {
         description="Structured institutional programs with default BDT fee baselines and assigned teachers."
         actions={
           canWrite && (
-            <Button size="sm" onClick={openCreateModal}>
-              <Plus className="h-4 w-4" />
-              Add Course
-            </Button>
+            <HelpTooltip guide={FEATURE_GUIDES['action-add-course']} placement="bottom">
+              <Button size="sm" onClick={openCreateModal}>
+                <Plus className="h-4 w-4" />
+                Add Course
+              </Button>
+            </HelpTooltip>
           )
         }
       />
@@ -486,38 +490,85 @@ export function CoursesPage() {
 export function SubjectsPage() {
   const { can, notify } = useAuth();
   const queryClient = useQueryClient();
-  const [open, setOpen] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingSubject, setEditingSubject] = useState<Subject | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Subject | null>(null);
+
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [category, setCategory] = useState('Science');
   const [defaultSubjectFee, setDefaultSubjectFee] = useState('900');
+  const [status, setStatus] = useState<'Active' | 'Inactive'>('Active');
 
   const canRead = can('academics.read');
   const canWrite = can('academics.write');
   const query = useAcademicsData(canRead);
 
-  const mutation = useMutation({
-    mutationFn: () =>
-      apiRequest('/subjects', {
-        method: 'POST',
-        body: {
-          code: code.toUpperCase(),
-          name,
-          category,
-          defaultSubjectFee: Number(defaultSubjectFee),
-        },
-      }),
+  const invalidateAll = () => {
+    queryClient.invalidateQueries({ queryKey: ['academics'] });
+    queryClient.invalidateQueries({ queryKey: ['students'] });
+    queryClient.invalidateQueries({ queryKey: ['teachers-staff'] });
+    queryClient.invalidateQueries({ queryKey: ['finance-overview'] });
+  };
+
+  const openCreateModal = () => {
+    setEditingSubject(null);
+    setCode('');
+    setName('');
+    setCategory('Science');
+    setDefaultSubjectFee('900');
+    setStatus('Active');
+    setModalOpen(true);
+  };
+
+  const openEditModal = (sub: Subject) => {
+    setEditingSubject(sub);
+    setCode(sub.code);
+    setName(sub.name);
+    setCategory(sub.category);
+    setDefaultSubjectFee(String(sub.defaultSubjectFee));
+    setStatus(sub.status);
+    setModalOpen(true);
+  };
+
+  const saveMutation = useMutation({
+    mutationFn: () => {
+      const payload = {
+        code: code.trim().toUpperCase(),
+        name: name.trim(),
+        category: category.trim(),
+        defaultSubjectFee: Number(defaultSubjectFee),
+        status,
+      };
+      if (editingSubject) {
+        return apiRequest(`/subjects/${editingSubject.subjectId}`, { method: 'PATCH', body: payload });
+      }
+      return apiRequest('/subjects', { method: 'POST', body: payload });
+    },
     onSuccess: (res) => {
       notify({ variant: 'success', title: res.message });
-      queryClient.invalidateQueries({ queryKey: ['academics'] });
-      setOpen(false);
+      invalidateAll();
+      setModalOpen(false);
+      setEditingSubject(null);
       setCode('');
       setName('');
     },
     onError: (err: Error) => notify({ variant: 'error', title: 'Error', description: err.message }),
   });
 
+  const deleteMutation = useMutation({
+    mutationFn: (subjectId: string) => apiRequest(`/subjects/${subjectId}`, { method: 'DELETE' }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message });
+      invalidateAll();
+      setDeleteTarget(null);
+    },
+    onError: (err: Error) => notify({ variant: 'error', title: 'Delete failed', description: err.message }),
+  });
+
   if (!canRead) return <AccessRestrictedPanel />;
+
+  const subjects = query.data?.subjects || [];
 
   return (
     <div>
@@ -526,10 +577,12 @@ export function SubjectsPage() {
         description="Manage institutional subjects for multi-subject and per-subject billing."
         actions={
           canWrite && (
-            <Button size="sm" onClick={() => setOpen(true)}>
-              <Plus className="h-4 w-4" />
-              Add Subject
-            </Button>
+            <HelpTooltip guide={FEATURE_GUIDES['action-add-subject']} placement="bottom">
+              <Button size="sm" onClick={openCreateModal}>
+                <Plus className="h-4 w-4" />
+                Add Subject
+              </Button>
+            </HelpTooltip>
           )
         }
       />
@@ -537,6 +590,19 @@ export function SubjectsPage() {
       <Card className="overflow-hidden">
         {query.isLoading ? (
           <LoadingSkeleton rows={4} />
+        ) : subjects.length === 0 ? (
+          <EmptyState
+            title="No subjects in catalog yet"
+            description="Add subjects with their default per-subject monthly fees to enable per-subject billing and 66% teacher shares."
+            action={
+              canWrite && (
+                <Button size="sm" onClick={openCreateModal}>
+                  <Plus className="h-4 w-4" />
+                  Add Subject
+                </Button>
+              )
+            }
+          />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-[13px]">
@@ -547,10 +613,11 @@ export function SubjectsPage() {
                   <th className="px-4 py-3">Category</th>
                   <th className="px-4 py-3 text-right">Per-Subject Fee</th>
                   <th className="px-4 py-3">Status</th>
+                  {canWrite && <th className="px-4 py-3">Actions</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E7EBF2]">
-                {(query.data?.subjects || []).map((sub) => (
+                {subjects.map((sub) => (
                   <tr key={sub.subjectId} className="hover:bg-[#F8FAFC]">
                     <td className="px-4 py-3.5 font-mono font-semibold text-[#4263EB]">{sub.code}</td>
                     <td className="px-4 py-3.5 font-semibold text-[#172033]">{sub.name}</td>
@@ -559,6 +626,33 @@ export function SubjectsPage() {
                       {formatBdt(sub.defaultSubjectFee)}
                     </td>
                     <td className="px-4 py-3.5"><StatusBadge status={sub.status} /></td>
+                    {canWrite && (
+                      <td className="px-4 py-3.5">
+                        <div className="flex items-center gap-1.5">
+                          <HelpTooltip guide={FEATURE_GUIDES['action-edit-subject']} placement="top">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => openEditModal(sub)}
+                              aria-label={`Edit ${sub.name}`}
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                              Edit
+                            </Button>
+                          </HelpTooltip>
+                          <HelpTooltip guide={FEATURE_GUIDES['action-delete-subject']} placement="top">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setDeleteTarget(sub)}
+                              aria-label={`Delete ${sub.name}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5 text-[#D94848]" />
+                            </Button>
+                          </HelpTooltip>
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -567,27 +661,120 @@ export function SubjectsPage() {
         )}
       </Card>
 
-      <Modal open={open} onClose={() => setOpen(false)} title="Create Subject">
+      {/* Create / Edit Subject Modal */}
+      <Modal
+        open={modalOpen}
+        onClose={() => {
+          setModalOpen(false);
+          setEditingSubject(null);
+        }}
+        title={editingSubject ? `Edit Subject — ${editingSubject.subjectId}` : 'Create Subject'}
+        description={
+          editingSubject
+            ? 'Update subject code, name, category, default monthly fee, or status.'
+            : 'Add a subject to the catalog for batch assignment and per-subject billing.'
+        }
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setModalOpen(false);
+                setEditingSubject(null);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => saveMutation.mutate()}
+              loading={saveMutation.isPending}
+              disabled={!code.trim() || !name.trim() || !category.trim()}
+            >
+              {editingSubject ? 'Save Changes' : 'Save Subject'}
+            </Button>
+          </div>
+        }
+      >
         <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Field label="Subject Code" required>
-              <input value={code} onChange={(e) => setCode(e.target.value)} className={inputClass} placeholder="e.g. ICT-101" />
+              <input
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                className={inputClass}
+                placeholder="e.g. ICT-101"
+              />
             </Field>
             <Field label="Category" required>
-              <input value={category} onChange={(e) => setCategory(e.target.value)} className={inputClass} />
+              <input
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className={inputClass}
+                placeholder="e.g. Science, Commerce, General"
+              />
             </Field>
           </div>
           <Field label="Subject Name" required>
-            <input value={name} onChange={(e) => setName(e.target.value)} className={inputClass} placeholder="e.g. Information & Communication Technology" />
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className={inputClass}
+              placeholder="e.g. Information & Communication Technology"
+            />
           </Field>
-          <Field label="Default Subject Fee (BDT)" required>
-            <input type="number" value={defaultSubjectFee} onChange={(e) => setDefaultSubjectFee(e.target.value)} className={inputClass} />
-          </Field>
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button onClick={() => mutation.mutate()} loading={mutation.isPending}>Save Subject</Button>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Field label="Default Subject Fee (BDT)" required>
+              <input
+                type="number"
+                min={0}
+                value={defaultSubjectFee}
+                onChange={(e) => setDefaultSubjectFee(e.target.value)}
+                className={inputClass}
+              />
+            </Field>
+            <Field label="Status" required>
+              <select
+                value={status}
+                onChange={(e) => setStatus(e.target.value as 'Active' | 'Inactive')}
+                className={selectClass}
+              >
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
+              </select>
+            </Field>
           </div>
         </div>
+      </Modal>
+
+      {/* Delete Subject Confirmation Modal */}
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        title="Delete Subject"
+        description={`Are you sure you want to remove "${deleteTarget?.name || ''}" (${deleteTarget?.code || ''})?`}
+        size="sm"
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={() => setDeleteTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => deleteTarget && deleteMutation.mutate(deleteTarget.subjectId)}
+              loading={deleteMutation.isPending}
+            >
+              Confirm Delete Subject
+            </Button>
+          </div>
+        }
+      >
+        <p className="text-[13px] text-[#64748B] leading-relaxed">
+          This removes the subject from the catalog and unlinks it from batches, courses, students, and active teacher assignments.
+          Historical payment records and revenue allocations remain preserved for audit integrity.
+        </p>
       </Modal>
     </div>
   );
@@ -818,10 +1005,12 @@ export function BatchesPage() {
         description="Manage regular, exam-prep, and restricted private batches, assign teachers, and configure 66:33:1 revenue sharing."
         actions={
           canWrite && (
-            <Button size="sm" onClick={openCreateModal}>
-              <Plus className="h-4 w-4" />
-              Create Batch
-            </Button>
+            <HelpTooltip guide={FEATURE_GUIDES['action-add-batch']} placement="bottom">
+              <Button size="sm" onClick={openCreateModal}>
+                <Plus className="h-4 w-4" />
+                Create Batch
+              </Button>
+            </HelpTooltip>
           )
         }
       />

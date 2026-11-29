@@ -33,6 +33,8 @@ import { useAuth } from '../../contexts/AuthContext';
 import { apiRequest } from '../../services/api/apiClient';
 import type { DashboardSummary } from '../../types/mms';
 import { Button, Card, EmptyState, LoadingSkeleton, selectClass } from '../../components/ui/primitives';
+import { HelpTooltip, PageGuideBadge } from '../../components/ui/HelpTooltip';
+import { FEATURE_GUIDES } from '../../lib/featureGuides';
 import { exportToCsv, formatBdt, formatDateTimeDhaka } from '../../lib/utils';
 
 const REVENUE_COLORS = ['#4263EB', '#243B64', '#15966A'];
@@ -107,9 +109,12 @@ export function DashboardPage() {
       {/* Dashboard Header (UI Spec §4.1) */}
       <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <div>
-          <h1 className="text-[24px] sm:text-[28px] font-bold text-[#243B64] tracking-[-0.02em] leading-tight">
-            {t('dashboard.greeting')}, {user?.fullName}
-          </h1>
+          <div className="flex items-center gap-2">
+            <h1 className="text-[24px] sm:text-[28px] font-bold text-[#243B64] tracking-[-0.02em] leading-tight">
+              {t('dashboard.greeting')}, {user?.fullName}
+            </h1>
+            <PageGuideBadge guide={FEATURE_GUIDES.dashboard} />
+          </div>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-[#64748B] mt-1">
             <span>{t('brand.fullName')}</span>
             <span aria-hidden="true">·</span>
@@ -132,28 +137,36 @@ export function DashboardPage() {
           </select>
 
           {can('students.write') && (
-            <Button size="sm" onClick={() => navigate('/students?action=add')}>
-              <UserPlus className="h-4 w-4" />
-              {t('dashboard.quickActions.addStudent')}
-            </Button>
+            <HelpTooltip guide={FEATURE_GUIDES['action-add-student']} placement="bottom">
+              <Button size="sm" onClick={() => navigate('/students?action=add')}>
+                <UserPlus className="h-4 w-4" />
+                {t('dashboard.quickActions.addStudent')}
+              </Button>
+            </HelpTooltip>
           )}
           {can('payments.collect') && (
-            <Button variant="secondary" size="sm" onClick={() => navigate('/payments?action=collect')}>
-              <CreditCard className="h-4 w-4" />
-              {t('dashboard.quickActions.recordPayment')}
-            </Button>
+            <HelpTooltip guide={FEATURE_GUIDES.payments} placement="bottom">
+              <Button variant="secondary" size="sm" onClick={() => navigate('/payments?action=collect')}>
+                <CreditCard className="h-4 w-4" />
+                {t('dashboard.quickActions.recordPayment')}
+              </Button>
+            </HelpTooltip>
           )}
           {can('teachers.write') && (
-            <Button variant="outline" size="sm" onClick={() => navigate('/teachers?action=add')}>
-              <Users className="h-4 w-4" />
-              {t('dashboard.quickActions.addTeacher')}
-            </Button>
+            <HelpTooltip guide={FEATURE_GUIDES.teachers} placement="bottom">
+              <Button variant="outline" size="sm" onClick={() => navigate('/teachers?action=add')}>
+                <Users className="h-4 w-4" />
+                {t('dashboard.quickActions.addTeacher')}
+              </Button>
+            </HelpTooltip>
           )}
           {can('attendance.scan') && (
-            <Button variant="outline" size="sm" onClick={() => navigate('/attendance/scanner')}>
-              <QrCode className="h-4 w-4" />
-              {t('dashboard.quickActions.openScanner')}
-            </Button>
+            <HelpTooltip guide={FEATURE_GUIDES['qr-scanner']} placement="bottom">
+              <Button variant="outline" size="sm" onClick={() => navigate('/attendance/scanner')}>
+                <QrCode className="h-4 w-4" />
+                {t('dashboard.quickActions.openScanner')}
+              </Button>
+            </HelpTooltip>
           )}
         </div>
       </div>

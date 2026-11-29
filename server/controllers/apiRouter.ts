@@ -569,20 +569,43 @@ export function createApiRouter() {
     }
   });
 
+  const subjectSchema = z.object({
+    code: z.string().trim().min(2).max(16),
+    name: z.string().trim().min(2),
+    category: z.string().trim().min(2),
+    academicLevels: z.array(z.string()).default(['Class 9-10']),
+    courseIds: z.array(z.string()).default([]),
+    defaultSubjectFee: z.coerce.number().min(0).default(800),
+    status: z.enum(['Active', 'Inactive']).default('Active'),
+  });
+
   router.post('/subjects', requireAuth, requirePermission('academics.write'), async (req, res) => {
     const areq = req as AuthenticatedRequest;
     try {
-      const parsed = z.object({
-        code: z.string().min(2).max(12),
-        name: z.string().min(2),
-        category: z.string().min(2),
-        academicLevels: z.array(z.string()).default(['Class 9-10']),
-        courseIds: z.array(z.string()).default([]),
-        defaultSubjectFee: z.coerce.number().min(0).default(800),
-        status: z.enum(['Active', 'Inactive']).default('Active'),
-      }).parse(req.body);
+      const parsed = subjectSchema.parse(req.body);
       const subject = await mmsService.createSubject(areq.user!, parsed, areq.requestId);
       sendOk(areq, res, 'Subject created successfully', { subject }, 201);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.patch('/subjects/:id', requireAuth, requirePermission('academics.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = subjectSchema.partial().parse(req.body);
+      const subject = await mmsService.updateSubject(areq.user!, String(req.params.id), parsed, areq.requestId);
+      sendOk(areq, res, 'Subject updated successfully', { subject });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.delete('/subjects/:id', requireAuth, requirePermission('academics.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const result = await mmsService.deleteSubject(areq.user!, String(req.params.id), areq.requestId);
+      sendOk(areq, res, 'Subject deleted successfully', result);
     } catch (err) {
       handleError(areq, res, err);
     }

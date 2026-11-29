@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Compass,
   Globe,
   LogOut,
   Menu,
@@ -18,6 +19,9 @@ import { useAuth } from '../../contexts/AuthContext';
 import { apiRequest } from '../../services/api/apiClient';
 import type { DashboardSummary } from '../../types/mms';
 import { cn } from '../../lib/utils';
+import { FEATURE_GUIDES } from '../../lib/featureGuides';
+import { HelpTooltip } from '../ui/HelpTooltip';
+import { GuidedTour, TOUR_STORAGE_KEY } from '../onboarding/GuidedTour';
 
 export function AppShell() {
   const { t } = useTranslation();
@@ -39,6 +43,52 @@ export function AppShell() {
   const [searchQuery, setSearchQuery] = useState('');
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
+
+  // Auto-launch the animated onboarding walkthrough once on first load
+  useEffect(() => {
+    if (!user) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('notour') === '1') return;
+    if (params.get('tour') === '1') {
+      setTourOpen(true);
+      return;
+    }
+    try {
+      const seen = window.localStorage.getItem(TOUR_STORAGE_KEY);
+      if (!seen) {
+        const timer = window.setTimeout(() => setTourOpen(true), 450);
+        return () => window.clearTimeout(timer);
+      }
+    } catch {
+      // ignore storage errors in restricted contexts
+    }
+  }, [user]);
+
+  const handleCloseTour = (reason: 'completed' | 'skipped') => {
+    setTourOpen(false);
+    try {
+      window.localStorage.setItem(TOUR_STORAGE_KEY, reason);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handleReplayTour = () => {
+    setNotifOpen(false);
+    setProfileOpen(false);
+    setCollapsed(false);
+    setOpenGroups({
+      overview: true,
+      academic: true,
+      finance: true,
+      attendance: true,
+      communication: true,
+      analytics: true,
+      system: true,
+    });
+    setTourOpen(true);
+  };
 
   const { data: dashRes } = useQuery({
     queryKey: ['dashboard-summary-shell'],
@@ -134,7 +184,7 @@ export function AppShell() {
         {visibleGroups.map((group) => {
           const isOpen = openGroups[group.id] ?? true;
           return (
-            <div key={group.id}>
+            <div key={group.id} data-tour={`nav-group-${group.id}`}>
               {(!collapsed || isMobileDrawer) && (
                 <button
                   type="button"
@@ -156,36 +206,41 @@ export function AppShell() {
                   {group.items.map((item) => {
                     const Icon = item.icon;
                     return (
-                      <li key={item.id}>
-                        <NavLink
-                          to={item.path}
-                          end={item.path === '/'}
-                          onClick={() => setMobileOpen(false)}
-                          title={collapsed && !isMobileDrawer ? t(item.labelKey) : undefined}
-                          className={({ isActive }) =>
-                            cn(
-                              'flex items-center gap-3 rounded-[8px] px-2.5 py-2 text-[13.5px] font-medium transition-colors duration-150',
-                              collapsed && !isMobileDrawer && 'justify-center px-0',
-                              isActive
-                                ? 'bg-[#EEF2FF] text-[#4263EB] font-semibold'
-                                : 'text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#172033]'
-                            )
-                          }
+                      <li key={item.id} data-tour={`nav-item-${item.id}`}>
+                        <HelpTooltip
+                          guide={FEATURE_GUIDES[item.id]}
+                          placement="right"
+                          className="w-full"
                         >
-                          {({ isActive }) => (
-                            <>
-                              <Icon
-                                className={cn(
-                                  'h-[18px] w-[18px] shrink-0',
-                                  isActive ? 'text-[#4263EB]' : 'text-[#64748B]'
+                          <NavLink
+                            to={item.path}
+                            end={item.path === '/'}
+                            onClick={() => setMobileOpen(false)}
+                            className={({ isActive }) =>
+                              cn(
+                                'w-full flex items-center gap-3 rounded-[8px] px-2.5 py-2 text-[13.5px] font-medium transition-colors duration-150',
+                                collapsed && !isMobileDrawer && 'justify-center px-0',
+                                isActive
+                                  ? 'bg-[#EEF2FF] text-[#4263EB] font-semibold'
+                                  : 'text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#172033]'
+                              )
+                            }
+                          >
+                            {({ isActive }) => (
+                              <>
+                                <Icon
+                                  className={cn(
+                                    'h-[18px] w-[18px] shrink-0',
+                                    isActive ? 'text-[#4263EB]' : 'text-[#64748B]'
+                                  )}
+                                />
+                                {(!collapsed || isMobileDrawer) && (
+                                  <span className="truncate">{t(item.labelKey)}</span>
                                 )}
-                              />
-                              {(!collapsed || isMobileDrawer) && (
-                                <span className="truncate">{t(item.labelKey)}</span>
-                              )}
-                            </>
-                          )}
-                        </NavLink>
+                              </>
+                            )}
+                          </NavLink>
+                        </HelpTooltip>
                       </li>
                     );
                   })}
@@ -212,21 +267,23 @@ export function AppShell() {
           </div>
         )}
         {!isMobileDrawer && (
-          <button
-            type="button"
-            onClick={() => setCollapsed((c) => !c)}
-            aria-label={collapsed ? t('topbar.expandSidebar') : t('topbar.collapseSidebar')}
-            className="w-full h-9 rounded-[8px] flex items-center justify-center gap-2 text-[13px] font-medium text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#172033] border border-[#E7EBF2] cursor-pointer"
-          >
-            {collapsed ? (
-              <ChevronRight className="h-4 w-4" />
-            ) : (
-              <>
-                <ChevronLeft className="h-4 w-4" />
-                <span>{t('topbar.collapseSidebar')}</span>
-              </>
-            )}
-          </button>
+          <HelpTooltip guide={FEATURE_GUIDES['collapse-sidebar']} placement="right" className="w-full">
+            <button
+              type="button"
+              onClick={() => setCollapsed((c) => !c)}
+              aria-label={collapsed ? t('topbar.expandSidebar') : t('topbar.collapseSidebar')}
+              className="w-full h-9 rounded-[8px] flex items-center justify-center gap-2 text-[13px] font-medium text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#172033] border border-[#E7EBF2] cursor-pointer"
+            >
+              {collapsed ? (
+                <ChevronRight className="h-4 w-4" />
+              ) : (
+                <>
+                  <ChevronLeft className="h-4 w-4" />
+                  <span>{t('topbar.collapseSidebar')}</span>
+                </>
+              )}
+            </button>
+          </HelpTooltip>
         )}
       </div>
     </div>
@@ -287,70 +344,89 @@ export function AppShell() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0" data-tour="topbar-tools">
             {/* Global Search */}
-            <form onSubmit={handleGlobalSearch} className="hidden lg:block relative w-64 xl:w-72">
-              <Search className="h-4 w-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={t('topbar.searchPlaceholder')}
-                aria-label={t('topbar.searchPlaceholder')}
-                className="w-full h-9 pl-9 pr-3 text-[13px] bg-[#F8FAFC] border border-[#E7EBF2] rounded-[8px] text-[#172033] placeholder:text-[#94A3B8] focus:outline-none focus:bg-white focus:border-[#4263EB] focus:ring-2 focus:ring-[#4263EB]/20"
-              />
-            </form>
+            <HelpTooltip guide={FEATURE_GUIDES['global-search']} placement="bottom">
+              <form onSubmit={handleGlobalSearch} className="hidden lg:block relative w-60 xl:w-72">
+                <Search className="h-4 w-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={t('topbar.searchPlaceholder')}
+                  aria-label={t('topbar.searchPlaceholder')}
+                  className="w-full h-9 pl-9 pr-3 text-[13px] bg-[#F8FAFC] border border-[#E7EBF2] rounded-[8px] text-[#172033] placeholder:text-[#94A3B8] focus:outline-none focus:bg-white focus:border-[#4263EB] focus:ring-2 focus:ring-[#4263EB]/20"
+                />
+              </form>
+            </HelpTooltip>
+
+            {/* Replay Guided Tour Button */}
+            <HelpTooltip guide={FEATURE_GUIDES['replay-tour']} placement="bottom">
+              <button
+                type="button"
+                onClick={handleReplayTour}
+                aria-label={language === 'bn' ? 'টিউটোরিয়াল গাইড চালু করুন' : 'Start Guided Tour'}
+                className="h-9 px-2.5 rounded-[8px] border border-[#E7EBF2] bg-white hover:bg-[#EEF2FF] hover:border-[#C7D2FE] hover:text-[#4263EB] flex items-center gap-1.5 text-[12.5px] font-semibold text-[#64748B] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Compass className="h-4 w-4 shrink-0" />
+                <span className="hidden sm:inline">{language === 'bn' ? 'গাইড' : 'Tour'}</span>
+              </button>
+            </HelpTooltip>
 
             {/* Bilingual Language Switcher (EN | বাং) */}
-            <div
-              className="inline-flex items-center bg-[#F8FAFC] border border-[#E7EBF2] rounded-[8px] p-0.5"
-              role="group"
-              aria-label="Language switcher"
-            >
-              <button
-                type="button"
-                onClick={() => setLanguage('en')}
-                className={cn(
-                  'h-8 px-2.5 rounded-[6px] text-[12px] font-semibold transition-colors cursor-pointer whitespace-nowrap',
-                  language === 'en'
-                    ? 'bg-[#4263EB] text-white'
-                    : 'text-[#64748B] hover:text-[#172033]'
-                )}
+            <HelpTooltip guide={FEATURE_GUIDES['language-switcher']} placement="bottom">
+              <div
+                className="inline-flex items-center bg-[#F8FAFC] border border-[#E7EBF2] rounded-[8px] p-0.5"
+                role="group"
+                aria-label="Language switcher"
               >
-                EN
-              </button>
-              <button
-                type="button"
-                onClick={() => setLanguage('bn')}
-                className={cn(
-                  'h-8 px-2.5 rounded-[6px] text-[12px] font-semibold transition-colors cursor-pointer whitespace-nowrap',
-                  language === 'bn'
-                    ? 'bg-[#4263EB] text-white'
-                    : 'text-[#64748B] hover:text-[#172033]'
-                )}
-              >
-                বাংলা
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setLanguage('en')}
+                  className={cn(
+                    'h-8 px-2.5 rounded-[6px] text-[12px] font-semibold transition-colors cursor-pointer whitespace-nowrap',
+                    language === 'en'
+                      ? 'bg-[#4263EB] text-white'
+                      : 'text-[#64748B] hover:text-[#172033]'
+                  )}
+                >
+                  EN
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLanguage('bn')}
+                  className={cn(
+                    'h-8 px-2.5 rounded-[6px] text-[12px] font-semibold transition-colors cursor-pointer whitespace-nowrap',
+                    language === 'bn'
+                      ? 'bg-[#4263EB] text-white'
+                      : 'text-[#64748B] hover:text-[#172033]'
+                  )}
+                >
+                  বাংলা
+                </button>
+              </div>
+            </HelpTooltip>
 
             {/* Notification Bell */}
             <div className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  setNotifOpen((o) => !o);
-                  setProfileOpen(false);
-                }}
-                aria-label={t('topbar.notifications')}
-                className="relative h-9 w-9 rounded-[8px] border border-[#E7EBF2] bg-white hover:bg-[#F8FAFC] flex items-center justify-center text-[#64748B] hover:text-[#172033] cursor-pointer"
-              >
-                <Bell className="h-4 w-4" />
-                {totalNotifications > 0 && (
-                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#D94848] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
-                    {totalNotifications > 99 ? '99+' : totalNotifications}
-                  </span>
-                )}
-              </button>
+              <HelpTooltip guide={FEATURE_GUIDES.notifications} placement="bottom">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotifOpen((o) => !o);
+                    setProfileOpen(false);
+                  }}
+                  aria-label={t('topbar.notifications')}
+                  className="relative h-9 w-9 rounded-[8px] border border-[#E7EBF2] bg-white hover:bg-[#F8FAFC] flex items-center justify-center text-[#64748B] hover:text-[#172033] cursor-pointer"
+                >
+                  <Bell className="h-4 w-4" />
+                  {totalNotifications > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#D94848] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+                      {totalNotifications > 99 ? '99+' : totalNotifications}
+                    </span>
+                  )}
+                </button>
+              </HelpTooltip>
 
               {notifOpen && (
                 <div className="absolute right-0 mt-2 w-80 bg-white border border-[#E7EBF2] rounded-[12px] shadow-lg z-40 p-3">
@@ -393,23 +469,25 @@ export function AppShell() {
 
             {/* User Profile Menu */}
             <div className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  setProfileOpen((o) => !o);
-                  setNotifOpen(false);
-                }}
-                aria-label="User profile menu"
-                className="h-9 pl-1.5 pr-2.5 rounded-[8px] border border-[#E7EBF2] bg-white hover:bg-[#F8FAFC] flex items-center gap-2 cursor-pointer"
-              >
-                <span className="h-6 w-6 rounded-full bg-[#243B64] text-white text-[11px] font-semibold flex items-center justify-center">
-                  {user?.fullName.slice(0, 2).toUpperCase()}
-                </span>
-                <span className="hidden sm:inline text-[13px] font-medium text-[#172033] max-w-[120px] truncate">
-                  {user?.fullName}
-                </span>
-                <ChevronDown className="h-3.5 w-3.5 text-[#64748B]" />
-              </button>
+              <HelpTooltip guide={FEATURE_GUIDES['user-profile']} placement="bottom">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileOpen((o) => !o);
+                    setNotifOpen(false);
+                  }}
+                  aria-label="User profile menu"
+                  className="h-9 pl-1.5 pr-2.5 rounded-[8px] border border-[#E7EBF2] bg-white hover:bg-[#F8FAFC] flex items-center gap-2 cursor-pointer"
+                >
+                  <span className="h-6 w-6 rounded-full bg-[#243B64] text-white text-[11px] font-semibold flex items-center justify-center">
+                    {user?.fullName.slice(0, 2).toUpperCase()}
+                  </span>
+                  <span className="hidden sm:inline text-[13px] font-medium text-[#172033] max-w-[120px] truncate">
+                    {user?.fullName}
+                  </span>
+                  <ChevronDown className="h-3.5 w-3.5 text-[#64748B]" />
+                </button>
+              </HelpTooltip>
 
               {profileOpen && (
                 <div className="absolute right-0 mt-2 w-60 bg-white border border-[#E7EBF2] rounded-[12px] shadow-lg z-40 p-2">
@@ -483,6 +561,9 @@ export function AppShell() {
           <Outlet />
         </main>
       </div>
+
+      {/* First-Load Animated Platform Walkthrough */}
+      <GuidedTour open={tourOpen} onClose={handleCloseTour} />
     </div>
   );
 }

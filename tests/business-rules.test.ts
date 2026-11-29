@@ -21,6 +21,7 @@ import {
   TEACHER_STATUSES,
   cleanupDeletedBatchReferences,
   cleanupDeletedCourseReferences,
+  cleanupDeletedSubjectReferences,
   filterTeachers,
   isTeacherActive,
   syncBatchTeacherLinks,
@@ -1361,6 +1362,80 @@ test('Subject-Wise 66:33:1 Revenue Sharing: Per-subject enrollment, mixed teache
   assert.equal(legacySlices[0].teacherId, 'MIE-T001');
   assert.equal(legacySlices[0].teacherShare, 660);
 });
+
+test('Academic Helpers: Subject deletion unlinks students, teachers, courses, batches, and subject assignments safely', () => {
+  const students = [
+    { studentId: 'MIE-S001', subjectIds: ['SUB-001', 'SUB-002'] } as Student,
+    { studentId: 'MIE-S002', subjectIds: ['SUB-002'] } as Student,
+  ];
+  const teachers = [
+    { teacherId: 'MIE-T001', subjectIds: ['SUB-001', 'SUB-002'] } as Teacher,
+  ];
+  const courses = [
+    { courseId: 'CRS-001', subjectIds: ['SUB-001', 'SUB-002'] } as Course,
+  ];
+  const batches = [
+    {
+      batchId: 'BAT-001',
+      subjectIds: ['SUB-001', 'SUB-002'],
+      subjectConfigs: [
+        { subjectId: 'SUB-001', teacherId: 'MIE-T001', monthlyFee: 800 },
+        { subjectId: 'SUB-002', teacherId: 'MIE-T001', monthlyFee: 900 },
+      ],
+    } as Batch,
+  ];
+  const teacherAssignments: TeacherAssignment[] = [
+    {
+      assignmentId: 'TA-1',
+      teacherId: 'MIE-T001',
+      batchId: 'BAT-001',
+      subjectId: 'SUB-001',
+      revenueEligible: true,
+      teacherSharePercent: 66,
+      mentoriumSharePercent: 33,
+      charitySharePercent: 1,
+      effectiveDate: '2026-01-01',
+      status: 'Active',
+    },
+    {
+      assignmentId: 'TA-2',
+      teacherId: 'MIE-T001',
+      batchId: 'BAT-001',
+      subjectId: 'SUB-002',
+      revenueEligible: true,
+      teacherSharePercent: 66,
+      mentoriumSharePercent: 33,
+      charitySharePercent: 1,
+      effectiveDate: '2026-01-01',
+      status: 'Active',
+    },
+  ];
+
+  const summary = cleanupDeletedSubjectReferences({
+    subjectId: 'SUB-001',
+    students,
+    teachers,
+    courses,
+    batches,
+    teacherAssignments,
+  });
+
+  assert.equal(summary.affectedStudents, 1);
+  assert.equal(summary.affectedTeachers, 1);
+  assert.equal(summary.affectedCourses, 1);
+  assert.equal(summary.affectedBatches, 1);
+  assert.equal(summary.endedAssignments, 1);
+
+  assert.deepEqual(students[0].subjectIds, ['SUB-002']);
+  assert.deepEqual(students[1].subjectIds, ['SUB-002']);
+  assert.deepEqual(teachers[0].subjectIds, ['SUB-002']);
+  assert.deepEqual(courses[0].subjectIds, ['SUB-002']);
+  assert.deepEqual(batches[0].subjectIds, ['SUB-002']);
+  assert.deepEqual(batches[0].subjectConfigs?.map((c) => c.subjectId), ['SUB-002']);
+  assert.equal(teacherAssignments[0].status, 'Ended');
+  assert.equal(teacherAssignments[1].status, 'Active');
+});
+
 
 
 

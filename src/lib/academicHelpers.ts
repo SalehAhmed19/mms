@@ -272,6 +272,81 @@ export function cleanupDeletedCourseReferences(params: {
   return { affectedBatches, affectedTeachers };
 }
 
+/**
+ * Cleans up cross-entity references when a Subject is deleted while preserving
+ * historical financial records (payments, obligations, revenue allocations).
+ */
+export function cleanupDeletedSubjectReferences(params: {
+  subjectId: string;
+  students: Student[];
+  teachers: Teacher[];
+  courses: Course[];
+  batches: Batch[];
+  teacherAssignments: TeacherAssignment[];
+}): {
+  affectedStudents: number;
+  affectedTeachers: number;
+  affectedCourses: number;
+  affectedBatches: number;
+  endedAssignments: number;
+} {
+  const { subjectId, students, teachers, courses, batches, teacherAssignments } = params;
+  let affectedStudents = 0;
+  let affectedTeachers = 0;
+  let affectedCourses = 0;
+  let affectedBatches = 0;
+  let endedAssignments = 0;
+
+  for (const s of students) {
+    if (s.subjectIds?.includes(subjectId)) {
+      s.subjectIds = removeId(s.subjectIds, subjectId);
+      affectedStudents += 1;
+    }
+  }
+
+  for (const t of teachers) {
+    if (t.subjectIds?.includes(subjectId)) {
+      t.subjectIds = removeId(t.subjectIds, subjectId);
+      affectedTeachers += 1;
+    }
+  }
+
+  for (const c of courses) {
+    if (c.subjectIds?.includes(subjectId)) {
+      c.subjectIds = removeId(c.subjectIds, subjectId);
+      affectedCourses += 1;
+    }
+  }
+
+  for (const b of batches) {
+    let touched = false;
+    if (b.subjectIds?.includes(subjectId)) {
+      b.subjectIds = removeId(b.subjectIds, subjectId);
+      touched = true;
+    }
+    if (b.subjectConfigs?.some((cfg) => cfg.subjectId === subjectId)) {
+      b.subjectConfigs = b.subjectConfigs.filter((cfg) => cfg.subjectId !== subjectId);
+      touched = true;
+    }
+    if (touched) affectedBatches += 1;
+  }
+
+  for (const ta of teacherAssignments) {
+    if (ta.subjectId === subjectId && ta.status === 'Active') {
+      ta.status = 'Ended';
+      endedAssignments += 1;
+    }
+  }
+
+  return {
+    affectedStudents,
+    affectedTeachers,
+    affectedCourses,
+    affectedBatches,
+    endedAssignments,
+  };
+}
+
 export const TEACHER_STATUSES = ['Active', 'Inactive', 'Suspended', 'Resigned', 'Archived'] as const;
 export const STAFF_STATUSES = ['Active', 'Inactive', 'Suspended', 'Resigned'] as const;
 
