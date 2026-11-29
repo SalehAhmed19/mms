@@ -53,6 +53,7 @@ import { clearDemoRecordsInPlace } from '../src/lib/productionReset';
 import {
   allocatePaymentAcrossSubjects,
   calculateSubjectFeeBreakdown,
+  resolveEnrollmentFeePolicy,
   resolveStudentMonthlyGrossFee,
   summarizeTeacherSubjectEarnings,
 } from '../src/lib/subjectRevenue';
@@ -1490,6 +1491,131 @@ test('Subject Catalog Helpers: Class-wise code generation, class resolution, and
       { code: 'ENG-C8', className: 'Class 8', alreadyExists: true },
     ]
   );
+});
+
+test('Enrollment Fee Policy: Complete Batch fixed fee vs Subject-Wise (1-2 strict per-subject sum, 3+ custom fee unlocked)', () => {
+  const subjects: Pick<Subject, 'subjectId' | 'code' | 'name' | 'defaultSubjectFee'>[] = [
+    { subjectId: 'SUB-PHY', code: 'PHY-C10', name: 'Physics', defaultSubjectFee: 750 },
+    { subjectId: 'SUB-CHM', code: 'CHM-C10', name: 'Chemistry', defaultSubjectFee: 750 },
+    { subjectId: 'SUB-MTH', code: 'MATH-C10', name: 'Mathematics', defaultSubjectFee: 750 },
+    { subjectId: 'SUB-BIO', code: 'BIO-C10', name: 'Biology', defaultSubjectFee: 750 },
+  ];
+
+  const class10Batch: Pick<
+    Batch,
+    'batchId' | 'feeType' | 'monthlyFee' | 'subjectIds' | 'subjectConfigs' | 'revenueSharingEnabled' | 'revenueTeacherId'
+  > = {
+    batchId: 'BAT-C10-SCI',
+    feeType: 'BATCH_BASED',
+    monthlyFee: 2500,
+    subjectIds: ['SUB-PHY', 'SUB-CHM', 'SUB-MTH', 'SUB-BIO'],
+    subjectConfigs: [
+      { subjectId: 'SUB-PHY', monthlyFee: 750, teacherId: 'MIE-T001' },
+      { subjectId: 'SUB-CHM', monthlyFee: 750, teacherId: 'MIE-T002' },
+      { subjectId: 'SUB-MTH', monthlyFee: 750, teacherId: 'MIE-T003' },
+      { subjectId: 'SUB-BIO', monthlyFee: 750, teacherId: 'MIE-T004' },
+    ],
+    revenueSharingEnabled: true,
+  };
+
+  // 1. COMPLETE_BATCH always uses batch.monthlyFee (৳2,500) across all 4 subjects, ignoring custom fee input
+  const complete = resolveEnrollmentFeePolicy({
+    enrollmentMode: 'COMPLETE_BATCH',
+    selectedSubjectIds: ['SUB-PHY'],
+    customFeeAmount: 1800,
+    batch: class10Batch,
+    subjects,
+  });
+  assert.equal(complete.enrollmentMode, 'COMPLETE_BATCH');
+  assert.equal(complete.grossMonthlyFee, 2500);
+  assert.equal(complete.batchFee, 2500);
+  assert.equal(complete.customFeeAllowed, false);
+  assert.equal(complete.monthlyFeeOverrideToStore, undefined);
+  assert.deepEqual(complete.effectiveSubjectIds, ['SUB-PHY', 'SUB-CHM', 'SUB-MTH', 'SUB-BIO']);
+
+  // 2. SUBJECT_WISE (1 subject): strictly ৳750 even if customFeeAmount is passed
+  const oneSub = resolveEnrollmentFeePolicy({
+    enrollmentMode: 'SUBJECT_WISE',
+    selectedSubjectIds: ['SUB-PHY'],
+    customFeeAmount: 500,
+    batch: class10Batch,
+    subjects,
+  });
+  assert.equal(oneSub.grossMonthlyFee, 750);
+  assert.equal(oneSub.subjectSum, 750);
+  assert.equal(oneSub.customFeeAllowed, false);
+  assert.equal(oneSub.monthlyFeeOverrideToStore, undefined);
+  assert.deepEqual(oneSub.effectiveSubjectIds, ['SUB-PHY']);
+
+  // 3. SUBJECT_WISE (2 subjects): strictly ৳750 + ৳750 = ৳1,500 even if customFeeAmount is passed
+  const twoSubs = resolveEnrollmentFeePolicy({
+    enrollmentMode: 'SUBJECT_WISE',
+    selectedSubjectIds: ['SUB-PHY', 'SUB-CHM'],
+    customFeeAmount: 1200,
+    batch: class10Batch,
+    subjects,
+  });
+  assert.equal(twoSubs.grossMonthlyFee, 1500);
+  assert.equal(twoSubs.subjectSum, 1500);
+  assert.equal(twoSubs.customFeeAllowed, false);
+  assert.equal(twoSubs.monthlyFeeOverrideToStore, undefined);
+
+  // 4. SUBJECT_WISE (3 subjects) without custom fee -> unlocked, defaults to ৳2,250 sum
+  const threeDefault = resolveEnrollmentFeePolicy({
+    enrollmentMode: 'SUBJECT_WISE',
+    selectedSubjectIds: ['SUB-PHY', 'SUB-CHM', 'SUB-MTH'],
+    batch: class10Batch,
+    subjects,
+  });
+  assert.equal(threeDefault.customFeeAllowed, true);
+  assert.equal(threeDefault.grossMonthlyFee, 2250);
+  assert.equal(threeDefault.subjectSum, 2250);
+  assert.equal(threeDefault.monthlyFeeOverrideToStore, undefined);
+
+  // 5. SUBJECT_WISE (3 subjects) WITH custom fee ৳2,000 -> applied & proportionally split across 3 subjects
+  const threeCustom = resolveEnrollmentFeePolicy({
+    enrollmentMode: 'SUBJECT_WISE',
+    selectedSubjectIds: ['SUB-PHY', 'SUB-CHM', 'SUB-MTH'],
+    customFeeAmount: 2000,
+    batch: class10Batch,
+    subjects,
+  });
+  assert.equal(threeCustom.customFeeAllowed, true);
+  assert.equal(threeCustom.grossMonthlyFee, 2000);
+  assert.equal(threeCustom.subjectSum, 2250);
+  assert.equal(threeCustom.monthlyFeeOverrideToStore, 2000);
+
+  // Verify resolveStudentMonthlyGrossFee respects enrollmentMode & proportional split reconciles to ৳2,000
+  const grossComplete = resolveStudentMonthlyGrossFee({
+    enrollmentMode: 'COMPLETE_BATCH',
+    studentSubjectIds: complete.effectiveSubjectIds,
+    monthlyFeeOverride: complete.monthlyFeeOverrideToStore,
+    batch: class10Batch,
+    subjects,
+  });
+  assert.equal(grossComplete.grossFee, 2500);
+  assert.equal(grossComplete.source, 'BATCH_FEE');
+
+  const grossCustom3 = resolveStudentMonthlyGrossFee({
+    enrollmentMode: 'SUBJECT_WISE',
+    studentSubjectIds: threeCustom.effectiveSubjectIds,
+    monthlyFeeOverride: threeCustom.monthlyFeeOverrideToStore,
+    batch: class10Batch,
+    subjects,
+  });
+  assert.equal(grossCustom3.grossFee, 2000);
+  assert.equal(grossCustom3.source, 'OVERRIDE');
+
+  const breakdown = calculateSubjectFeeBreakdown({
+    takenSubjects: grossCustom3.takenSubjects,
+    grossOverride: grossCustom3.grossFee,
+    discountType: 'NONE',
+    discountValue: 0,
+    waiverAmount: 0,
+  });
+  assert.equal(breakdown.items.length, 3);
+  const sumAllocated = Math.round(breakdown.items.reduce((acc, i) => acc + i.allocatedNet, 0) * 100) / 100;
+  assert.equal(sumAllocated, 2000);
 });
 
 

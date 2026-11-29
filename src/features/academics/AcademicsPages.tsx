@@ -11,6 +11,7 @@ import type {
   BatchSubjectConfig,
   Course,
   Enrollment,
+  EnrollmentMode,
   FeeType,
   Student,
   Subject,
@@ -31,7 +32,7 @@ import {
 } from '../../components/ui/primitives';
 import { formatBdt } from '../../lib/utils';
 import { getDhakaDateString } from '../../lib/businessRules';
-import { resolveBatchSubjects } from '../../lib/subjectRevenue';
+import { resolveBatchSubjects, resolveEnrollmentFeePolicy } from '../../lib/subjectRevenue';
 import { FEATURE_GUIDES } from '../../lib/featureGuides';
 import { HelpTooltip } from '../../components/ui/HelpTooltip';
 import {
@@ -42,6 +43,7 @@ import {
   suggestSubjectCategory,
 } from '../../lib/subjectCatalogHelpers';
 import { BulkSubjectsModal } from './BulkSubjectsModal';
+import { BulkEnrollmentModal } from './BulkEnrollmentModal';
 
 interface AcademicsPayload {
   courses: Course[];
@@ -1833,9 +1835,20 @@ export function EnrollmentsPage() {
   const { can, notify } = useAuth();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
+  const [bulkOpen, setBulkOpen] = useState(false);
+
+  // Filters
+  const [searchQuery, setSearchQuery] = useState('');
+  const [batchFilter, setBatchFilter] = useState('ALL');
+  const [modeFilter, setModeFilter] = useState<'ALL' | EnrollmentMode>('ALL');
+
+  // Single enroll / transfer modal state
   const [studentId, setStudentId] = useState('');
   const [batchId, setBatchId] = useState('');
   const [transferFromBatchId, setTransferFromBatchId] = useState('');
+  const [singleMode, setSingleMode] = useState<EnrollmentMode>('COMPLETE_BATCH');
+  const [singleSubjectIds, setSingleSubjectIds] = useState<string[]>([]);
+  const [singleCustomFee, setSingleCustomFee] = useState('');
 
   const canRead = can('academics.read');
   const canWrite = can('academics.write');
@@ -1846,6 +1859,45 @@ export function EnrollmentsPage() {
     enabled: canRead,
   });
 
+  const invalidateAll = () => {
+    queryClient.invalidateQueries({ queryKey: ['academics'] });
+    queryClient.invalidateQueries({ queryKey: ['students'] });
+    queryClient.invalidateQueries({ queryKey: ['students-min'] });
+    queryClient.invalidateQueries({ queryKey: ['finance-overview'] });
+    queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+  };
+
+  const batches = academicsQuery.data?.batches || [];
+  const subjects = academicsQuery.data?.subjects || [];
+  const students = studentsQuery.data || [];
+  const enrollments = academicsQuery.data?.enrollments || [];
+
+  const selectedBatchForSingle = useMemo(
+    () => batches.find((b) => b.batchId === batchId),
+    [batches, batchId]
+  );
+
+  const singleBatchSubjects = useMemo(
+    () => (selectedBatchForSingle ? resolveBatchSubjects({ batch: selectedBatchForSingle, subjects }) : []),
+    [selectedBatchForSingle, subjects]
+  );
+
+  const singleParsedCustomFee =
+    singleCustomFee.trim() !== '' && Number.isFinite(Number(singleCustomFee))
+      ? Number(singleCustomFee)
+      : undefined;
+
+  const singlePolicy = useMemo(() => {
+    if (!selectedBatchForSingle) return null;
+    return resolveEnrollmentFeePolicy({
+      enrollmentMode: singleMode,
+      selectedSubjectIds: singleSubjectIds,
+      customFeeAmount: singleParsedCustomFee,
+      batch: selectedBatchForSingle,
+      subjects,
+    });
+  }, [selectedBatchForSingle, singleMode, singleSubjectIds, singleParsedCustomFee, subjects]);
+
   const mutation = useMutation({
     mutationFn: () =>
       apiRequest('/enrollments', {
@@ -1854,96 +1906,310 @@ export function EnrollmentsPage() {
           studentId,
           batchId,
           transferFromBatchId: transferFromBatchId || undefined,
+          enrollmentMode: singleMode,
+          subjectIds: singleMode === 'SUBJECT_WISE' ? singleSubjectIds : undefined,
+          customFeeAmount:
+            singleMode === 'SUBJECT_WISE' && singleSubjectIds.length >= 3
+              ? singleParsedCustomFee ?? null
+              : null,
         },
       }),
     onSuccess: (res) => {
       notify({ variant: 'success', title: res.message });
-      queryClient.invalidateQueries({ queryKey: ['academics'] });
-      queryClient.invalidateQueries({ queryKey: ['students'] });
+      invalidateAll();
       setOpen(false);
+      setStudentId('');
+      setBatchId('');
+      setTransferFromBatchId('');
+      setSingleMode('COMPLETE_BATCH');
+      setSingleSubjectIds([]);
+      setSingleCustomFee('');
     },
     onError: (err: Error) => notify({ variant: 'error', title: 'Enrollment failed', description: err.message }),
   });
 
-  if (!canRead) return <AccessRestrictedPanel />;
+  const batchMap = useMemo(() => new Map(batches.map((b) => [b.batchId, b])), [batches]);
+  const studentMap = useMemo(() => new Map(students.map((s) => [s.studentId, s])), [students]);
+  const subjectMap = useMemo(() => new Map(subjects.map((s) => [s.subjectId, s])), [subjects]);
 
-  const enrollments = academicsQuery.data?.enrollments || [];
-  const batchMap = new Map((academicsQuery.data?.batches || []).map((b) => [b.batchId, b.name]));
-  const studentMap = new Map((studentsQuery.data || []).map((s) => [s.studentId, s.fullName]));
+  const filteredEnrollments = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return enrollments.filter((enr) => {
+      if (batchFilter !== 'ALL' && enr.batchId !== batchFilter) return false;
+      const effectiveMode: EnrollmentMode = enr.enrollmentMode || 'COMPLETE_BATCH';
+      if (modeFilter !== 'ALL' && effectiveMode !== modeFilter) return false;
+      if (q) {
+        const stName = studentMap.get(enr.studentId)?.fullName || '';
+        const bName = batchMap.get(enr.batchId)?.name || '';
+        const hit =
+          enr.enrollmentId.toLowerCase().includes(q) ||
+          enr.studentId.toLowerCase().includes(q) ||
+          stName.toLowerCase().includes(q) ||
+          bName.toLowerCase().includes(q);
+        if (!hit) return false;
+      }
+      return true;
+    });
+  }, [enrollments, batchFilter, modeFilter, searchQuery, studentMap, batchMap]);
+
+  if (!canRead) return <AccessRestrictedPanel />;
 
   return (
     <div>
       <PageHeader
         title="Batch Enrollments & Transfers"
-        description="Assign students to multiple batches or perform auditable batch transfers."
+        description="Enroll multiple students at once or transfer individuals under Complete Batch pricing or Subject-Wise pricing (1–2 strict per-subject, 3+ custom fee)."
         actions={
           canWrite && (
-            <Button size="sm" onClick={() => setOpen(true)}>
-              <ArrowRightLeft className="h-4 w-4" />
-              Enroll / Transfer Student
-            </Button>
+            <>
+              <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
+                <ArrowRightLeft className="h-4 w-4" />
+                Single / Transfer
+              </Button>
+              <HelpTooltip guide={FEATURE_GUIDES['action-bulk-enroll']} placement="bottom">
+                <Button size="sm" onClick={() => setBulkOpen(true)}>
+                  <Users className="h-4 w-4" />
+                  Bulk Enroll Students
+                </Button>
+              </HelpTooltip>
+            </>
           )
         }
       />
+
+      {/* Filter Bar */}
+      {enrollments.length > 0 && (
+        <Card className="p-4 mb-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="relative">
+              <Search className="h-4 w-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                aria-label="Search enrollments"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search student ID, name, or batch..."
+                className={`${inputClass} pl-9`}
+              />
+            </div>
+            <select
+              aria-label="Filter enrollments by batch"
+              value={batchFilter}
+              onChange={(e) => setBatchFilter(e.target.value)}
+              className={selectClass}
+            >
+              <option value="ALL">All Batches ({enrollments.length})</option>
+              {batches.map((b) => (
+                <option key={b.batchId} value={b.batchId}>
+                  {b.name} ({b.className})
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter enrollments by fee mode"
+              value={modeFilter}
+              onChange={(e) => setModeFilter(e.target.value as 'ALL' | EnrollmentMode)}
+              className={selectClass}
+            >
+              <option value="ALL">All Fee Modes</option>
+              <option value="COMPLETE_BATCH">Complete Batch</option>
+              <option value="SUBJECT_WISE">Subject-Wise</option>
+            </select>
+          </div>
+        </Card>
+      )}
 
       <Card className="overflow-hidden">
         {academicsQuery.isLoading ? (
           <LoadingSkeleton rows={5} />
         ) : enrollments.length === 0 ? (
-          <EmptyState title="No enrollments recorded" />
+          <EmptyState
+            title="No enrollments recorded"
+            description="Enroll multiple students into a batch at once using Complete Batch or Subject-Wise pricing."
+            action={
+              canWrite && (
+                <Button size="sm" onClick={() => setBulkOpen(true)}>
+                  <Users className="h-4 w-4" />
+                  Bulk Enroll Students
+                </Button>
+              )
+            }
+          />
+        ) : filteredEnrollments.length === 0 ? (
+          <EmptyState
+            title="No enrollments match your filter"
+            action={
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setSearchQuery('');
+                  setBatchFilter('ALL');
+                  setModeFilter('ALL');
+                }}
+              >
+                Clear Filters
+              </Button>
+            }
+          />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-[13px]">
               <thead>
                 <tr className="bg-[#F8FAFC] border-b border-[#E7EBF2] text-[12px] uppercase text-[#64748B]">
-                  <th className="px-4 py-3">Enrollment ID</th>
                   <th className="px-4 py-3">Student</th>
                   <th className="px-4 py-3">Batch</th>
+                  <th className="px-4 py-3">Fee Policy &amp; Subjects</th>
+                  <th className="px-4 py-3 text-right">Monthly Fee</th>
                   <th className="px-4 py-3">Enrolled Date</th>
                   <th className="px-4 py-3">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E7EBF2]">
-                {enrollments.map((enr) => (
-                  <tr key={enr.enrollmentId} className="hover:bg-[#F8FAFC]">
-                    <td className="px-4 py-3 font-mono text-[12px] text-[#64748B]">{enr.enrollmentId}</td>
-                    <td className="px-4 py-3">
-                      <span className="font-mono font-semibold text-[#4263EB] mr-2">{enr.studentId}</span>
-                      <span className="font-medium text-[#172033]">{studentMap.get(enr.studentId) || ''}</span>
-                    </td>
-                    <td className="px-4 py-3 font-medium text-[#172033]">
-                      {batchMap.get(enr.batchId) || enr.batchId}
-                    </td>
-                    <td className="px-4 py-3">{enr.enrolledAt}</td>
-                    <td className="px-4 py-3"><StatusBadge status={enr.status} /></td>
-                  </tr>
-                ))}
+                {filteredEnrollments.map((enr) => {
+                  const st = studentMap.get(enr.studentId);
+                  const batch = batchMap.get(enr.batchId);
+                  const mode: EnrollmentMode = enr.enrollmentMode || 'COMPLETE_BATCH';
+                  const subNames = (enr.subjectIds || [])
+                    .map((sid) => subjectMap.get(sid)?.name || sid)
+                    .filter(Boolean);
+                  const displayFee =
+                    enr.monthlyFee !== undefined
+                      ? enr.monthlyFee
+                      : batch?.monthlyFee;
+
+                  return (
+                    <tr key={enr.enrollmentId} className="hover:bg-[#F8FAFC]">
+                      <td className="px-4 py-3">
+                        <Link
+                          to={`/students/${enr.studentId}`}
+                          className="font-mono font-semibold text-[#4263EB] hover:underline mr-2"
+                        >
+                          {enr.studentId}
+                        </Link>
+                        <span className="font-medium text-[#172033]">{st?.fullName || ''}</span>
+                        {st?.currentClass && (
+                          <div className="text-[11px] text-[#64748B]">{st.currentClass}</div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="font-medium text-[#172033]">{batch?.name || enr.batchId}</div>
+                        {enr.transferredFromBatchId && (
+                          <div className="text-[11px] text-[#64748B]">
+                            Transferred from {batchMap.get(enr.transferredFromBatchId)?.name || enr.transferredFromBatchId}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        {mode === 'SUBJECT_WISE' ? (
+                          <div>
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] bg-[#EEF2FF] text-[#4263EB] text-[11px] font-semibold">
+                              Subject-Wise ({subNames.length} subject{subNames.length === 1 ? '' : 's'})
+                            </span>
+                            {subNames.length > 0 && (
+                              <div className="text-[11px] text-[#64748B] mt-0.5 max-w-[260px] truncate">
+                                {subNames.join(', ')}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] bg-[#EAF8F1] text-[#15966A] text-[11px] font-semibold">
+                            Complete Batch
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums">
+                        {displayFee !== undefined ? (
+                          <div>
+                            <span className="font-semibold text-[#172033]">{formatBdt(displayFee)}/mo</span>
+                            {enr.customFeeAmount !== undefined && (
+                              <div className="text-[10px] font-semibold text-[#4263EB]">Custom 3+ Package</div>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-[#94A3B8]">—</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap">{enr.enrolledAt}</td>
+                      <td className="px-4 py-3"><StatusBadge status={enr.status} /></td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         )}
       </Card>
 
-      <Modal open={open} onClose={() => setOpen(false)} title="Assign or Transfer Batch">
+      {/* Bulk Multi-Student Enrollment Modal */}
+      <BulkEnrollmentModal
+        open={bulkOpen}
+        onClose={() => setBulkOpen(false)}
+        batches={batches}
+        subjects={subjects}
+        students={students}
+        enrollments={enrollments}
+        onSuccess={(message) => {
+          notify({ variant: 'success', title: message });
+          invalidateAll();
+        }}
+        onError={(message) => {
+          notify({ variant: 'error', title: 'Bulk enrollment failed', description: message });
+        }}
+      />
+
+      {/* Single Enroll or Transfer Modal */}
+      <Modal
+        open={open}
+        onClose={() => setOpen(false)}
+        title="Assign or Transfer Batch"
+        description="Assign a single student or transfer between batches using Complete Batch or Subject-Wise pricing."
+        size="lg"
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button
+              size="sm"
+              disabled={!studentId || !batchId || (singleMode === 'SUBJECT_WISE' && singleSubjectIds.length === 0)}
+              onClick={() => mutation.mutate()}
+              loading={mutation.isPending}
+            >
+              Save Enrollment
+            </Button>
+          </div>
+        }
+      >
         <div className="space-y-4">
-          <Field label="Student" required>
-            <select value={studentId} onChange={(e) => setStudentId(e.target.value)} className={selectClass}>
-              <option value="">Select student</option>
-              {(studentsQuery.data || []).map((s) => (
-                <option key={s.studentId} value={s.studentId}>
-                  {s.studentId} — {s.fullName}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Target Batch" required>
-            <select value={batchId} onChange={(e) => setBatchId(e.target.value)} className={selectClass}>
-              <option value="">Select target batch</option>
-              {(academicsQuery.data?.batches || []).map((b) => (
-                <option key={b.batchId} value={b.batchId}>{b.name}</option>
-              ))}
-            </select>
-          </Field>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Field label="Student" required>
+              <select value={studentId} onChange={(e) => setStudentId(e.target.value)} className={selectClass}>
+                <option value="">Select student</option>
+                {students.map((s) => (
+                  <option key={s.studentId} value={s.studentId}>
+                    {s.studentId} — {s.fullName} ({s.currentClass})
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Target Batch" required>
+              <select
+                value={batchId}
+                onChange={(e) => {
+                  setBatchId(e.target.value);
+                  setSingleSubjectIds([]);
+                  setSingleCustomFee('');
+                }}
+                className={selectClass}
+              >
+                <option value="">Select target batch</option>
+                {batches.map((b) => (
+                  <option key={b.batchId} value={b.batchId}>
+                    {b.name} — Batch Fee {formatBdt(b.monthlyFee)}/mo
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+
           <Field
             label="Transfer From Batch (Optional)"
             helperText="Leave blank to add an additional batch enrollment."
@@ -1954,15 +2220,109 @@ export function EnrollmentsPage() {
               className={selectClass}
             >
               <option value="">None (New Enrollment)</option>
-              {(academicsQuery.data?.batches || []).map((b) => (
+              {batches.map((b) => (
                 <option key={b.batchId} value={b.batchId}>{b.name}</option>
               ))}
             </select>
           </Field>
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button onClick={() => mutation.mutate()} loading={mutation.isPending}>Save Enrollment</Button>
-          </div>
+
+          {selectedBatchForSingle && (
+            <div className="p-3.5 rounded-[10px] bg-[#F8FAFC] border border-[#E7EBF2] space-y-3">
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSingleMode('COMPLETE_BATCH');
+                    setSingleCustomFee('');
+                  }}
+                  className={`px-3 py-2 rounded-[8px] border text-[12px] font-semibold text-left cursor-pointer ${
+                    singleMode === 'COMPLETE_BATCH'
+                      ? 'bg-white border-[#4263EB] text-[#4263EB]'
+                      : 'bg-transparent border-[#E7EBF2] text-[#64748B]'
+                  }`}
+                >
+                  Complete Batch ({formatBdt(selectedBatchForSingle.monthlyFee)}/mo)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSingleMode('SUBJECT_WISE')}
+                  className={`px-3 py-2 rounded-[8px] border text-[12px] font-semibold text-left cursor-pointer ${
+                    singleMode === 'SUBJECT_WISE'
+                      ? 'bg-white border-[#4263EB] text-[#4263EB]'
+                      : 'bg-transparent border-[#E7EBF2] text-[#64748B]'
+                  }`}
+                >
+                  Subject-Wise (1–2 strict · 3+ custom)
+                </button>
+              </div>
+
+              {singleMode === 'SUBJECT_WISE' && (
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {singleBatchSubjects.map((sub) => {
+                      const checked = singleSubjectIds.includes(sub.subjectId);
+                      return (
+                        <label
+                          key={sub.subjectId}
+                          className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-[8px] border text-[12px] cursor-pointer ${
+                            checked ? 'bg-white border-[#4263EB] text-[#172033]' : 'bg-white/60 border-[#E7EBF2] text-[#64748B]'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setSingleSubjectIds((prev) => {
+                                  const next = checked
+                                    ? prev.filter((id) => id !== sub.subjectId)
+                                    : [...prev, sub.subjectId];
+                                  if (next.length < 3) setSingleCustomFee('');
+                                  return next;
+                                })
+                              }
+                            />
+                            <span className="font-medium">{sub.subjectName}</span>
+                          </span>
+                          <span className="font-semibold tabular-nums">{formatBdt(sub.monthlyFee)}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+
+                  {singlePolicy && singleSubjectIds.length > 0 && (
+                    <div className="p-2.5 rounded-[8px] bg-white border border-[#E7EBF2] space-y-2 text-[12px]">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-[#243B64]">{singlePolicy.feeRuleLabel}</span>
+                        <span className="font-bold text-[#15966A] tabular-nums">
+                          {formatBdt(singlePolicy.grossMonthlyFee)}/mo
+                        </span>
+                      </div>
+                      {singlePolicy.customFeeAllowed ? (
+                        <Field
+                          label="Custom Fee for 3+ Subjects (Optional)"
+                          helperText={`Leave blank for subject sum (${formatBdt(singlePolicy.subjectSum)}/mo)`}
+                        >
+                          <input
+                            type="number"
+                            min={0}
+                            value={singleCustomFee}
+                            onChange={(e) => setSingleCustomFee(e.target.value)}
+                            className={inputClass}
+                            placeholder={`Auto sum (${singlePolicy.subjectSum})`}
+                          />
+                        </Field>
+                      ) : (
+                        <p className="text-[11px] text-[#64748B]">
+                          1–2 subjects follow strict per-subject fees. Select 3+ subjects to unlock a custom fee.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </Modal>
     </div>

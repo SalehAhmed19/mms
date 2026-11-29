@@ -1,6 +1,7 @@
 import type {
   Batch,
   BatchSubjectConfig,
+  EnrollmentMode,
   RevenueAllocation,
   Student,
   Subject,
@@ -172,15 +173,121 @@ export function resolveStudentBatchSubjects(params: {
   return direct;
 }
 
+export interface EnrollmentFeePolicyResult {
+  enrollmentMode: EnrollmentMode;
+  effectiveSubjectIds: string[];
+  takenSubjects: ResolvedBatchSubject[];
+  subjectSum: number;
+  batchFee: number;
+  customFeeAllowed: boolean;
+  grossMonthlyFee: number;
+  monthlyFeeOverrideToStore: number | undefined;
+  feeRuleLabel: string;
+}
+
+/**
+ * Authoritative coaching-center enrollment fee policy:
+ * 1. COMPLETE_BATCH: student enrolls in all subjects of the batch and pays the batch's official monthly fee.
+ * 2. SUBJECT_WISE (1 or 2 subjects): strictly pays the sum of the selected per-subject fees
+ *    (e.g., 1 subject = ৳750; 2 subjects = ৳750 + ৳750 = ৳1,500). Custom fee override is NOT allowed.
+ * 3. SUBJECT_WISE (3 or more subjects): defaults to sum of selected per-subject fees, AND unlocks
+ *    optional custom fee setting (`customFeeAmount`) by the admin.
+ */
+export function resolveEnrollmentFeePolicy(params: {
+  enrollmentMode: EnrollmentMode;
+  selectedSubjectIds?: string[];
+  customFeeAmount?: number | null;
+  batch: Pick<Batch, 'batchId' | 'monthlyFee' | 'subjectIds' | 'subjectConfigs'>;
+  subjects: Pick<Subject, 'subjectId' | 'code' | 'name' | 'defaultSubjectFee'>[];
+  teacherAssignments?: Pick<TeacherAssignment, 'batchId' | 'subjectId' | 'teacherId' | 'status'>[];
+}): EnrollmentFeePolicyResult {
+  const {
+    enrollmentMode,
+    selectedSubjectIds = [],
+    customFeeAmount,
+    batch,
+    subjects,
+    teacherAssignments = [],
+  } = params;
+
+  const allBatchSubjects = resolveBatchSubjects({ batch, subjects, teacherAssignments });
+  const batchFee = Math.max(0, Math.round(batch.monthlyFee || 0));
+
+  if (enrollmentMode === 'COMPLETE_BATCH') {
+    const subjectSum = Math.round(allBatchSubjects.reduce((s, item) => s + Math.max(0, item.monthlyFee), 0));
+    const grossMonthlyFee = batchFee > 0 ? batchFee : subjectSum;
+    return {
+      enrollmentMode: 'COMPLETE_BATCH',
+      effectiveSubjectIds: allBatchSubjects.map((s) => s.subjectId),
+      takenSubjects: allBatchSubjects,
+      subjectSum,
+      batchFee,
+      customFeeAllowed: false,
+      grossMonthlyFee,
+      monthlyFeeOverrideToStore: undefined,
+      feeRuleLabel: 'Complete Batch Fee',
+    };
+  }
+
+  // SUBJECT_WISE
+  const uniqueSelected = Array.from(new Set(selectedSubjectIds.filter(Boolean)));
+  const takenSubjects =
+    uniqueSelected.length > 0
+      ? resolveStudentBatchSubjects({
+          studentSubjectIds: uniqueSelected,
+          batch,
+          subjects,
+          teacherAssignments,
+        })
+      : [];
+
+  const subjectSum = Math.round(takenSubjects.reduce((s, item) => s + Math.max(0, item.monthlyFee), 0));
+  const customFeeAllowed = takenSubjects.length >= 3;
+  const hasValidCustomFee =
+    customFeeAllowed &&
+    customFeeAmount !== undefined &&
+    customFeeAmount !== null &&
+    Number.isFinite(customFeeAmount) &&
+    customFeeAmount >= 0;
+
+  const grossMonthlyFee = hasValidCustomFee ? Math.round(customFeeAmount!) : subjectSum;
+  const monthlyFeeOverrideToStore = hasValidCustomFee ? Math.round(customFeeAmount!) : undefined;
+
+  let feeRuleLabel = 'Per-Subject Fee';
+  if (takenSubjects.length === 1) {
+    feeRuleLabel = 'Strict Per-Subject (1 subject)';
+  } else if (takenSubjects.length === 2) {
+    feeRuleLabel = 'Strict Per-Subject (2 subjects)';
+  } else if (takenSubjects.length >= 3) {
+    feeRuleLabel = hasValidCustomFee
+      ? `Custom Package (${takenSubjects.length} subjects)`
+      : `Per-Subject Sum (${takenSubjects.length} subjects)`;
+  }
+
+  return {
+    enrollmentMode: 'SUBJECT_WISE',
+    effectiveSubjectIds: takenSubjects.map((s) => s.subjectId),
+    takenSubjects,
+    subjectSum,
+    batchFee,
+    customFeeAllowed,
+    grossMonthlyFee,
+    monthlyFeeOverrideToStore,
+    feeRuleLabel,
+  };
+}
+
 /**
  * Determines the gross monthly fee for a student in a batch:
- * 1. Explicit `monthlyFeeOverride` wins if provided.
- * 2. If the student takes a subset of the batch's subjects (e.g. 1 or 2 out of 3), or the batch
- *    uses PER_SUBJECT billing, or batch.monthlyFee is 0, sums the student's taken subject fees.
- * 3. Otherwise falls back to `batch.monthlyFee` (or default 1500 if no batch).
+ * 1. Explicit `monthlyFeeOverride` wins if provided (e.g., custom fee for 3+ subjects or manual override).
+ * 2. If `enrollmentMode === 'COMPLETE_BATCH'`, uses `batch.monthlyFee` (falling back to subject sum if 0).
+ * 3. If `enrollmentMode === 'SUBJECT_WISE'` (or student takes a subset of batch subjects, or batch is PER_SUBJECT),
+ *    sums the student's taken subject fees.
+ * 4. Otherwise falls back to `batch.monthlyFee` (or default 1500 if no batch).
  */
 export function resolveStudentMonthlyGrossFee(params: {
   monthlyFeeOverride?: number;
+  enrollmentMode?: EnrollmentMode;
   studentSubjectIds: string[];
   batch?: Pick<Batch, 'batchId' | 'feeType' | 'monthlyFee' | 'subjectIds' | 'subjectConfigs'>;
   subjects: Pick<Subject, 'subjectId' | 'code' | 'name' | 'defaultSubjectFee'>[];
@@ -190,7 +297,14 @@ export function resolveStudentMonthlyGrossFee(params: {
   source: 'OVERRIDE' | 'SUBJECT_SUM' | 'BATCH_FEE' | 'DEFAULT';
   takenSubjects: ResolvedBatchSubject[];
 } {
-  const { monthlyFeeOverride, studentSubjectIds, batch, subjects, teacherAssignments = [] } = params;
+  const {
+    monthlyFeeOverride,
+    enrollmentMode,
+    studentSubjectIds,
+    batch,
+    subjects,
+    teacherAssignments = [],
+  } = params;
 
   const takenSubjects = batch
     ? resolveStudentBatchSubjects({ studentSubjectIds, batch, subjects, teacherAssignments })
@@ -203,13 +317,26 @@ export function resolveStudentMonthlyGrossFee(params: {
   if (batch) {
     const allBatchSubjects = resolveBatchSubjects({ batch, subjects, teacherAssignments });
     const subjectSum = Math.round(takenSubjects.reduce((sum, s) => sum + Math.max(0, s.monthlyFee), 0));
+
+    if (enrollmentMode === 'COMPLETE_BATCH') {
+      if (batch.monthlyFee > 0) {
+        return { grossFee: Math.round(batch.monthlyFee), source: 'BATCH_FEE', takenSubjects: allBatchSubjects };
+      }
+      if (subjectSum > 0) {
+        return { grossFee: subjectSum, source: 'SUBJECT_SUM', takenSubjects: allBatchSubjects };
+      }
+    }
+
     const isPartialSubjectEnrollment =
       allBatchSubjects.length > 0 && takenSubjects.length > 0 && takenSubjects.length < allBatchSubjects.length;
 
     if (
       takenSubjects.length > 0 &&
       subjectSum > 0 &&
-      (batch.feeType === 'PER_SUBJECT' || isPartialSubjectEnrollment || batch.monthlyFee <= 0)
+      (enrollmentMode === 'SUBJECT_WISE' ||
+        batch.feeType === 'PER_SUBJECT' ||
+        isPartialSubjectEnrollment ||
+        batch.monthlyFee <= 0)
     ) {
       return { grossFee: subjectSum, source: 'SUBJECT_SUM', takenSubjects };
     }

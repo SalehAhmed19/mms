@@ -86,6 +86,7 @@ export type PublicUser = Omit<UserRecord, 'passwordHash' | 'passwordSalt'> & {
 };
 
 export type StudentStatus = 'Active' | 'Inactive' | 'Suspended' | 'Completed' | 'Withdrawn';
+export type EnrollmentMode = 'COMPLETE_BATCH' | 'SUBJECT_WISE';
 
 export interface Student {
   internalId: string;
@@ -113,6 +114,7 @@ export interface Student {
   admissionDate: string;
   status: StudentStatus;
   feeStructureId?: string;
+  enrollmentMode?: EnrollmentMode;
   monthlyFeeOverride?: number;
   discountType?: 'NONE' | 'FIXED' | 'PERCENTAGE';
   discountValue?: number;
@@ -256,6 +258,10 @@ export interface Enrollment {
   studentId: string;
   batchId: string;
   sessionId: string;
+  enrollmentMode?: EnrollmentMode;
+  subjectIds?: string[];
+  monthlyFee?: number;
+  customFeeAmount?: number;
   enrolledAt: string;
   removedAt?: string;
   transferredFromBatchId?: string;

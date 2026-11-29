@@ -561,6 +561,7 @@ export function StudentDetailsPage() {
         const primaryBatch = batches[0];
         const catalogSubjects = academicsQuery.data?.subjects || subjects;
         const resolvedFee = resolveStudentMonthlyGrossFee({
+          enrollmentMode: student.enrollmentMode,
           monthlyFeeOverride: student.monthlyFeeOverride,
           studentSubjectIds: student.subjectIds,
           batch: primaryBatch,
@@ -601,7 +602,15 @@ export function StudentDetailsPage() {
                           <StatusBadge status={b.visibility === 'PRIVATE' ? 'Private' : b.status} />
                         </div>
                         <div className="text-[12px] text-[#64748B] mt-1">
-                          {b.category} · {b.schedule} · {formatBdt(b.monthlyFee)}/mo
+                          {b.category} · {b.schedule} · Batch Fee {formatBdt(b.monthlyFee)}/mo
+                        </div>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11.5px]">
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-[5px] font-medium bg-[#EEF2FF] text-[#3550C4] border border-[#C7D2FE]">
+                            {student.enrollmentMode === 'SUBJECT_WISE' ? 'Subject-Wise Plan' : 'Complete Batch Plan'}
+                          </span>
+                          <span className="text-[#243B64] font-semibold tabular-nums">
+                            Effective Gross: {formatBdt(resolvedFee.grossFee)}/mo
+                          </span>
                         </div>
                       </div>
                     ))}
@@ -978,6 +987,7 @@ export function StudentDetailsPage() {
           const parsedOverride =
             editOverride.trim() !== '' && Number.isFinite(Number(editOverride)) ? Number(editOverride) : undefined;
           const resolved = resolveStudentMonthlyGrossFee({
+            enrollmentMode: student.enrollmentMode,
             monthlyFeeOverride: parsedOverride,
             studentSubjectIds: editSubjectIds,
             batch: primaryBatch,

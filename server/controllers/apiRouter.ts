@@ -311,6 +311,7 @@ export function createApiRouter() {
     emergencyContact: z.string().optional(),
     admissionDate: z.string().min(8),
     status: z.enum(['Active', 'Inactive', 'Suspended', 'Completed', 'Withdrawn']).default('Active'),
+    enrollmentMode: z.enum(['COMPLETE_BATCH', 'SUBJECT_WISE']).optional(),
     monthlyFeeOverride: z.coerce.number().min(0).optional(),
     discountType: z.enum(['NONE', 'FIXED', 'PERCENTAGE']).default('NONE'),
     discountValue: z.coerce.number().min(0).default(0),
@@ -760,16 +761,50 @@ export function createApiRouter() {
     }
   });
 
+  const enrollmentEntrySchema = z.object({
+    studentId: z.string().min(1),
+    enrollmentMode: z.enum(['COMPLETE_BATCH', 'SUBJECT_WISE']).default('COMPLETE_BATCH'),
+    subjectIds: z.array(z.string()).optional(),
+    customFeeAmount: z.union([z.coerce.number().min(0), z.null()]).optional(),
+  });
+
   router.post('/enrollments', requireAuth, requirePermission('academics.write'), async (req, res) => {
     const areq = req as AuthenticatedRequest;
     try {
-      const parsed = z.object({
-        studentId: z.string().min(1),
-        batchId: z.string().min(1),
-        transferFromBatchId: z.string().optional(),
-      }).parse(req.body);
+      const parsed = enrollmentEntrySchema
+        .extend({
+          batchId: z.string().min(1),
+          transferFromBatchId: z.string().optional(),
+        })
+        .parse(req.body);
       const enrollment = await mmsService.assignStudentToBatch(areq.user!, parsed, areq.requestId);
       sendOk(areq, res, 'Student batch enrollment updated', { enrollment }, 201);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/enrollments/bulk', requireAuth, requirePermission('academics.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z
+        .object({
+          batchId: z.string().min(1),
+          entries: z.array(enrollmentEntrySchema).min(1).max(100),
+        })
+        .parse(req.body);
+      const result = await mmsService.bulkEnrollStudents(areq.user!, parsed, areq.requestId);
+      const skippedText =
+        result.skippedStudentIds.length > 0
+          ? ` (${result.skippedStudentIds.length} already enrolled skipped)`
+          : '';
+      sendOk(
+        areq,
+        res,
+        `${result.enrolled.length} student${result.enrolled.length === 1 ? '' : 's'} enrolled successfully${skippedText}`,
+        result,
+        201
+      );
     } catch (err) {
       handleError(areq, res, err);
     }

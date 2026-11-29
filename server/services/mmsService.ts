@@ -13,6 +13,7 @@ import type {
   DashboardSummary,
   DiscountRecord,
   Enrollment,
+  EnrollmentMode,
   FeeObligation,
   FeeStructure,
   FineExemption,
@@ -50,6 +51,7 @@ import {
 import {
   allocatePaymentAcrossSubjects,
   normalizeBatchSubjectConfigs,
+  resolveEnrollmentFeePolicy,
   resolveStudentMonthlyGrossFee,
 } from '../../src/lib/subjectRevenue';
 import {
@@ -1321,7 +1323,14 @@ export const mmsService = {
 
   async assignStudentToBatch(
     actor: PublicUser,
-    input: { studentId: string; batchId: string; transferFromBatchId?: string },
+    input: {
+      studentId: string;
+      batchId: string;
+      transferFromBatchId?: string;
+      enrollmentMode?: EnrollmentMode;
+      subjectIds?: string[];
+      customFeeAmount?: number | null;
+    },
     requestId: string
   ) {
     return mmsRepository.withWriteLock((db) => {
@@ -1331,6 +1340,20 @@ export const mmsService = {
       if (batch.visibility === 'PRIVATE' && !canAccessPrivateBatch(actor.role)) {
         throw appError('Private batch access denied.', 'ACCESS_DENIED', 403);
       }
+
+      const mode: EnrollmentMode = input.enrollmentMode || 'COMPLETE_BATCH';
+      if (mode === 'SUBJECT_WISE' && (!input.subjectIds || input.subjectIds.length === 0)) {
+        throw appError('Select at least 1 subject for subject-wise enrollment.', 'VALIDATION_ERROR', 400);
+      }
+
+      const policy = resolveEnrollmentFeePolicy({
+        enrollmentMode: mode,
+        selectedSubjectIds: input.subjectIds,
+        customFeeAmount: input.customFeeAmount,
+        batch,
+        subjects: db.subjects,
+        teacherAssignments: db.teacherAssignments,
+      });
 
       if (input.transferFromBatchId) {
         student.batchIds = student.batchIds.filter((id) => id !== input.transferFromBatchId);
@@ -1346,18 +1369,148 @@ export const mmsService = {
       if (!student.batchIds.includes(batch.batchId)) {
         student.batchIds.push(batch.batchId);
       }
+
+      student.enrollmentMode = policy.enrollmentMode;
+      student.subjectIds = policy.effectiveSubjectIds;
+      student.monthlyFeeOverride = policy.monthlyFeeOverrideToStore;
+      student.updatedAt = new Date().toISOString();
+
+      // End any previous active enrollment for this exact same student+batch so the latest policy wins cleanly
+      const existingSameBatch = db.enrollments.find(
+        (e) => e.studentId === student.studentId && e.batchId === batch.batchId && e.status === 'Active'
+      );
+      if (existingSameBatch) {
+        existingSameBatch.status = 'Transferred';
+        existingSameBatch.removedAt = getDhakaDateString();
+      }
+
       const enrollment: Enrollment = {
         enrollmentId: `ENR-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
         studentId: student.studentId,
         batchId: batch.batchId,
         sessionId: batch.sessionId,
+        enrollmentMode: policy.enrollmentMode,
+        subjectIds: policy.effectiveSubjectIds,
+        monthlyFee: policy.grossMonthlyFee,
+        customFeeAmount: policy.monthlyFeeOverrideToStore,
         enrolledAt: getDhakaDateString(),
         transferredFromBatchId: input.transferFromBatchId,
         status: 'Active',
       };
       db.enrollments.unshift(enrollment);
-      addAudit(db, actor, 'ENROLLMENT_UPDATED', 'Enrollment', enrollment.enrollmentId, requestId, undefined, enrollment);
+      addAudit(db, actor, 'ENROLLMENT_UPDATED', 'Enrollment', enrollment.enrollmentId, requestId, undefined, {
+        ...enrollment,
+        feeRuleLabel: policy.feeRuleLabel,
+      });
       return enrollment;
+    });
+  },
+
+  async bulkEnrollStudents(
+    actor: PublicUser,
+    input: {
+      batchId: string;
+      entries: Array<{
+        studentId: string;
+        enrollmentMode: EnrollmentMode;
+        subjectIds?: string[];
+        customFeeAmount?: number | null;
+      }>;
+    },
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      const batch = db.batches.find((b) => b.batchId === input.batchId);
+      if (!batch) throw appError('Target batch not found.', 'RECORD_NOT_FOUND', 404);
+      if (batch.visibility === 'PRIVATE' && !canAccessPrivateBatch(actor.role)) {
+        throw appError('Private batch access denied.', 'ACCESS_DENIED', 403);
+      }
+
+      const enrolled: Enrollment[] = [];
+      const skippedStudentIds: string[] = [];
+      const seenStudentIds = new Set<string>();
+      const today = getDhakaDateString();
+      const nowIso = new Date().toISOString();
+
+      for (const entry of input.entries) {
+        if (!entry.studentId || seenStudentIds.has(entry.studentId)) continue;
+        seenStudentIds.add(entry.studentId);
+
+        const student = db.students.find((s) => s.studentId === entry.studentId);
+        if (!student) {
+          skippedStudentIds.push(entry.studentId);
+          continue;
+        }
+
+        const alreadyActive =
+          student.batchIds.includes(batch.batchId) &&
+          db.enrollments.some(
+            (e) => e.studentId === student.studentId && e.batchId === batch.batchId && e.status === 'Active'
+          );
+        if (alreadyActive) {
+          skippedStudentIds.push(student.studentId);
+          continue;
+        }
+
+        const mode: EnrollmentMode = entry.enrollmentMode || 'COMPLETE_BATCH';
+        if (mode === 'SUBJECT_WISE' && (!entry.subjectIds || entry.subjectIds.length === 0)) {
+          throw appError(
+            `Select at least 1 subject for subject-wise enrollment (${student.studentId}).`,
+            'VALIDATION_ERROR',
+            400
+          );
+        }
+
+        const policy = resolveEnrollmentFeePolicy({
+          enrollmentMode: mode,
+          selectedSubjectIds: entry.subjectIds,
+          customFeeAmount: entry.customFeeAmount,
+          batch,
+          subjects: db.subjects,
+          teacherAssignments: db.teacherAssignments,
+        });
+
+        if (!student.batchIds.includes(batch.batchId)) {
+          student.batchIds.push(batch.batchId);
+        }
+        student.enrollmentMode = policy.enrollmentMode;
+        student.subjectIds = policy.effectiveSubjectIds;
+        student.monthlyFeeOverride = policy.monthlyFeeOverrideToStore;
+        student.updatedAt = nowIso;
+
+        const enrollment: Enrollment = {
+          enrollmentId: `ENR-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+          studentId: student.studentId,
+          batchId: batch.batchId,
+          sessionId: batch.sessionId,
+          enrollmentMode: policy.enrollmentMode,
+          subjectIds: policy.effectiveSubjectIds,
+          monthlyFee: policy.grossMonthlyFee,
+          customFeeAmount: policy.monthlyFeeOverrideToStore,
+          enrolledAt: today,
+          status: 'Active',
+        };
+        db.enrollments.unshift(enrollment);
+        enrolled.push(enrollment);
+      }
+
+      if (enrolled.length === 0) {
+        throw appError(
+          'All selected students are already actively enrolled in this batch.',
+          'DUPLICATE_RECORD',
+          409
+        );
+      }
+
+      addAudit(db, actor, 'ENROLLMENTS_BULK_CREATED', 'Enrollment', batch.batchId, requestId, undefined, {
+        batchId: batch.batchId,
+        batchName: batch.name,
+        enrolledCount: enrolled.length,
+        skippedStudentIds,
+        studentIds: enrolled.map((e) => e.studentId),
+      });
+
+      return { enrolled, skippedStudentIds };
     });
   },
 
@@ -1604,6 +1757,7 @@ export const mmsService = {
         const primaryBatch = db.batches.find((b) => student.batchIds.includes(b.batchId));
         const { grossFee: originalFee } = resolveStudentMonthlyGrossFee({
           monthlyFeeOverride: student.monthlyFeeOverride,
+          enrollmentMode: student.enrollmentMode,
           studentSubjectIds: student.subjectIds,
           batch: primaryBatch,
           subjects: db.subjects,

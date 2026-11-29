@@ -578,6 +578,18 @@ export const FEATURE_GUIDES: Record<string, BilingualGuide> = {
       how: 'ক্লিক করে ক্যাটালগ থেকে সাবজেক্ট যোগ করুন, টিচার নির্ধারণ করুন ও Save করুন।',
     },
   },
+  'action-bulk-enroll': {
+    en: {
+      title: 'Bulk Enroll Multiple Students',
+      what: 'Enroll multiple students into a batch at once using Complete Batch Fee or Subject-Wise pricing (1–2 subjects strict per-subject sum, 3+ subjects custom fee allowed).',
+      how: 'Choose a batch, pick Complete Batch or Subject-Wise, check multiple students, review the monthly fee, and enroll in one click.',
+    },
+    bn: {
+      title: 'একাধিক স্টুডেন্ট একসাথে ব্যাচে এনরোল',
+      what: 'কমপ্লিট ব্যাচ ফি অথবা সাবজেক্ট-ওয়াইজ পলিসিতে (১–২ সাবজেক্টে ফিক্সড সাবজেক্ট ফি, ৩+ সাবজেক্টে কাস্টম ফি) একাধিক স্টুডেন্টকে একসাথে ভর্তি করুন।',
+      how: 'ব্যাচ নির্বাচন করুন, Complete Batch বা Subject-Wise বেছে নিন, একাধিক স্টুডেন্টে টিক দিয়ে এক ক্লিকে এনরোল করুন।',
+    },
+  },
 };
 
 /**
