@@ -4,7 +4,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Plus, QrCode, Wallet, Users, Briefcase, Receipt, Download, Eye, Search, Pencil } from 'lucide-react';
+import { Plus, QrCode, Wallet, Users, Briefcase, Receipt, Download, Eye, Search, Pencil, GripVertical } from 'lucide-react';
+import { useDragReorder } from '../../hooks/useDragReorder';
 import { apiRequest } from '../../services/api/apiClient';
 import { useAuth } from '../../contexts/AuthContext';
 import type { Batch, Course, PaymentMethod, StaffMember, StaffStatus, Teacher, TeacherSalaryRecord, TeacherStatus } from '../../types/mms';
@@ -247,7 +248,39 @@ export function TeachersStaffPage({ defaultTab = 'teachers' }: { defaultTab?: 't
     onError: (err: Error) => notify({ variant: 'error', title: 'Salary error', description: err.message }),
   });
 
-  if (!canRead) return <AccessRestrictedPanel />;
+  const reorderTeachersMutation = useMutation({
+    mutationFn: async (orderedIds: string[]) =>
+      apiRequest<{ renumberedCount: number; regeneratedQrCount: number }>('/teachers/reorder', {
+        method: 'POST',
+        body: { orderedIds },
+      }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message });
+      queryClient.invalidateQueries({ queryKey: ['teachers-staff'] });
+      queryClient.invalidateQueries({ queryKey: ['teachers-min'] });
+      queryClient.invalidateQueries({ queryKey: ['academics'] });
+      queryClient.invalidateQueries({ queryKey: ['finance-overview'] });
+      queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['teacher-detail'] });
+    },
+    onError: (err: Error) => notify({ variant: 'error', title: 'Reorder failed', description: err.message }),
+  });
+
+  const reorderStaffMutation = useMutation({
+    mutationFn: async (orderedIds: string[]) =>
+      apiRequest<{ renumberedCount: number; regeneratedQrCount: number }>('/staff/reorder', {
+        method: 'POST',
+        body: { orderedIds },
+      }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message });
+      queryClient.invalidateQueries({ queryKey: ['teachers-staff'] });
+      queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    },
+    onError: (err: Error) => notify({ variant: 'error', title: 'Reorder failed', description: err.message }),
+  });
 
   const teachers = query.data?.teachers || [];
   const filteredTeachers = filterTeachers(teachers, {
@@ -256,6 +289,23 @@ export function TeachersStaffPage({ defaultTab = 'teachers' }: { defaultTab?: 't
     compensationCategory: compFilter,
   });
   const staff = query.data?.staff || [];
+
+  const teacherDrag = useDragReorder<TeacherRow>({
+    items: filteredTeachers,
+    getId: (t) => t.teacherId,
+    enabled: canWriteTeachers && !reorderTeachersMutation.isPending,
+    onCommit: (orderedIds) => reorderTeachersMutation.mutate(orderedIds),
+  });
+
+  const staffDrag = useDragReorder<StaffRow>({
+    items: staff,
+    getId: (s) => s.staffId,
+    enabled: canWriteStaff && !reorderStaffMutation.isPending,
+    onCommit: (orderedIds) => reorderStaffMutation.mutate(orderedIds),
+  });
+
+  if (!canRead) return <AccessRestrictedPanel />;
+
   const salaries = query.data?.salaries || [];
   const compCategory = teacherForm.watch('compensationCategory');
 
@@ -367,9 +417,21 @@ export function TeachersStaffPage({ defaultTab = 'teachers' }: { defaultTab?: 't
               />
             ) : (
               <div className="overflow-x-auto">
+                {canWriteTeachers && teacherDrag.orderedItems.length > 1 && (
+                  <div className="px-4 py-2 bg-[#F8FAFC] border-b border-[#E7EBF2] flex items-center justify-between gap-2 text-[12px] text-[#64748B]">
+                    <span className="inline-flex items-center gap-1.5">
+                      <GripVertical className="h-3.5 w-3.5 text-[#94A3B8]" />
+                      Drag rows to change teacher serial — Teacher IDs (MIE-T001…) and QR codes update automatically.
+                    </span>
+                    {reorderTeachersMutation.isPending && (
+                      <span className="text-[#4263EB] font-semibold">Updating IDs &amp; QR…</span>
+                    )}
+                  </div>
+                )}
                 <table className="w-full text-left border-collapse text-[13px]">
                   <thead>
                     <tr className="bg-[#F8FAFC] border-b border-[#E7EBF2] text-[12px] uppercase text-[#64748B]">
+                      {canWriteTeachers && <th className="w-9 pl-3 pr-1 py-3" aria-label="Drag handle" />}
                       <th className="px-4 py-3">Teacher ID</th>
                       <th className="px-4 py-3">Name & Specialization</th>
                       <th className="px-4 py-3">Compensation Model</th>
@@ -379,24 +441,43 @@ export function TeachersStaffPage({ defaultTab = 'teachers' }: { defaultTab?: 't
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E7EBF2]">
-                    {filteredTeachers.map((tc) => (
-                      <tr key={tc.teacherId} className="hover:bg-[#F8FAFC]">
-                        <td className="px-4 py-3.5 font-mono font-semibold text-[#4263EB]">
-                          <Link to={`/teachers/${tc.teacherId}`} className="hover:underline">
-                            {tc.teacherId}
-                          </Link>
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <Link
-                            to={`/teachers/${tc.teacherId}`}
-                            className="font-semibold text-[#172033] hover:text-[#4263EB] transition-colors"
-                          >
-                            {tc.fullName}
-                          </Link>
-                          <div className="text-[12px] text-[#64748B]">
-                            {tc.specialization} · {tc.phone}
-                          </div>
-                        </td>
+                    {teacherDrag.orderedItems.map((tc) => {
+                      const isDragging = teacherDrag.isDragging(tc.teacherId);
+                      const isOver = teacherDrag.isDragOver(tc.teacherId);
+                      return (
+                        <tr
+                          key={tc.teacherId}
+                          data-teacher-id={tc.teacherId}
+                          {...teacherDrag.getDragProps(tc.teacherId)}
+                          className={`transition-colors ${
+                            isDragging
+                              ? 'opacity-45 bg-[#EEF2FF]/60'
+                              : isOver
+                                ? 'bg-[#EEF2FF]/80 shadow-[inset_0_2px_0_0_#4263EB]'
+                                : 'hover:bg-[#F8FAFC]'
+                          }`}
+                        >
+                          {canWriteTeachers && (
+                            <td className="w-9 pl-3 pr-1 py-3.5 align-middle text-[#94A3B8] hover:text-[#4263EB] cursor-grab active:cursor-grabbing">
+                              <GripVertical className="h-4 w-4" aria-label={`Drag to reorder ${tc.fullName}`} />
+                            </td>
+                          )}
+                          <td className="px-4 py-3.5 font-mono font-semibold text-[#4263EB] whitespace-nowrap">
+                            <Link to={`/teachers/${tc.teacherId}`} className="hover:underline">
+                              {tc.teacherId}
+                            </Link>
+                          </td>
+                          <td className="px-4 py-3.5">
+                            <Link
+                              to={`/teachers/${tc.teacherId}`}
+                              className="font-semibold text-[#172033] hover:text-[#4263EB] transition-colors"
+                            >
+                              {tc.fullName}
+                            </Link>
+                            <div className="text-[12px] text-[#64748B]">
+                              {tc.specialization} · {tc.phone}
+                            </div>
+                          </td>
                         <td className="px-4 py-3.5">
                           {tc.compensationCategory === 'REVENUE_SHARING' ? (
                             <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[#EEF2FF] text-[#4263EB]">
@@ -499,7 +580,8 @@ export function TeachersStaffPage({ defaultTab = 'teachers' }: { defaultTab?: 't
                           </div>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -579,22 +661,49 @@ export function TeachersStaffPage({ defaultTab = 'teachers' }: { defaultTab?: 't
             <EmptyState title="No staff members registered" />
           ) : (
             <div className="overflow-x-auto">
+              {canWriteStaff && staffDrag.orderedItems.length > 1 && (
+                <div className="px-4 py-2 bg-[#F8FAFC] border-b border-[#E7EBF2] flex items-center justify-between gap-2 text-[12px] text-[#64748B]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <GripVertical className="h-3.5 w-3.5 text-[#94A3B8]" />
+                    Drag rows to change staff serial — Staff IDs (MIE-ST001…) and QR codes update automatically.
+                  </span>
+                </div>
+              )}
               <table className="w-full text-left border-collapse text-[13px]">
                 <thead>
                   <tr className="bg-[#F8FAFC] border-b border-[#E7EBF2] text-[12px] uppercase text-[#64748B]">
+                    {canWriteStaff && <th className="w-9 pl-3 pr-1 py-3" aria-label="Drag handle" />}
                     <th className="px-4 py-3">Staff ID</th>
                     <th className="px-4 py-3">Full Name</th>
                     <th className="px-4 py-3">Designation</th>
                     <th className="px-4 py-3">Phone</th>
                     <th className="px-4 py-3 text-right">Monthly Salary</th>
-                      <th className="px-4 py-3">Status</th>
-                      <th className="px-4 py-3">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E7EBF2]">
-                    {staff.map((st) => (
-                      <tr key={st.staffId} className="hover:bg-[#F8FAFC]">
-                        <td className="px-4 py-3.5 font-mono font-semibold text-[#4263EB]">{st.staffId}</td>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E7EBF2]">
+                  {staffDrag.orderedItems.map((st) => {
+                    const isDragging = staffDrag.isDragging(st.staffId);
+                    const isOver = staffDrag.isDragOver(st.staffId);
+                    return (
+                      <tr
+                        key={st.staffId}
+                        {...staffDrag.getDragProps(st.staffId)}
+                        className={`transition-colors ${
+                          isDragging
+                            ? 'opacity-45 bg-[#EEF2FF]/60'
+                            : isOver
+                              ? 'bg-[#EEF2FF]/80 shadow-[inset_0_2px_0_0_#4263EB]'
+                              : 'hover:bg-[#F8FAFC]'
+                        }`}
+                      >
+                        {canWriteStaff && (
+                          <td className="w-9 pl-3 pr-1 py-3.5 align-middle text-[#94A3B8] hover:text-[#4263EB] cursor-grab active:cursor-grabbing">
+                            <GripVertical className="h-4 w-4" aria-label={`Drag to reorder ${st.fullName}`} />
+                          </td>
+                        )}
+                        <td className="px-4 py-3.5 font-mono font-semibold text-[#4263EB] whitespace-nowrap">{st.staffId}</td>
                         <td className="px-4 py-3.5 font-semibold text-[#172033]">{st.fullName}</td>
                         <td className="px-4 py-3.5 text-[#64748B]">{st.designation}</td>
                         <td className="px-4 py-3.5 tabular-nums">{st.phone}</td>
@@ -644,7 +753,8 @@ export function TeachersStaffPage({ defaultTab = 'teachers' }: { defaultTab?: 't
                           </div>
                         </td>
                       </tr>
-                    ))}
+                    );
+                  })}
                   </tbody>
               </table>
             </div>

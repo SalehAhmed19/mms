@@ -58,7 +58,12 @@ import {
   resolveStudentMonthlyGrossFee,
   summarizeTeacherSubjectEarnings,
 } from '../src/lib/subjectRevenue';
-import type { AttendanceSession, Batch, Course, Enrollment, RevenueAllocation, Student, Subject, Teacher, TeacherAssignment } from '../src/types/mms';
+import {
+  applyStudentReorderAndRenumberInPlace,
+  applyTeacherReorderAndRenumberInPlace,
+  reorderSubsetById,
+} from '../src/lib/reorderHelpers';
+import type { AttendanceSession, Batch, Course, Enrollment, QRToken, RevenueAllocation, Student, Subject, Teacher, TeacherAssignment } from '../src/types/mms';
 
 test('ID Generation: MIE-S001, MIE-T001, MIE-ST001 formats sequentially', () => {
   assert.equal(formatInstitutionalId('STUDENT', 1), 'MIE-S001');
@@ -1688,6 +1693,431 @@ test('Batch Package Pricing: Subject-wise sum vs discounted full-batch package f
   });
   assert.equal(emptyBatch.subjectWiseTotal, 0);
   assert.equal(emptyBatch.hasPackageDiscount, false);
+});
+
+test('Drag-and-Drop Reorder: Student serial change renumbers IDs collision-free, cascades all FKs, and auto-regenerates QR codes', () => {
+  const makeStudent = (internalId: string, studentId: string, fullName: string, qrTokenId: string): Student => ({
+    internalId,
+    studentId,
+    fullName,
+    dateOfBirth: '2010-01-01',
+    presentAddress: 'Dhaka',
+    institution: 'Demo School',
+    academicLevel: 'Secondary',
+    currentClass: 'Class 10',
+    sessionId: 'SES-2026',
+    academicGroup: 'Science',
+    courseIds: ['CRS-001'],
+    subjectIds: ['SUB-PHY'],
+    batchIds: ['BAT-001'],
+    guardianName: 'Guardian',
+    guardianRelationship: 'Father',
+    guardianPhone: '01700000001',
+    guardianWhatsapp: '01700000001',
+    admissionDate: '2026-01-01',
+    status: 'Active',
+    discountType: 'NONE',
+    discountValue: 0,
+    waiverAmount: 0,
+    qrTokenId,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  });
+
+  const makeQr = (qrTokenId: string, personId: string, tokenValue: string): QRToken => ({
+    qrTokenId,
+    personId,
+    personType: 'STUDENT',
+    tokenValue,
+    status: 'Active',
+    issuedAt: '2026-01-01T00:00:00.000Z',
+    issuedBy: 'USR-1',
+  });
+
+  const db = {
+    students: [
+      makeStudent('stu-1', 'MIE-S001', 'Arafat', 'QRT-OLD-1'),
+      makeStudent('stu-2', 'MIE-S002', 'Tasnim', 'QRT-OLD-2'),
+      makeStudent('stu-3', 'MIE-S003', 'Nusrat', 'QRT-OLD-3'),
+    ],
+    enrollments: [
+      { enrollmentId: 'ENR-1', studentId: 'MIE-S001', batchId: 'BAT-001', sessionId: 'SES-2026', enrolledAt: '2026-01-01', status: 'Active' as const },
+      { enrollmentId: 'ENR-3', studentId: 'MIE-S003', batchId: 'BAT-001', sessionId: 'SES-2026', enrolledAt: '2026-01-01', status: 'Active' as const },
+    ],
+    feeStructures: [
+      { feeStructureId: 'FS-1', name: 'Custom S003', feeType: 'CUSTOM' as const, scope: 'STUDENT' as const, targetId: 'MIE-S003', amount: 1800, status: 'Active' as const, createdAt: '2026-01-01T00:00:00.000Z' },
+    ],
+    discounts: [
+      { discountId: 'DSC-1', studentId: 'MIE-S002', feeType: 'MONTHLY_FEE', discountType: 'FIXED' as const, discountValue: 200, reason: 'Sibling', effectiveDate: '2026-01-01', approvedBy: 'Admin', createdAt: '2026-01-01T00:00:00.000Z' },
+    ],
+    feeObligations: [
+      {
+        obligationId: 'OBL-1',
+        studentId: 'MIE-S001',
+        batchId: 'BAT-001',
+        billingYear: 2026,
+        billingMonth: 11,
+        paymentWindowStart: '2026-11-05',
+        dueDate: '2026-11-15',
+        principalAmount: 2000,
+        discountAmount: 0,
+        waiverAmount: 0,
+        netPrincipal: 2000,
+        paidPrincipal: 2000,
+        outstandingPrincipal: 0,
+        chargeableLateDays: 0,
+        originalFine: 0,
+        approvedExemption: 0,
+        finalFine: 0,
+        paidFine: 0,
+        fineProvisional: false,
+        totalOutstanding: 0,
+        paymentStatus: 'Paid' as const,
+        applicationSubmitted: false,
+        applicationStatus: 'Not Submitted' as const,
+        fineExemptionStatus: 'Not Applicable' as const,
+        createdAt: '2026-11-01T00:00:00.000Z',
+        updatedAt: '2026-11-01T00:00:00.000Z',
+      },
+    ],
+    payments: [
+      {
+        paymentId: 'PAY-1',
+        receiptNumber: 'RCP-PAY-1',
+        studentId: 'MIE-S003',
+        obligationId: 'OBL-3',
+        billingYear: 2026,
+        billingMonth: 11,
+        principalPaid: 2000,
+        finePaid: 0,
+        totalAmount: 2000,
+        paymentDate: '2026-11-10',
+        paymentMethod: 'Cash' as const,
+        receivedBy: 'Admin',
+        status: 'Completed' as const,
+        createdAt: '2026-11-10T00:00:00.000Z',
+      },
+    ],
+    financialLedger: [
+      {
+        ledgerId: 'LDG-1',
+        studentId: 'MIE-S002',
+        entryType: 'MONTHLY_FEE' as const,
+        referenceId: 'OBL-2',
+        description: 'Monthly Fee',
+        debit: 2000,
+        credit: 0,
+        openingBalance: 0,
+        closingBalance: 2000,
+        actorId: 'USR-1',
+        createdAt: '2026-11-01T00:00:00.000Z',
+      },
+    ],
+    lateFines: [
+      {
+        fineId: 'FIN-1',
+        obligationId: 'OBL-2',
+        studentId: 'MIE-S002',
+        billingPeriod: '2026-11',
+        fineDate: '2026-11-16',
+        dailyRate: 50,
+        chargeableDayCount: 1,
+        calculatedAmount: 50,
+        exemptedAmount: 0,
+        finalAmount: 50,
+        fineStatus: 'Applicable' as const,
+        calculationTimestamp: '2026-11-16T00:00:00.000Z',
+      },
+    ],
+    paymentApplications: [
+      {
+        applicationId: 'APP-1',
+        studentId: 'MIE-S001',
+        obligationId: 'OBL-1',
+        billingMonth: 11,
+        billingYear: 2026,
+        submitted: true,
+        submissionDate: '2026-11-14',
+        reason: 'Travel',
+        reviewStatus: 'Under Review' as const,
+        createdAt: '2026-11-14T00:00:00.000Z',
+        updatedAt: '2026-11-14T00:00:00.000Z',
+      },
+    ],
+    fineExemptions: [
+      {
+        exemptionId: 'EXM-1',
+        applicationId: 'APP-1',
+        obligationId: 'OBL-1',
+        studentId: 'MIE-S001',
+        exemptionType: 'FULL' as const,
+        originalFineSnapshot: 50,
+        exemptionAmount: 50,
+        finalFineAfterExemption: 0,
+        reason: 'Approved',
+        approvedBy: 'Admin',
+        approvedDate: '2026-11-15',
+        status: 'Approved' as const,
+        createdAt: '2026-11-15T00:00:00.000Z',
+      },
+    ],
+    revenueAllocations: [
+      { allocationId: 'REV-1', paymentId: 'PAY-1', studentId: 'MIE-S003', batchId: 'BAT-001', teacherId: 'MIE-T001', allocationPeriod: '2026-11', eligibleRevenue: 2000, teacherPercent: 66, mentoriumPercent: 33, charityPercent: 1, teacherShare: 1320, mentoriumShare: 660, charityShare: 20, settlementStatus: 'Unsettled' as const, isReversal: false, createdAt: '2026-11-10T00:00:00.000Z' },
+    ],
+    attendanceSessions: [
+      { attendanceId: 'ATT-1', personId: 'MIE-S003', personName: 'Nusrat', personType: 'STUDENT' as const, date: '2026-11-10', entryTimestamp: '2026-11-10T03:00:00.000Z', status: 'Incomplete Session' as const, qrTokenId: 'QRT-OLD-3', createdAt: '2026-11-10T03:00:00.000Z', updatedAt: '2026-11-10T03:00:00.000Z' },
+    ],
+    attendanceEvents: [
+      { attendanceEventId: 'AEV-1', attendanceId: 'ATT-1', personId: 'MIE-S001', personType: 'STUDENT' as const, qrTokenId: 'QRT-OLD-1', eventType: 'ENTRY' as const, eventTimestamp: '2026-11-10T03:00:00.000Z', operatorId: 'USR-1', deviceReference: 'Gate-1', status: 'Recorded' as const, createdAt: '2026-11-10T03:00:00.000Z' },
+    ],
+    qrTokens: [
+      makeQr('QRT-OLD-1', 'MIE-S001', 'MIEQR-OLD-S1'),
+      makeQr('QRT-OLD-2', 'MIE-S002', 'MIEQR-OLD-S2'),
+      makeQr('QRT-OLD-3', 'MIE-S003', 'MIEQR-OLD-S3'),
+    ],
+    idCounters: { student: 3, teacher: 2, staff: 0, payment: 1, obligation: 1 },
+  };
+
+  let qrSeq = 0;
+  const result = applyStudentReorderAndRenumberInPlace(
+    db,
+    ['MIE-S003', 'MIE-S001', 'MIE-S002'],
+    (personId, personType) => {
+      qrSeq += 1;
+      return {
+        qrTokenId: `QRT-NEW-${qrSeq}`,
+        personId,
+        personType,
+        tokenValue: `MIEQR-FRESH-${personId}-${qrSeq}`,
+        status: 'Active',
+        issuedAt: '2026-11-29T12:00:00.000Z',
+        issuedBy: 'USR-1',
+      };
+    },
+    '2026-11-29T12:00:00.000Z'
+  );
+
+  // Verify new serial order & collision-free sequential IDs
+  assert.deepEqual(
+    db.students.map((s) => `${s.studentId}:${s.fullName}`),
+    ['MIE-S001:Nusrat', 'MIE-S002:Arafat', 'MIE-S003:Tasnim']
+  );
+  assert.equal(result.renumberedCount, 3);
+  assert.equal(result.regeneratedQrCount, 3);
+  assert.deepEqual(result.idMapping, {
+    'MIE-S003': 'MIE-S001',
+    'MIE-S001': 'MIE-S002',
+    'MIE-S002': 'MIE-S003',
+  });
+  assert.equal(db.idCounters.student, 3);
+
+  // Verify every FK cascaded without collision
+  assert.equal(db.enrollments.find((e) => e.enrollmentId === 'ENR-3')?.studentId, 'MIE-S001');
+  assert.equal(db.enrollments.find((e) => e.enrollmentId === 'ENR-1')?.studentId, 'MIE-S002');
+  assert.equal(db.feeStructures[0].targetId, 'MIE-S001');
+  assert.equal(db.discounts[0].studentId, 'MIE-S003');
+  assert.equal(db.feeObligations[0].studentId, 'MIE-S002');
+  assert.equal(db.payments[0].studentId, 'MIE-S001');
+  assert.equal(db.financialLedger[0].studentId, 'MIE-S003');
+  assert.equal(db.lateFines[0].studentId, 'MIE-S003');
+  assert.equal(db.paymentApplications[0].studentId, 'MIE-S002');
+  assert.equal(db.fineExemptions[0].studentId, 'MIE-S002');
+  assert.equal(db.revenueAllocations[0].studentId, 'MIE-S001');
+  assert.equal(db.attendanceSessions[0].personId, 'MIE-S001');
+  assert.equal(db.attendanceEvents[0].personId, 'MIE-S002');
+
+  // Verify all 3 old QR tokens were revoked and 3 brand-new Active QR tokens were issued & linked
+  const revokedQrs = db.qrTokens.filter((q) => q.status === 'Revoked');
+  const activeQrs = db.qrTokens.filter((q) => q.status === 'Active');
+  assert.equal(revokedQrs.length, 3);
+  assert.equal(activeQrs.length, 3);
+  db.students.forEach((s) => {
+    const active = activeQrs.find((q) => q.personId === s.studentId);
+    assert.ok(active);
+    assert.equal(s.qrTokenId, active.qrTokenId);
+    assert.ok(active.tokenValue.startsWith(`MIEQR-FRESH-${s.studentId}-`));
+  });
+});
+
+test('Drag-and-Drop Reorder: Teacher serial swap cascades academic/finance FKs, regenerates QR codes, and preserves hidden items in subset reorder', () => {
+  // 1. Filtered subset reorder preserves non-matching items in place
+  const subsetResult = reorderSubsetById(
+    [{ id: 'A' }, { id: 'B' }, { id: 'C' }, { id: 'D' }],
+    ['D', 'B'],
+    (x) => x.id
+  );
+  assert.deepEqual(
+    subsetResult.map((x) => x.id),
+    ['A', 'D', 'C', 'B']
+  );
+
+  // 2. Teacher swap [T001, T002] -> [T002, T001]
+  const qrTokens: QRToken[] = [
+    { qrTokenId: 'QRT-T-OLD-1', personId: 'MIE-T001', personType: 'TEACHER', tokenValue: 'MIEQR-OLD-T1', status: 'Active', issuedAt: '2026-01-01T00:00:00.000Z', issuedBy: 'USR-1' },
+    { qrTokenId: 'QRT-T-OLD-2', personId: 'MIE-T002', personType: 'TEACHER', tokenValue: 'MIEQR-OLD-T2', status: 'Active', issuedAt: '2026-01-01T00:00:00.000Z', issuedBy: 'USR-1' },
+  ];
+
+  const db = {
+    teachers: [
+      {
+        internalId: 'tch-1',
+        teacherId: 'MIE-T001',
+        fullName: 'Dr. Mahmudul Hasan',
+        phone: '01711111111',
+        whatsapp: '01711111111',
+        qualification: 'PhD',
+        specialization: 'Physics',
+        subjectIds: ['SUB-PHY'],
+        courseIds: ['CRS-001'],
+        batchIds: ['BAT-001'],
+        joiningDate: '2026-01-01',
+        status: 'Active' as const,
+        compensationCategory: 'REVENUE_SHARING' as const,
+        fixedSalary: 0,
+        revenueSharePercent: 66,
+        mentoriumSharePercent: 33,
+        charitySharePercent: 1,
+        effectiveDate: '2026-01-01',
+        qrTokenId: 'QRT-T-OLD-1',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+      {
+        internalId: 'tch-2',
+        teacherId: 'MIE-T002',
+        fullName: 'Farhana Yasmin',
+        phone: '01722222222',
+        whatsapp: '01722222222',
+        qualification: 'M.Sc.',
+        specialization: 'Math',
+        subjectIds: ['SUB-MTH'],
+        courseIds: ['CRS-001'],
+        batchIds: ['BAT-001'],
+        joiningDate: '2026-01-01',
+        status: 'Active' as const,
+        compensationCategory: 'FIXED_SALARY' as const,
+        fixedSalary: 30000,
+        revenueSharePercent: 0,
+        mentoriumSharePercent: 100,
+        charitySharePercent: 0,
+        effectiveDate: '2026-01-01',
+        qrTokenId: 'QRT-T-OLD-2',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+    ],
+    courses: [
+      {
+        courseId: 'CRS-001',
+        name: 'HSC Science',
+        category: 'Academic',
+        academicLevel: 'HSC',
+        defaultFee: 2500,
+        subjectIds: ['SUB-PHY', 'SUB-MTH'],
+        teacherIds: ['MIE-T001', 'MIE-T002'],
+        status: 'Active' as const,
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+    ],
+    batches: [
+      {
+        batchId: 'BAT-001',
+        name: 'HSC Batch A',
+        category: 'Regular Batch' as const,
+        sessionId: 'SES-2026',
+        courseId: 'CRS-001',
+        className: 'HSC 1st Year',
+        subjectIds: ['SUB-PHY', 'SUB-MTH'],
+        subjectConfigs: [
+          { subjectId: 'SUB-PHY', teacherId: 'MIE-T001', monthlyFee: 1000 },
+          { subjectId: 'SUB-MTH', teacherId: 'MIE-T002', monthlyFee: 1000 },
+        ],
+        teacherIds: ['MIE-T001', 'MIE-T002'],
+        schedule: 'Sun, Tue, Thu',
+        startDate: '2026-01-01',
+        feeType: 'PER_SUBJECT' as const,
+        monthlyFee: 1800,
+        visibility: 'PUBLIC' as const,
+        revenueSharingEnabled: true,
+        revenueTeacherId: 'MIE-T001',
+        status: 'Active' as const,
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+    ],
+    teacherAssignments: [
+      {
+        assignmentId: 'TAS-1',
+        teacherId: 'MIE-T001',
+        batchId: 'BAT-001',
+        revenueEligible: true,
+        teacherSharePercent: 66,
+        mentoriumSharePercent: 33,
+        charitySharePercent: 1,
+        effectiveDate: '2026-01-01',
+        status: 'Active' as const,
+      },
+    ],
+    revenueAllocations: [
+      { allocationId: 'REV-1', paymentId: 'PAY-1', studentId: 'MIE-S001', batchId: 'BAT-001', teacherId: 'MIE-T001', allocationPeriod: '2026-11', eligibleRevenue: 1000, teacherPercent: 66, mentoriumPercent: 33, charityPercent: 1, teacherShare: 660, mentoriumShare: 330, charityShare: 10, settlementStatus: 'Unsettled' as const, isReversal: false, createdAt: '2026-11-10T00:00:00.000Z' },
+    ],
+    teacherSettlements: [
+      { settlementId: 'SET-1', teacherId: 'MIE-T001', period: '2026-11', batchIds: ['BAT-001'], eligibleCollectedRevenue: 1000, teacherShare: 660, previousOutstanding: 0, paidAmount: 660, currentPayable: 0, status: 'Settled' as const, processedBy: 'Admin', createdAt: '2026-11-28T00:00:00.000Z', updatedAt: '2026-11-28T00:00:00.000Z' },
+    ],
+    teacherSalaries: [
+      { salaryId: 'SAL-1', teacherId: 'MIE-T002', period: '2026-11', baseSalary: 30000, paidAmount: 30000, outstandingAmount: 0, status: 'Paid' as const, processedBy: 'Admin', createdAt: '2026-11-28T00:00:00.000Z' },
+    ],
+    attendanceSessions: [
+      { attendanceId: 'ATT-T1', personId: 'MIE-T002', personName: 'Farhana Yasmin', personType: 'TEACHER' as const, date: '2026-11-28', entryTimestamp: '2026-11-28T03:00:00.000Z', status: 'Incomplete Session' as const, qrTokenId: 'QRT-T-OLD-2', createdAt: '2026-11-28T03:00:00.000Z', updatedAt: '2026-11-28T03:00:00.000Z' },
+    ],
+    attendanceEvents: [
+      { attendanceEventId: 'AEV-T1', attendanceId: 'ATT-T1', personId: 'MIE-T001', personType: 'TEACHER' as const, qrTokenId: 'QRT-T-OLD-1', eventType: 'ENTRY' as const, eventTimestamp: '2026-11-28T03:00:00.000Z', operatorId: 'USR-1', deviceReference: 'Gate-1', status: 'Recorded' as const, createdAt: '2026-11-28T03:00:00.000Z' },
+    ],
+    qrTokens,
+    idCounters: { student: 3, teacher: 2, staff: 0, payment: 1, obligation: 1 },
+  };
+
+  let seq = 0;
+  const res = applyTeacherReorderAndRenumberInPlace(
+    db,
+    ['MIE-T002', 'MIE-T001'],
+    (personId, personType) => {
+      seq += 1;
+      return {
+        qrTokenId: `QRT-T-NEW-${seq}`,
+        personId,
+        personType,
+        tokenValue: `MIEQR-FRESH-${personId}-${seq}`,
+        status: 'Active',
+        issuedAt: '2026-11-29T12:00:00.000Z',
+        issuedBy: 'USR-1',
+      };
+    },
+    '2026-11-29T12:00:00.000Z'
+  );
+
+  assert.deepEqual(
+    db.teachers.map((t) => `${t.teacherId}:${t.fullName}`),
+    ['MIE-T001:Farhana Yasmin', 'MIE-T002:Dr. Mahmudul Hasan']
+  );
+  assert.equal(res.renumberedCount, 2);
+  assert.equal(res.regeneratedQrCount, 2);
+  assert.deepEqual(db.courses[0].teacherIds, ['MIE-T002', 'MIE-T001']);
+  assert.deepEqual(db.batches[0].teacherIds, ['MIE-T002', 'MIE-T001']);
+  assert.equal(db.batches[0].revenueTeacherId, 'MIE-T002');
+  assert.equal(db.batches[0].subjectConfigs?.[0].teacherId, 'MIE-T002');
+  assert.equal(db.batches[0].subjectConfigs?.[1].teacherId, 'MIE-T001');
+  assert.equal(db.teacherAssignments[0].teacherId, 'MIE-T002');
+  assert.equal(db.revenueAllocations[0].teacherId, 'MIE-T002');
+  assert.equal(db.teacherSettlements[0].teacherId, 'MIE-T002');
+  assert.equal(db.teacherSalaries[0].teacherId, 'MIE-T001');
+  assert.equal(db.attendanceSessions[0].personId, 'MIE-T001');
+  assert.equal(db.attendanceEvents[0].personId, 'MIE-T002');
+
+  const activeTeacherQrs = db.qrTokens.filter((q) => q.status === 'Active');
+  const revokedTeacherQrs = db.qrTokens.filter((q) => q.status === 'Revoked');
+  assert.equal(activeTeacherQrs.length, 2);
+  assert.equal(revokedTeacherQrs.length, 2);
+  assert.ok(activeTeacherQrs.every((q) => q.tokenValue.startsWith(`MIEQR-FRESH-${q.personId}-`)));
 });
 
 

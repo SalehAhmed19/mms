@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Lock, Layers, ArrowRightLeft, Pencil, Trash2, Users, X, UserPlus, Search, Sparkles } from 'lucide-react';
+import { Plus, Lock, Layers, ArrowRightLeft, Pencil, Trash2, Users, X, UserPlus, Search, Sparkles, GripVertical } from 'lucide-react';
 import { apiRequest } from '../../services/api/apiClient';
 import { useAuth } from '../../contexts/AuthContext';
+import { useDragReorder } from '../../hooks/useDragReorder';
 import type {
   AcademicSession,
   Batch,
@@ -186,9 +187,30 @@ export function CoursesPage() {
     onError: (err: Error) => notify({ variant: 'error', title: 'Removal failed', description: err.message }),
   });
 
+  const reorderCoursesMutation = useMutation({
+    mutationFn: (orderedIds: string[]) =>
+      apiRequest('/courses/reorder', { method: 'POST', body: { orderedIds } }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message || 'Course order updated' });
+      invalidateAll();
+    },
+    onError: (err: Error) => {
+      courseDrag.resetOptimistic();
+      notify({ variant: 'error', title: 'Reorder failed', description: err.message });
+    },
+  });
+
+  const coursesRaw = query.data?.courses || [];
+  const courseDrag = useDragReorder({
+    items: coursesRaw,
+    getId: (c) => c.courseId,
+    enabled: canWrite && !reorderCoursesMutation.isPending,
+    onCommit: (orderedIds) => reorderCoursesMutation.mutate(orderedIds),
+  });
+
   if (!canRead) return <AccessRestrictedPanel />;
 
-  const courses = query.data?.courses || [];
+  const courses = courseDrag.orderedItems;
   const teachers = teachersQuery.data || [];
   const teacherMap = new Map(teachers.map((t) => [t.teacherId, t]));
   const managedCourse = courses.find((c) => c.courseId === manageTeachersCourseId) || null;
@@ -219,9 +241,16 @@ export function CoursesPage() {
           <EmptyState title="No courses created yet" description="Create a course to organize batches and teachers." />
         ) : (
           <div className="overflow-x-auto">
+            {canWrite && courses.length > 1 && (
+              <div className="px-4 py-2 bg-[#F8FAFC] border-b border-[#E7EBF2] text-[12px] text-[#64748B] flex items-center gap-2">
+                <GripVertical className="h-3.5 w-3.5 text-[#4263EB] shrink-0" />
+                <span>Drag any course row to change its display serial order.</span>
+              </div>
+            )}
             <table className="w-full text-left border-collapse text-[13px]">
               <thead>
                 <tr className="bg-[#F8FAFC] border-b border-[#E7EBF2] text-[12px] uppercase text-[#64748B]">
+                  {canWrite && <th className="w-9 pl-3 pr-1 py-3" aria-label="Drag handle" />}
                   <th className="px-4 py-3">Course ID</th>
                   <th className="px-4 py-3">Program Name</th>
                   <th className="px-4 py-3">Assigned Teachers</th>
@@ -234,8 +263,26 @@ export function CoursesPage() {
               <tbody className="divide-y divide-[#E7EBF2]">
                 {courses.map((c) => {
                   const assignedIds = c.teacherIds || [];
+                  const isDragging = courseDrag.isDragging(c.courseId);
+                  const isOver = courseDrag.isDragOver(c.courseId);
                   return (
-                    <tr key={c.courseId} className="hover:bg-[#F8FAFC]">
+                    <tr
+                      key={c.courseId}
+                      data-course-id={c.courseId}
+                      {...courseDrag.getDragProps(c.courseId)}
+                      className={`transition-colors ${
+                        isDragging
+                          ? 'opacity-45 bg-[#EEF2FF]/60'
+                          : isOver
+                            ? 'bg-[#EEF2FF]/80 shadow-[inset_0_2px_0_0_#4263EB]'
+                            : 'hover:bg-[#F8FAFC]'
+                      }`}
+                    >
+                      {canWrite && (
+                        <td className="w-9 pl-3 pr-1 py-3.5 align-middle text-[#94A3B8] hover:text-[#4263EB] cursor-grab active:cursor-grabbing">
+                          <GripVertical className="h-4 w-4" aria-label={`Drag to reorder ${c.name}`} />
+                        </td>
+                      )}
                       <td className="px-4 py-3.5 font-mono font-semibold text-[#4263EB]">{c.courseId}</td>
                       <td className="px-4 py-3.5">
                         <div className="font-semibold text-[#172033]">{c.name}</div>
@@ -639,6 +686,26 @@ export function SubjectsPage() {
     });
   }, [subjects, classFilter, searchQuery]);
 
+  const reorderSubjectsMutation = useMutation({
+    mutationFn: (orderedIds: string[]) =>
+      apiRequest('/subjects/reorder', { method: 'POST', body: { orderedIds } }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message || 'Subject order updated' });
+      invalidateAll();
+    },
+    onError: (err: Error) => {
+      subjectDrag.resetOptimistic();
+      notify({ variant: 'error', title: 'Reorder failed', description: err.message });
+    },
+  });
+
+  const subjectDrag = useDragReorder({
+    items: filteredSubjects,
+    getId: (sub) => sub.subjectId,
+    enabled: canWrite && !reorderSubjectsMutation.isPending,
+    onCommit: (orderedIds) => reorderSubjectsMutation.mutate(orderedIds),
+  });
+
   if (!canRead) return <AccessRestrictedPanel />;
 
   return (
@@ -738,9 +805,16 @@ export function SubjectsPage() {
           />
         ) : (
           <div className="overflow-x-auto">
+            {canWrite && subjectDrag.orderedItems.length > 1 && (
+              <div className="px-4 py-2 bg-[#F8FAFC] border-b border-[#E7EBF2] text-[12px] text-[#64748B] flex items-center gap-2">
+                <GripVertical className="h-3.5 w-3.5 text-[#4263EB] shrink-0" />
+                <span>Drag any subject row to change its catalog serial order.</span>
+              </div>
+            )}
             <table className="w-full text-left border-collapse text-[13px]">
               <thead>
                 <tr className="bg-[#F8FAFC] border-b border-[#E7EBF2] text-[12px] uppercase text-[#64748B]">
+                  {canWrite && <th className="w-9 pl-3 pr-1 py-3" aria-label="Drag handle" />}
                   <th className="px-4 py-3">Code</th>
                   <th className="px-4 py-3">Class</th>
                   <th className="px-4 py-3">Subject Name</th>
@@ -751,10 +825,28 @@ export function SubjectsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E7EBF2]">
-                {filteredSubjects.map((sub) => {
+                {subjectDrag.orderedItems.map((sub) => {
                   const clsLabel = resolveSubjectClassName(sub);
+                  const isDragging = subjectDrag.isDragging(sub.subjectId);
+                  const isOver = subjectDrag.isDragOver(sub.subjectId);
                   return (
-                    <tr key={sub.subjectId} className="hover:bg-[#F8FAFC]">
+                    <tr
+                      key={sub.subjectId}
+                      data-subject-id={sub.subjectId}
+                      {...subjectDrag.getDragProps(sub.subjectId)}
+                      className={`transition-colors ${
+                        isDragging
+                          ? 'opacity-45 bg-[#EEF2FF]/60'
+                          : isOver
+                            ? 'bg-[#EEF2FF]/80 shadow-[inset_0_2px_0_0_#4263EB]'
+                            : 'hover:bg-[#F8FAFC]'
+                      }`}
+                    >
+                      {canWrite && (
+                        <td className="w-9 pl-3 pr-1 py-3.5 align-middle text-[#94A3B8] hover:text-[#4263EB] cursor-grab active:cursor-grabbing">
+                          <GripVertical className="h-4 w-4" aria-label={`Drag to reorder ${sub.name}`} />
+                        </td>
+                      )}
                       <td className="px-4 py-3.5 font-mono font-semibold text-[#4263EB] whitespace-nowrap">
                         {sub.code}
                       </td>
@@ -1175,9 +1267,30 @@ export function BatchesPage() {
     onError: (err: Error) => notify({ variant: 'error', title: 'Removal failed', description: err.message }),
   });
 
+  const reorderBatchesMutation = useMutation({
+    mutationFn: (orderedIds: string[]) =>
+      apiRequest('/batches/reorder', { method: 'POST', body: { orderedIds } }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message || 'Batch card order updated' });
+      invalidateAll();
+    },
+    onError: (err: Error) => {
+      batchDrag.resetOptimistic();
+      notify({ variant: 'error', title: 'Reorder failed', description: err.message });
+    },
+  });
+
+  const batchesRaw = query.data?.batches || [];
+  const batchDrag = useDragReorder({
+    items: batchesRaw,
+    getId: (b) => b.batchId,
+    enabled: canWrite && !reorderBatchesMutation.isPending,
+    onCommit: (orderedIds) => reorderBatchesMutation.mutate(orderedIds),
+  });
+
   if (!canRead) return <AccessRestrictedPanel />;
 
-  const batches = query.data?.batches || [];
+  const batches = batchDrag.orderedItems;
   const courses = query.data?.courses || [];
   const subjects = query.data?.subjects || [];
   const teachers = teachersQuery.data || [];
@@ -1241,22 +1354,54 @@ export function BatchesPage() {
           <EmptyState title="No batches found" description="Create your first academic batch to enroll students and assign teachers." />
         </Card>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {batches.map((b) => (
-            <Card key={b.batchId} className="p-5 flex flex-col justify-between gap-4">
-              <div>
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="font-mono text-[11px] font-semibold text-[#4263EB]">{b.batchId}</div>
-                    <h3 className="text-[16px] font-semibold text-[#172033] mt-0.5 flex items-center gap-1.5">
-                      {b.name}
-                      {b.visibility === 'PRIVATE' && (
-                        <Lock className="h-3.5 w-3.5 text-[#D99020]" aria-label="Private Batch" />
-                      )}
-                    </h3>
-                  </div>
-                  <StatusBadge status={b.status} />
-                </div>
+        <div className="space-y-3">
+          {canWrite && batches.length > 1 && (
+            <div className="px-3.5 py-2 rounded-[10px] bg-white border border-[#E7EBF2] text-[12px] text-[#64748B] flex items-center gap-2">
+              <GripVertical className="h-3.5 w-3.5 text-[#4263EB] shrink-0" />
+              <span>Drag any batch card to rearrange its serial order. Changes save automatically.</span>
+            </div>
+          )}
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {batches.map((b) => {
+              const isDragging = batchDrag.isDragging(b.batchId);
+              const isOver = batchDrag.isDragOver(b.batchId);
+              return (
+                <div
+                  key={b.batchId}
+                  data-batch-id={b.batchId}
+                  {...batchDrag.getDragProps(b.batchId)}
+                  className={`rounded-[12px] transition-all ${
+                    isDragging
+                      ? 'opacity-45 scale-[0.99]'
+                      : isOver
+                        ? 'ring-2 ring-[#4263EB] ring-offset-2'
+                        : ''
+                  }`}
+                >
+                  <Card className="p-5 h-full flex flex-col justify-between gap-4">
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start gap-2 min-w-0">
+                          {canWrite && (
+                            <span
+                              className="mt-0.5 text-[#94A3B8] hover:text-[#4263EB] cursor-grab active:cursor-grabbing shrink-0"
+                              title="Drag to reorder batch card"
+                            >
+                              <GripVertical className="h-4 w-4" aria-label={`Drag to reorder ${b.name}`} />
+                            </span>
+                          )}
+                          <div className="min-w-0">
+                            <div className="font-mono text-[11px] font-semibold text-[#4263EB]">{b.batchId}</div>
+                            <h3 className="text-[16px] font-semibold text-[#172033] mt-0.5 flex items-center gap-1.5">
+                              {b.name}
+                              {b.visibility === 'PRIVATE' && (
+                                <Lock className="h-3.5 w-3.5 text-[#D99020]" aria-label="Private Batch" />
+                              )}
+                            </h3>
+                          </div>
+                        </div>
+                        <StatusBadge status={b.status} />
+                      </div>
                 <p className="text-[12px] text-[#64748B] mt-1">
                   {b.category} · {b.className}
                   {b.courseId && courseMap.get(b.courseId) ? ` · ${courseMap.get(b.courseId)}` : ''}
@@ -1423,9 +1568,12 @@ export function BatchesPage() {
                     </Button>
                   </div>
                 )}
-              </div>
-            </Card>
-          ))}
+                    </div>
+                  </Card>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -2021,6 +2169,26 @@ export function EnrollmentsPage() {
     });
   }, [enrollments, batchFilter, modeFilter, searchQuery, studentMap, batchMap]);
 
+  const reorderEnrollmentsMutation = useMutation({
+    mutationFn: (orderedIds: string[]) =>
+      apiRequest('/enrollments/reorder', { method: 'POST', body: { orderedIds } }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message || 'Enrollment order updated' });
+      invalidateAll();
+    },
+    onError: (err: Error) => {
+      enrollmentDrag.resetOptimistic();
+      notify({ variant: 'error', title: 'Reorder failed', description: err.message });
+    },
+  });
+
+  const enrollmentDrag = useDragReorder({
+    items: filteredEnrollments,
+    getId: (enr) => enr.enrollmentId,
+    enabled: canWrite && !reorderEnrollmentsMutation.isPending,
+    onCommit: (orderedIds) => reorderEnrollmentsMutation.mutate(orderedIds),
+  });
+
   if (!canRead) return <AccessRestrictedPanel />;
 
   return (
@@ -2122,9 +2290,16 @@ export function EnrollmentsPage() {
           />
         ) : (
           <div className="overflow-x-auto">
+            {canWrite && enrollmentDrag.orderedItems.length > 1 && (
+              <div className="px-4 py-2 bg-[#F8FAFC] border-b border-[#E7EBF2] text-[12px] text-[#64748B] flex items-center gap-2">
+                <GripVertical className="h-3.5 w-3.5 text-[#4263EB] shrink-0" />
+                <span>Drag any enrollment row to reorder the list.</span>
+              </div>
+            )}
             <table className="w-full text-left border-collapse text-[13px]">
               <thead>
                 <tr className="bg-[#F8FAFC] border-b border-[#E7EBF2] text-[12px] uppercase text-[#64748B]">
+                  {canWrite && <th className="w-9 pl-3 pr-1 py-3" aria-label="Drag handle" />}
                   <th className="px-4 py-3">Student</th>
                   <th className="px-4 py-3">Batch</th>
                   <th className="px-4 py-3">Fee Policy &amp; Subjects</th>
@@ -2134,7 +2309,7 @@ export function EnrollmentsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E7EBF2]">
-                {filteredEnrollments.map((enr) => {
+                {enrollmentDrag.orderedItems.map((enr) => {
                   const st = studentMap.get(enr.studentId);
                   const batch = batchMap.get(enr.batchId);
                   const mode: EnrollmentMode = enr.enrollmentMode || 'COMPLETE_BATCH';
@@ -2145,9 +2320,27 @@ export function EnrollmentsPage() {
                     enr.monthlyFee !== undefined
                       ? enr.monthlyFee
                       : batch?.monthlyFee;
+                  const isDragging = enrollmentDrag.isDragging(enr.enrollmentId);
+                  const isOver = enrollmentDrag.isDragOver(enr.enrollmentId);
 
                   return (
-                    <tr key={enr.enrollmentId} className="hover:bg-[#F8FAFC]">
+                    <tr
+                      key={enr.enrollmentId}
+                      data-enrollment-id={enr.enrollmentId}
+                      {...enrollmentDrag.getDragProps(enr.enrollmentId)}
+                      className={`transition-colors ${
+                        isDragging
+                          ? 'opacity-45 bg-[#EEF2FF]/60'
+                          : isOver
+                            ? 'bg-[#EEF2FF]/80 shadow-[inset_0_2px_0_0_#4263EB]'
+                            : 'hover:bg-[#F8FAFC]'
+                      }`}
+                    >
+                      {canWrite && (
+                        <td className="w-9 pl-3 pr-1 py-3 align-middle text-[#94A3B8] hover:text-[#4263EB] cursor-grab active:cursor-grabbing">
+                          <GripVertical className="h-4 w-4" aria-label={`Drag to reorder enrollment ${enr.enrollmentId}`} />
+                        </td>
+                      )}
                       <td className="px-4 py-3">
                         <Link
                           to={`/students/${enr.studentId}`}

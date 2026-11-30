@@ -1270,5 +1270,110 @@ export function createApiRouter() {
     }
   });
 
+  // ─── DRAG-AND-DROP SERIAL REORDERING ──────────────────────────────────────────
+  const reorderIdsSchema = z.object({
+    orderedIds: z.array(z.string().min(1)).min(1).max(2000),
+  });
+
+  router.post('/students/reorder', requireAuth, requirePermission('students.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const { orderedIds } = reorderIdsSchema.parse(req.body);
+      const result = await mmsService.reorderStudents(areq.user!, orderedIds, areq.requestId);
+      const msg =
+        result.renumberedCount > 0
+          ? `Student serial updated: ${result.renumberedCount} ID${result.renumberedCount === 1 ? '' : 's'} & QR code${result.regeneratedQrCount === 1 ? '' : 's'} automatically updated.`
+          : 'Student order saved.';
+      sendOk(areq, res, msg, result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/teachers/reorder', requireAuth, requirePermission('teachers.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const { orderedIds } = reorderIdsSchema.parse(req.body);
+      const result = await mmsService.reorderTeachers(areq.user!, orderedIds, areq.requestId);
+      const msg =
+        result.renumberedCount > 0
+          ? `Teacher serial updated: ${result.renumberedCount} ID${result.renumberedCount === 1 ? '' : 's'} & QR code${result.regeneratedQrCount === 1 ? '' : 's'} automatically updated.`
+          : 'Teacher order saved.';
+      sendOk(areq, res, msg, result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/staff/reorder', requireAuth, requirePermission('staff.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const { orderedIds } = reorderIdsSchema.parse(req.body);
+      const result = await mmsService.reorderStaff(areq.user!, orderedIds, areq.requestId);
+      const msg =
+        result.renumberedCount > 0
+          ? `Staff serial updated: ${result.renumberedCount} ID${result.renumberedCount === 1 ? '' : 's'} & QR code${result.regeneratedQrCount === 1 ? '' : 's'} automatically updated.`
+          : 'Staff order saved.';
+      sendOk(areq, res, msg, result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/courses/reorder', requireAuth, requirePermission('academics.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const { orderedIds } = reorderIdsSchema.parse(req.body);
+      const result = await mmsService.reorderCollection(areq.user!, 'courses', orderedIds, areq.requestId);
+      sendOk(areq, res, 'Course serial order saved.', result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/subjects/reorder', requireAuth, requirePermission('academics.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const { orderedIds } = reorderIdsSchema.parse(req.body);
+      const result = await mmsService.reorderCollection(areq.user!, 'subjects', orderedIds, areq.requestId);
+      sendOk(areq, res, 'Subject serial order saved.', result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/batches/reorder', requireAuth, requirePermission('academics.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const { orderedIds } = reorderIdsSchema.parse(req.body);
+      const result = await mmsService.reorderCollection(areq.user!, 'batches', orderedIds, areq.requestId);
+      sendOk(areq, res, 'Batch card order saved.', result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/enrollments/reorder', requireAuth, requirePermission('academics.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const { orderedIds } = reorderIdsSchema.parse(req.body);
+      const result = await mmsService.reorderCollection(areq.user!, 'enrollments', orderedIds, areq.requestId);
+      sendOk(areq, res, 'Enrollment order saved.', result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/finance/fee-structures/reorder', requireAuth, requirePermission('finance.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const { orderedIds } = reorderIdsSchema.parse(req.body);
+      const result = await mmsService.reorderCollection(areq.user!, 'feeStructures', orderedIds, areq.requestId);
+      sendOk(areq, res, 'Fee structure order saved.', result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
   return router;
 }

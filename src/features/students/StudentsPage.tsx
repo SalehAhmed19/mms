@@ -23,7 +23,9 @@ import {
   MessageCircle,
   UserCheck,
   Pencil,
+  GripVertical,
 } from 'lucide-react';
+import { useDragReorder } from '../../hooks/useDragReorder';
 import { apiRequest } from '../../services/api/apiClient';
 import { useAuth } from '../../contexts/AuthContext';
 import type { Batch, Course, Student, StudentStatus, Subject } from '../../types/mms';
@@ -352,6 +354,26 @@ export function StudentsPage() {
     },
   });
 
+  const reorderStudentsMutation = useMutation({
+    mutationFn: async (orderedIds: string[]) =>
+      apiRequest<{ renumberedCount: number; regeneratedQrCount: number }>('/students/reorder', {
+        method: 'POST',
+        body: { orderedIds },
+      }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message });
+      queryClient.invalidateQueries({ queryKey: ['students'] });
+      queryClient.invalidateQueries({ queryKey: ['academics'] });
+      queryClient.invalidateQueries({ queryKey: ['finance-overview'] });
+      queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['student-detail'] });
+    },
+    onError: (err: Error) => {
+      notify({ variant: 'error', title: 'Reorder failed', description: err.message });
+    },
+  });
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const columns = useMemo<LegacyColumnDef<StudentRow, any>[]>(
     () => [
@@ -491,8 +513,18 @@ export function StudentsPage() {
     [batchMap, canWrite, statusMutation]
   );
 
+  const studentDrag = useDragReorder<StudentRow>({
+    items: studentsQuery.data || [],
+    getId: (s) => s.studentId,
+    enabled: canWrite && !reorderStudentsMutation.isPending,
+    onCommit: (orderedIds) => {
+      if (sorting.length > 0) setSorting([]);
+      reorderStudentsMutation.mutate(orderedIds);
+    },
+  });
+
   const table = useLegacyTable({
-    data: studentsQuery.data || [],
+    data: studentDrag.orderedItems,
     columns,
     state: { sorting },
     onSortingChange: setSorting,
@@ -502,7 +534,7 @@ export function StudentsPage() {
 
   if (!canRead) return <AccessRestrictedPanel />;
 
-  const students = studentsQuery.data || [];
+  const students = studentDrag.orderedItems;
   const handleExportCsv = () => {
     exportToCsv(
       'mentorium-students',
@@ -642,12 +674,27 @@ export function StudentsPage() {
           />
         ) : (
           <>
+            {canWrite && students.length > 1 && (
+              <div className="px-4 py-2 bg-[#F8FAFC] border-b border-[#E7EBF2] flex items-center justify-between gap-2 text-[12px] text-[#64748B]">
+                <span className="inline-flex items-center gap-1.5">
+                  <GripVertical className="h-3.5 w-3.5 text-[#94A3B8]" />
+                  Drag rows to change student serial — Student IDs (MIE-S001…) and QR codes update automatically.
+                </span>
+                {reorderStudentsMutation.isPending && (
+                  <span className="text-[#4263EB] font-semibold">Updating IDs &amp; QR…</span>
+                )}
+              </div>
+            )}
+
             {/* Desktop Table */}
             <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   {table.getHeaderGroups().map((hg) => (
                     <tr key={hg.id} className="bg-[#F8FAFC] border-b border-[#E7EBF2]">
+                      {canWrite && (
+                        <th className="w-9 pl-3 pr-1 py-3 text-[12px] font-semibold uppercase text-[#94A3B8]" aria-label="Drag handle" />
+                      )}
                       {hg.headers.map((header) => (
                         <th
                           key={header.id}
@@ -666,37 +713,79 @@ export function StudentsPage() {
                   ))}
                 </thead>
                 <tbody className="divide-y divide-[#E7EBF2]">
-                  {table.getRowModel().rows.map((row) => (
-                    <tr key={row.id} className="hover:bg-[#F8FAFC] transition-colors">
-                      {row.getVisibleCells().map((cell) => (
-                        <td key={cell.id} className="px-4 py-3.5 text-[14px] align-middle">
-                          {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
+                  {table.getRowModel().rows.map((row) => {
+                    const sid = row.original.studentId;
+                    const isDragging = studentDrag.isDragging(sid);
+                    const isOver = studentDrag.isDragOver(sid);
+                    return (
+                      <tr
+                        key={sid}
+                        data-student-id={sid}
+                        {...studentDrag.getDragProps(sid)}
+                        className={`transition-colors ${
+                          isDragging
+                            ? 'opacity-45 bg-[#EEF2FF]/60'
+                            : isOver
+                              ? 'bg-[#EEF2FF]/80 shadow-[inset_0_2px_0_0_#4263EB]'
+                              : 'hover:bg-[#F8FAFC]'
+                        }`}
+                      >
+                        {canWrite && (
+                          <td className="w-9 pl-3 pr-1 py-3.5 align-middle text-[#94A3B8] hover:text-[#4263EB] cursor-grab active:cursor-grabbing">
+                            <GripVertical
+                              className="h-4 w-4"
+                              aria-label={`Drag to reorder ${row.original.fullName}`}
+                            />
+                          </td>
+                        )}
+                        {row.getVisibleCells().map((cell) => (
+                          <td key={cell.id} className="px-4 py-3.5 text-[14px] align-middle">
+                            {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                          </td>
+                        ))}
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
 
             {/* Mobile Card View */}
             <div className="md:hidden divide-y divide-[#E7EBF2]">
-              {students.map((s) => (
-                <div key={s.studentId} className="p-4 space-y-2.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <Link
-                        to={`/students/${s.studentId}`}
-                        className="text-[15px] font-semibold text-[#172033]"
-                      >
-                        {s.fullName}
-                      </Link>
-                      <div className="font-mono text-[12px] font-semibold text-[#4263EB]">
-                        {s.studentId} · {s.currentClass}
+              {students.map((s) => {
+                const isDragging = studentDrag.isDragging(s.studentId);
+                const isOver = studentDrag.isDragOver(s.studentId);
+                return (
+                  <div
+                    key={s.studentId}
+                    {...studentDrag.getDragProps(s.studentId)}
+                    className={`p-4 space-y-2.5 transition-colors ${
+                      isDragging
+                        ? 'opacity-45 bg-[#EEF2FF]/60'
+                        : isOver
+                          ? 'bg-[#EEF2FF]/80 shadow-[inset_0_2px_0_0_#4263EB]'
+                          : ''
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2">
+                        {canWrite && (
+                          <GripVertical className="h-4 w-4 text-[#94A3B8] mt-1 shrink-0 cursor-grab" />
+                        )}
+                        <div>
+                          <Link
+                            to={`/students/${s.studentId}`}
+                            className="text-[15px] font-semibold text-[#172033]"
+                          >
+                            {s.fullName}
+                          </Link>
+                          <div className="font-mono text-[12px] font-semibold text-[#4263EB]">
+                            {s.studentId} · {s.currentClass}
+                          </div>
+                        </div>
                       </div>
+                      <StatusBadge status={s.status} />
                     </div>
-                    <StatusBadge status={s.status} />
-                  </div>
                   <div className="text-[12px] text-[#64748B]">
                     Guardian: {s.guardianName} ({s.guardianPhone})
                   </div>
@@ -732,7 +821,8 @@ export function StudentsPage() {
                     </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </>
         )}

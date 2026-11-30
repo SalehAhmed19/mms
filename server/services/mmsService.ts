@@ -69,6 +69,12 @@ import {
 } from '../../src/lib/googleSheetsSync';
 import { clearDemoRecordsInPlace } from '../../src/lib/productionReset';
 import {
+  applyStaffReorderAndRenumberInPlace,
+  applyStudentReorderAndRenumberInPlace,
+  applyTeacherReorderAndRenumberInPlace,
+  reorderSubsetById,
+} from '../../src/lib/reorderHelpers';
+import {
   invokeAppsScript,
   type AppsScriptBackupData,
   type AppsScriptPingData,
@@ -3210,5 +3216,111 @@ export const mmsService = {
     const db = mmsRepository.load();
     addAudit(db, actor, 'BACKUP_RESTORED', 'Backup', backupId, requestId, undefined, result);
     return result;
+  },
+
+  async reorderStudents(actor: PublicUser, orderedIds: string[], requestId: string) {
+    return mmsRepository.withWriteLock((db) => {
+      const nowIso = new Date().toISOString();
+      const result = applyStudentReorderAndRenumberInPlace(
+        db,
+        orderedIds,
+        (personId, personType) => generateOpaqueQrToken(personId, personType, actor.userId),
+        nowIso
+      );
+      addAudit(
+        db,
+        actor,
+        'STUDENTS_REORDERED',
+        'Student',
+        'BULK_SERIAL',
+        requestId,
+        undefined,
+        {
+          renumberedCount: result.renumberedCount,
+          regeneratedQrCount: result.regeneratedQrCount,
+          idMapping: result.idMapping,
+        }
+      );
+      return result;
+    });
+  },
+
+  async reorderTeachers(actor: PublicUser, orderedIds: string[], requestId: string) {
+    return mmsRepository.withWriteLock((db) => {
+      const nowIso = new Date().toISOString();
+      const result = applyTeacherReorderAndRenumberInPlace(
+        db,
+        orderedIds,
+        (personId, personType) => generateOpaqueQrToken(personId, personType, actor.userId),
+        nowIso
+      );
+      addAudit(
+        db,
+        actor,
+        'TEACHERS_REORDERED',
+        'Teacher',
+        'BULK_SERIAL',
+        requestId,
+        undefined,
+        {
+          renumberedCount: result.renumberedCount,
+          regeneratedQrCount: result.regeneratedQrCount,
+          idMapping: result.idMapping,
+        }
+      );
+      return result;
+    });
+  },
+
+  async reorderStaff(actor: PublicUser, orderedIds: string[], requestId: string) {
+    return mmsRepository.withWriteLock((db) => {
+      const nowIso = new Date().toISOString();
+      const result = applyStaffReorderAndRenumberInPlace(
+        db,
+        orderedIds,
+        (personId, personType) => generateOpaqueQrToken(personId, personType, actor.userId),
+        nowIso
+      );
+      addAudit(
+        db,
+        actor,
+        'STAFF_REORDERED',
+        'StaffMember',
+        'BULK_SERIAL',
+        requestId,
+        undefined,
+        {
+          renumberedCount: result.renumberedCount,
+          regeneratedQrCount: result.regeneratedQrCount,
+          idMapping: result.idMapping,
+        }
+      );
+      return result;
+    });
+  },
+
+  async reorderCollection(
+    actor: PublicUser,
+    entity: 'courses' | 'subjects' | 'batches' | 'enrollments' | 'feeStructures',
+    orderedIds: string[],
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      if (entity === 'courses') {
+        db.courses = reorderSubsetById(db.courses, orderedIds, (c) => c.courseId);
+      } else if (entity === 'subjects') {
+        db.subjects = reorderSubsetById(db.subjects, orderedIds, (s) => s.subjectId);
+      } else if (entity === 'batches') {
+        db.batches = reorderSubsetById(db.batches, orderedIds, (b) => b.batchId);
+      } else if (entity === 'enrollments') {
+        db.enrollments = reorderSubsetById(db.enrollments, orderedIds, (e) => e.enrollmentId);
+      } else if (entity === 'feeStructures') {
+        db.feeStructures = reorderSubsetById(db.feeStructures, orderedIds, (f) => f.feeStructureId);
+      }
+      addAudit(db, actor, `${entity.toUpperCase()}_REORDERED`, entity, 'BULK_ORDER', requestId, undefined, {
+        count: orderedIds.length,
+      });
+      return { entity, count: orderedIds.length };
+    });
   },
 };

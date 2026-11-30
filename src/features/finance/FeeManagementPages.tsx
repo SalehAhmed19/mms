@@ -12,9 +12,11 @@ import {
   Pencil,
   Trash2,
   Search,
+  GripVertical,
 } from 'lucide-react';
 import { apiRequest } from '../../services/api/apiClient';
 import { useAuth } from '../../contexts/AuthContext';
+import { useDragReorder } from '../../hooks/useDragReorder';
 import type { FeeObligation, FeeStructure, FeeType, Payment, PaymentMethod } from '../../types/mms';
 import {
   AccessRestrictedPanel,
@@ -178,6 +180,26 @@ export function FeeManagementPage() {
     onError: (err: Error) => notify({ variant: 'error', title: 'Fee update failed', description: err.message }),
   });
 
+  const reorderStructuresMutation = useMutation({
+    mutationFn: (orderedIds: string[]) =>
+      apiRequest('/finance/fee-structures/reorder', { method: 'POST', body: { orderedIds } }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message || 'Fee structure order updated' });
+      queryClient.invalidateQueries({ queryKey: ['finance-overview'] });
+    },
+    onError: (err: Error) => {
+      structureDrag.resetOptimistic();
+      notify({ variant: 'error', title: 'Reorder failed', description: err.message });
+    },
+  });
+
+  const structureDrag = useDragReorder({
+    items: query.data?.feeStructures || [],
+    getId: (fs) => fs.feeStructureId,
+    enabled: canWrite && !reorderStructuresMutation.isPending,
+    onCommit: (orderedIds) => reorderStructuresMutation.mutate(orderedIds),
+  });
+
   if (!canRead) return <AccessRestrictedPanel />;
 
   const data = query.data;
@@ -265,9 +287,16 @@ export function FeeManagementPage() {
             />
           ) : (
             <div className="overflow-x-auto">
+              {canWrite && structureDrag.orderedItems.length > 1 && (
+                <div className="px-4 py-2 bg-[#F8FAFC] border-b border-[#E7EBF2] text-[12px] text-[#64748B] flex items-center gap-2">
+                  <GripVertical className="h-3.5 w-3.5 text-[#4263EB] shrink-0" />
+                  <span>Drag any fee structure row to rearrange its serial order.</span>
+                </div>
+              )}
               <table className="w-full text-left border-collapse text-[13px]">
                 <thead>
                   <tr className="bg-[#F8FAFC] border-b border-[#E7EBF2] text-[12px] uppercase text-[#64748B]">
+                    {canWrite && <th className="w-9 pl-3 pr-1 py-3" aria-label="Drag handle" />}
                     <th className="px-4 py-3">ID</th>
                     <th className="px-4 py-3">Structure Name</th>
                     <th className="px-4 py-3">Billing Model</th>
@@ -278,11 +307,30 @@ export function FeeManagementPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E7EBF2]">
-                  {(data?.feeStructures || []).map((fs) => (
-                    <tr key={fs.feeStructureId} className="hover:bg-[#F8FAFC]">
-                      <td className="px-4 py-3 font-mono font-semibold text-[#4263EB] whitespace-nowrap">
-                        {fs.feeStructureId}
-                      </td>
+                  {structureDrag.orderedItems.map((fs) => {
+                    const isDragging = structureDrag.isDragging(fs.feeStructureId);
+                    const isOver = structureDrag.isDragOver(fs.feeStructureId);
+                    return (
+                      <tr
+                        key={fs.feeStructureId}
+                        data-structure-id={fs.feeStructureId}
+                        {...structureDrag.getDragProps(fs.feeStructureId)}
+                        className={`transition-colors ${
+                          isDragging
+                            ? 'opacity-45 bg-[#EEF2FF]/60'
+                            : isOver
+                              ? 'bg-[#EEF2FF]/80 shadow-[inset_0_2px_0_0_#4263EB]'
+                              : 'hover:bg-[#F8FAFC]'
+                        }`}
+                      >
+                        {canWrite && (
+                          <td className="w-9 pl-3 pr-1 py-3 align-middle text-[#94A3B8] hover:text-[#4263EB] cursor-grab active:cursor-grabbing">
+                            <GripVertical className="h-4 w-4" aria-label={`Drag to reorder ${fs.name}`} />
+                          </td>
+                        )}
+                        <td className="px-4 py-3 font-mono font-semibold text-[#4263EB] whitespace-nowrap">
+                          {fs.feeStructureId}
+                        </td>
                       <td className="px-4 py-3">
                         <div className="font-semibold text-[#172033]">{fs.name}</div>
                         {fs.description && <div className="text-[12px] text-[#64748B]">{fs.description}</div>}
@@ -316,8 +364,9 @@ export function FeeManagementPage() {
                           </div>
                         </td>
                       )}
-                    </tr>
-                  ))}
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
