@@ -30,6 +30,7 @@ import type {
   PublicUser,
   QRToken,
   RevenueAllocation,
+  RoutineSubjectMode,
   StaffMember,
   StaffStatus,
   Student,
@@ -101,6 +102,7 @@ import {
 import {
   detectRoutineConflicts,
   sortRoutineSlots,
+  validateRoutineSubjectSelection,
   validateRoutineTimeRange,
 } from '../../src/lib/classRoutine';
 import {
@@ -3900,8 +3902,26 @@ export const mmsService = {
     const allowPrivate = canAccessPrivateBatch(actor.role);
     const visibleBatches = db.batches.filter((b) => allowPrivate || b.visibility !== 'PRIVATE');
     const visibleBatchIds = new Set(visibleBatches.map((b) => b.batchId));
+    const batchMap = new Map(visibleBatches.map((b) => [b.batchId, b]));
     const routines = sortRoutineSlots(
-      db.classRoutines.filter((slot) => visibleBatchIds.has(slot.batchId))
+      db.classRoutines
+        .filter((slot) => visibleBatchIds.has(slot.batchId))
+        .map((slot) => {
+          if (allowPrivate || !slot.mergedBatchIds?.length) return slot;
+          const safeMergedIds = slot.mergedBatchIds.filter((bid) => visibleBatchIds.has(bid));
+          const safeMergedClasses = Array.from(
+            new Set(
+              safeMergedIds
+                .map((bid) => batchMap.get(bid)?.className)
+                .filter((cn): cn is string => Boolean(cn))
+            )
+          );
+          return {
+            ...slot,
+            mergedBatchIds: safeMergedIds.length > 0 ? safeMergedIds : undefined,
+            mergedClassNames: safeMergedClasses.length > 0 ? safeMergedClasses : undefined,
+          };
+        })
     );
     return {
       routines,
@@ -3937,8 +3957,12 @@ export const mmsService = {
     input: {
       batchId: string;
       className?: string;
-      subjectId: string;
+      subjectMode?: RoutineSubjectMode;
+      subjectId?: string;
       teacherId?: string;
+      substituteForTeacherId?: string;
+      isMergedClass?: boolean;
+      mergedBatchIds?: string[];
       dayOfWeek: DayOfWeek;
       startTime: string;
       endTime: string;
@@ -3957,8 +3981,57 @@ export const mmsService = {
       if (batch.visibility === 'PRIVATE' && !canAccessPrivateBatch(actor.role)) {
         throw appError('Access denied for private batch.', 'ACCESS_DENIED', 403);
       }
-      const subject = db.subjects.find((s) => s.subjectId === input.subjectId);
-      if (!subject) throw appError('Selected subject not found.', 'RECORD_NOT_FOUND', 404);
+
+      const resolvedClassName = (input.className || batch.className).trim();
+      const subjectCheck = validateRoutineSubjectSelection({
+        className: resolvedClassName,
+        subjectMode: input.subjectMode,
+        subjectId: input.subjectId,
+      });
+      if (!subjectCheck.valid) {
+        throw appError(subjectCheck.error || 'Invalid subject selection.', 'VALIDATION_ERROR', 400);
+      }
+
+      let resolvedSubjectId = '';
+      if (subjectCheck.effectiveMode === 'SUBJECT_WISE') {
+        const subject = db.subjects.find((s) => s.subjectId === input.subjectId);
+        if (!subject) throw appError('Selected subject not found.', 'RECORD_NOT_FOUND', 404);
+        resolvedSubjectId = subject.subjectId;
+      }
+
+      const resolvedTeacherId = input.teacherId?.trim() || undefined;
+      if (resolvedTeacherId && !db.teachers.some((t) => t.teacherId === resolvedTeacherId)) {
+        throw appError('Assigned teacher not found.', 'RECORD_NOT_FOUND', 404);
+      }
+
+      let resolvedSubstituteId = input.substituteForTeacherId?.trim() || undefined;
+      if (resolvedSubstituteId) {
+        if (!db.teachers.some((t) => t.teacherId === resolvedSubstituteId)) {
+          throw appError('Covered teacher not found.', 'RECORD_NOT_FOUND', 404);
+        }
+        if (resolvedSubstituteId === resolvedTeacherId) {
+          resolvedSubstituteId = undefined;
+        }
+      }
+
+      const allowPrivate = canAccessPrivateBatch(actor.role);
+      const uniqueMergedBatchIds = Array.from(
+        new Set((input.mergedBatchIds || []).map((id) => id.trim()).filter((id) => id && id !== batch.batchId))
+      );
+      const mergedBatches: Batch[] = [];
+      for (const bid of uniqueMergedBatchIds) {
+        const mb = db.batches.find((b) => b.batchId === bid);
+        if (!mb) throw appError(`Merged batch "${bid}" not found.`, 'RECORD_NOT_FOUND', 404);
+        if (mb.visibility === 'PRIVATE' && !allowPrivate) {
+          throw appError('Access denied for private merged batch.', 'ACCESS_DENIED', 403);
+        }
+        mergedBatches.push(mb);
+      }
+      const mergedClassNames = Array.from(
+        new Set(mergedBatches.map((mb) => mb.className.trim()).filter(Boolean))
+      );
+      const isMergedClass =
+        Boolean(input.isMergedClass) || mergedBatches.length > 0 || Boolean(resolvedSubstituteId);
 
       const maxNum = db.classRoutines.reduce((m, r) => {
         const n = Number(r.slotId.replace(/\D/g, ''));
@@ -3968,9 +4041,14 @@ export const mmsService = {
       const slot: ClassRoutineSlot = {
         slotId: `RTN-${String(maxNum + 1).padStart(3, '0')}`,
         batchId: batch.batchId,
-        className: (input.className || batch.className).trim(),
-        subjectId: subject.subjectId,
-        teacherId: input.teacherId?.trim() || undefined,
+        className: resolvedClassName,
+        subjectMode: subjectCheck.effectiveMode,
+        subjectId: resolvedSubjectId,
+        teacherId: resolvedTeacherId,
+        substituteForTeacherId: isMergedClass ? resolvedSubstituteId : undefined,
+        isMergedClass,
+        mergedBatchIds: isMergedClass && uniqueMergedBatchIds.length > 0 ? uniqueMergedBatchIds : undefined,
+        mergedClassNames: isMergedClass && mergedClassNames.length > 0 ? mergedClassNames : undefined,
         dayOfWeek: input.dayOfWeek,
         startTime: input.startTime.trim(),
         endTime: input.endTime.trim(),
@@ -3993,8 +4071,12 @@ export const mmsService = {
     patch: Partial<{
       batchId: string;
       className: string;
+      subjectMode: RoutineSubjectMode;
       subjectId: string;
       teacherId?: string;
+      substituteForTeacherId?: string;
+      isMergedClass?: boolean;
+      mergedBatchIds?: string[];
       dayOfWeek: DayOfWeek;
       startTime: string;
       endTime: string;
@@ -4006,6 +4088,13 @@ export const mmsService = {
     return mmsRepository.withWriteLock((db) => {
       const target = db.classRoutines.find((r) => r.slotId === slotId);
       if (!target) throw appError('Routine slot not found.', 'RECORD_NOT_FOUND', 404);
+
+      const allowPrivate = canAccessPrivateBatch(actor.role);
+      const existingBatch = db.batches.find((b) => b.batchId === target.batchId);
+      if (existingBatch?.visibility === 'PRIVATE' && !allowPrivate) {
+        throw appError('Access denied for private batch.', 'ACCESS_DENIED', 403);
+      }
+
       const nextStart = patch.startTime !== undefined ? patch.startTime.trim() : target.startTime;
       const nextEnd = patch.endTime !== undefined ? patch.endTime.trim() : target.endTime;
       const rangeCheck = validateRoutineTimeRange(nextStart, nextEnd);
@@ -4013,16 +4102,102 @@ export const mmsService = {
         throw appError(rangeCheck.error || 'Invalid class time range.', 'VALIDATION_ERROR', 400);
       }
 
-      const prev = { ...target };
+      let nextBatchId = target.batchId;
+      let nextClassName = target.className;
       if (patch.batchId !== undefined) {
         const batch = db.batches.find((b) => b.batchId === patch.batchId);
         if (!batch) throw appError('Selected batch not found.', 'RECORD_NOT_FOUND', 404);
-        target.batchId = batch.batchId;
-        if (!patch.className) target.className = batch.className;
+        if (batch.visibility === 'PRIVATE' && !allowPrivate) {
+          throw appError('Access denied for private batch.', 'ACCESS_DENIED', 403);
+        }
+        nextBatchId = batch.batchId;
+        if (patch.className === undefined) nextClassName = batch.className;
       }
-      if (patch.className !== undefined) target.className = patch.className.trim();
-      if (patch.subjectId !== undefined) target.subjectId = patch.subjectId;
-      if (patch.teacherId !== undefined) target.teacherId = patch.teacherId.trim() || undefined;
+      if (patch.className !== undefined) {
+        nextClassName = patch.className.trim();
+      }
+
+      const nextSubjectMode: RoutineSubjectMode =
+        patch.subjectMode !== undefined
+          ? patch.subjectMode
+          : target.subjectMode || 'SUBJECT_WISE';
+      const nextSubjectIdInput =
+        patch.subjectId !== undefined ? patch.subjectId.trim() : target.subjectId;
+
+      const subjectCheck = validateRoutineSubjectSelection({
+        className: nextClassName,
+        subjectMode: nextSubjectMode,
+        subjectId: nextSubjectIdInput,
+      });
+      if (!subjectCheck.valid) {
+        throw appError(subjectCheck.error || 'Invalid subject selection.', 'VALIDATION_ERROR', 400);
+      }
+
+      let resolvedSubjectId = '';
+      if (subjectCheck.effectiveMode === 'SUBJECT_WISE') {
+        const subject = db.subjects.find((s) => s.subjectId === nextSubjectIdInput);
+        if (!subject) throw appError('Selected subject not found.', 'RECORD_NOT_FOUND', 404);
+        resolvedSubjectId = subject.subjectId;
+      }
+
+      const nextTeacherId =
+        patch.teacherId !== undefined ? patch.teacherId.trim() || undefined : target.teacherId;
+      if (nextTeacherId && !db.teachers.some((t) => t.teacherId === nextTeacherId)) {
+        throw appError('Assigned teacher not found.', 'RECORD_NOT_FOUND', 404);
+      }
+
+      let nextSubstituteId =
+        patch.substituteForTeacherId !== undefined
+          ? patch.substituteForTeacherId.trim() || undefined
+          : target.substituteForTeacherId;
+      if (nextSubstituteId) {
+        if (!db.teachers.some((t) => t.teacherId === nextSubstituteId)) {
+          throw appError('Covered teacher not found.', 'RECORD_NOT_FOUND', 404);
+        }
+        if (nextSubstituteId === nextTeacherId) {
+          nextSubstituteId = undefined;
+        }
+      }
+
+      const rawMergedIds =
+        patch.mergedBatchIds !== undefined ? patch.mergedBatchIds : target.mergedBatchIds || [];
+      const uniqueMergedBatchIds = Array.from(
+        new Set(rawMergedIds.map((id) => id.trim()).filter((id) => id && id !== nextBatchId))
+      );
+      const mergedBatches: Batch[] = [];
+      for (const bid of uniqueMergedBatchIds) {
+        const mb = db.batches.find((b) => b.batchId === bid);
+        if (!mb) throw appError(`Merged batch "${bid}" not found.`, 'RECORD_NOT_FOUND', 404);
+        if (mb.visibility === 'PRIVATE' && !allowPrivate) {
+          throw appError('Access denied for private merged batch.', 'ACCESS_DENIED', 403);
+        }
+        mergedBatches.push(mb);
+      }
+      const mergedClassNames = Array.from(
+        new Set(mergedBatches.map((mb) => mb.className.trim()).filter(Boolean))
+      );
+
+      let nextIsMerged =
+        patch.isMergedClass !== undefined ? Boolean(patch.isMergedClass) : Boolean(target.isMergedClass);
+      if (patch.isMergedClass === false) {
+        // Explicit toggle off clears merged batches & substitute metadata
+        nextIsMerged = false;
+      } else if (mergedBatches.length > 0 || Boolean(nextSubstituteId)) {
+        nextIsMerged = true;
+      }
+
+      const prev = { ...target };
+      target.batchId = nextBatchId;
+      target.className = nextClassName;
+      target.subjectMode = subjectCheck.effectiveMode;
+      target.subjectId = resolvedSubjectId;
+      target.teacherId = nextTeacherId;
+      target.isMergedClass = nextIsMerged;
+      target.substituteForTeacherId = nextIsMerged ? nextSubstituteId : undefined;
+      target.mergedBatchIds =
+        nextIsMerged && uniqueMergedBatchIds.length > 0 ? uniqueMergedBatchIds : undefined;
+      target.mergedClassNames =
+        nextIsMerged && mergedClassNames.length > 0 ? mergedClassNames : undefined;
       if (patch.dayOfWeek !== undefined) target.dayOfWeek = patch.dayOfWeek;
       target.startTime = nextStart;
       target.endTime = nextEnd;
@@ -4135,16 +4310,34 @@ export const mmsService = {
       };
     });
 
+    const allBatchMap = new Map(db.batches.map((b) => [b.batchId, b]));
     const personalRoutines = sortRoutineSlots(
-      db.classRoutines.filter((r) => student.batchIds.includes(r.batchId))
+      db.classRoutines.filter(
+        (r) =>
+          student.batchIds.includes(r.batchId) ||
+          (r.mergedBatchIds || []).some((bid) => student.batchIds.includes(bid))
+      )
     ).map((r) => {
-      const batch = enrolledBatches.find((b) => b.batchId === r.batchId);
-      const sub = subjectMap.get(r.subjectId);
+      const batch = allBatchMap.get(r.batchId);
+      const sub = r.subjectId ? subjectMap.get(r.subjectId) : undefined;
+      const mergedBatchNames = (r.mergedBatchIds || []).map((bid) => {
+        const mb = allBatchMap.get(bid);
+        return mb ? `${mb.name} (${mb.className})` : bid;
+      });
       return {
         ...r,
         batchName: batch?.name || r.batchId,
-        subjectName: sub ? `${sub.name} (${sub.code})` : r.subjectId,
+        subjectName:
+          r.subjectMode === 'AS_PER_REQUIRED'
+            ? 'As per required'
+            : sub
+              ? `${sub.name} (${sub.code})`
+              : r.subjectId || 'Subject TBA',
         teacherName: r.teacherId ? teacherNameMap.get(r.teacherId) || 'Faculty' : 'Faculty',
+        mergedBatchNames: mergedBatchNames.length > 0 ? mergedBatchNames : undefined,
+        substituteForTeacherName: r.substituteForTeacherId
+          ? teacherNameMap.get(r.substituteForTeacherId) || undefined
+          : undefined,
       };
     });
 

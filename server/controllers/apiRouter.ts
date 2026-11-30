@@ -1616,8 +1616,12 @@ export function createApiRouter() {
   const routineSlotSchema = z.object({
     batchId: z.string().min(1, 'Batch is required'),
     className: z.string().trim().max(60).optional(),
-    subjectId: z.string().min(1, 'Subject is required'),
+    subjectMode: z.enum(['SUBJECT_WISE', 'AS_PER_REQUIRED']).optional(),
+    subjectId: z.string().trim().optional().or(z.literal('')),
     teacherId: z.string().optional().or(z.literal('')),
+    substituteForTeacherId: z.string().optional().or(z.literal('')),
+    isMergedClass: z.boolean().optional(),
+    mergedBatchIds: z.array(z.string().min(1)).max(12).optional(),
     dayOfWeek: z.enum(['Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']),
     startTime: z.string().regex(/^\d{2}:\d{2}$/, 'Use HH:MM 24-hour format'),
     endTime: z.string().regex(/^\d{2}:\d{2}$/, 'Use HH:MM 24-hour format'),
@@ -1631,7 +1635,12 @@ export function createApiRouter() {
       const parsed = routineSlotSchema.parse(req.body);
       const result = await mmsService.createRoutineSlot(
         areq.user!,
-        { ...parsed, teacherId: parsed.teacherId || undefined },
+        {
+          ...parsed,
+          subjectId: parsed.subjectId || '',
+          teacherId: parsed.teacherId || undefined,
+          substituteForTeacherId: parsed.substituteForTeacherId || undefined,
+        },
         areq.requestId
       );
       sendOk(areq, res, 'Class routine slot added.', result, 201);

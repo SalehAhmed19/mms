@@ -9,8 +9,10 @@ import {
   CreditCard,
   Crown,
   Download,
+  GitMerge,
   GraduationCap,
   KeyRound,
+  Layers,
   LogOut,
   MapPin,
   Printer,
@@ -154,6 +156,8 @@ interface StudentPortalPayload {
       batchName: string;
       subjectName: string;
       teacherName: string;
+      mergedBatchNames?: string[];
+      substituteForTeacherName?: string;
     }
   >;
   reportCard: StudentReportCard;
@@ -824,13 +828,31 @@ export function StudentPortalPage() {
                           {slots.map((slot) => (
                             <div
                               key={slot.slotId}
-                              className="p-3 rounded-[8px] bg-white border border-[#E7EBF2] space-y-1"
+                              className={`p-3 rounded-[8px] bg-white border space-y-1 ${
+                                slot.isMergedClass ? 'border-[#C7D2FE]' : 'border-[#E7EBF2]'
+                              }`}
                             >
                               <div className="text-[12px] font-semibold text-[#4263EB] tabular-nums flex items-center gap-1.5">
                                 <Clock className="h-3.5 w-3.5" />
                                 {formatTimeRange12h(slot.startTime, slot.endTime)}
                               </div>
-                              <div className="font-bold text-[#172033] text-[14px]">{slot.subjectName}</div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <div className="font-bold text-[#172033] text-[14px]">
+                                  {slot.subjectName}
+                                </div>
+                                {slot.subjectMode === 'AS_PER_REQUIRED' && (
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold bg-[#ECFDF5] text-[#0F766E] border border-[#A7F3D0]">
+                                    <Layers className="h-2.5 w-2.5" />
+                                    সকল সাবজেক্ট সমন্বয়
+                                  </span>
+                                )}
+                                {slot.isMergedClass && (
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold bg-[#EEF2FF] text-[#4263EB] border border-[#C7D2FE]">
+                                    <GitMerge className="h-2.5 w-2.5" />
+                                    Merged Class
+                                  </span>
+                                )}
+                              </div>
                               <div className="text-[12px] text-[#64748B]">
                                 {slot.teacherName}
                                 {slot.room ? (
@@ -839,7 +861,17 @@ export function StudentPortalPage() {
                                   </span>
                                 ) : null}
                               </div>
-                              <div className="text-[11px] text-[#94A3B8]">{slot.batchName}</div>
+                              {slot.substituteForTeacherName && (
+                                <div className="text-[11px] text-[#B45309] font-medium">
+                                  Covering for: {slot.substituteForTeacherName}
+                                </div>
+                              )}
+                              <div className="text-[11px] text-[#94A3B8]">
+                                {slot.batchName}
+                                {slot.mergedBatchNames && slot.mergedBatchNames.length > 0
+                                  ? ` + ${slot.mergedBatchNames.join(', ')}`
+                                  : ''}
+                              </div>
                             </div>
                           ))}
                         </div>

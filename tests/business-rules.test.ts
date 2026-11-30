@@ -68,8 +68,12 @@ import {
 } from '../src/lib/academicReports';
 import {
   detectRoutineConflicts,
+  doesSlotMatchFilters,
+  formatRoutineSubjectLabel,
   formatTimeRange12h,
+  isPrimaryClassLevel,
   sortRoutineSlots,
+  validateRoutineSubjectSelection,
   validateRoutineTimeRange,
 } from '../src/lib/classRoutine';
 import {
@@ -85,7 +89,7 @@ import {
   applyTeacherReorderAndRenumberInPlace,
   reorderSubsetById,
 } from '../src/lib/reorderHelpers';
-import type { AttendanceSession, Batch, Course, Enrollment, QRToken, RevenueAllocation, Student, Subject, Teacher, TeacherAssignment } from '../src/types/mms';
+import type { AttendanceSession, Batch, ClassRoutineSlot, Course, Enrollment, QRToken, RevenueAllocation, Student, Subject, Teacher, TeacherAssignment } from '../src/types/mms';
 
 test('ID Generation: MIE-S001, MIE-T001, MIE-ST001 formats sequentially', () => {
   assert.equal(formatInstitutionalId('STUDENT', 1), 'MIE-S001');
@@ -2510,13 +2514,207 @@ test('35. Custom Attendance Times: Dhaka timestamp conversion, duration math, an
   assert.equal(absentOk.exitTimestamp, undefined);
 });
 
+test('Class Routine Policy: Class 1–5 allows As per required or Specific Subject, while Class 6+ strictly requires Subject-Wise', () => {
+  // Primary classes (1–5) in English, Bangla, and Roman numerals
+  for (const label of [
+    'Class 1',
+    'Class 2',
+    'Class 3',
+    'Class 4',
+    'Class 5',
+    'Class 5 (Morning)',
+    'Grade 3',
+    '4',
+    'Class IV',
+    'ক্লাস ১',
+    'ক্লাস ৫',
+    'পঞ্চম শ্রেণি',
+  ]) {
+    assert.equal(isPrimaryClassLevel(label), true, `Expected primary=true for "${label}"`);
+  }
 
+  // Class 6 and above must strictly NOT be treated as primary
+  for (const label of [
+    'Class 6',
+    'Class 7',
+    'Class 8',
+    'Class 9',
+    'Class 10',
+    'Class 11',
+    'Class 12',
+    'Class VI',
+    'SSC 2026',
+    'HSC 1st Year',
+    'ক্লাস ৬',
+    'ক্লাস ১০',
+  ]) {
+    assert.equal(isPrimaryClassLevel(label), false, `Expected primary=false for "${label}"`);
+  }
 
+  // Class 4 with AS_PER_REQUIRED succeeds without a subjectId
+  const c4Combined = validateRoutineSubjectSelection({
+    className: 'Class 4',
+    subjectMode: 'AS_PER_REQUIRED',
+    subjectId: '',
+  });
+  assert.equal(c4Combined.valid, true);
+  assert.equal(c4Combined.effectiveMode, 'AS_PER_REQUIRED');
 
+  // Class 4 with specific subject also succeeds
+  const c4Specific = validateRoutineSubjectSelection({
+    className: 'Class 4',
+    subjectMode: 'SUBJECT_WISE',
+    subjectId: 'SUB-ENG',
+  });
+  assert.equal(c4Specific.valid, true);
+  assert.equal(c4Specific.effectiveMode, 'SUBJECT_WISE');
 
+  // Class 6 and Class 10 strictly reject AS_PER_REQUIRED
+  const c6Combined = validateRoutineSubjectSelection({
+    className: 'Class 6',
+    subjectMode: 'AS_PER_REQUIRED',
+    subjectId: '',
+  });
+  assert.equal(c6Combined.valid, false);
 
+  const c10Combined = validateRoutineSubjectSelection({
+    className: 'Class 10',
+    subjectMode: 'AS_PER_REQUIRED',
+    subjectId: '',
+  });
+  assert.equal(c10Combined.valid, false);
 
+  // Class 10 SUBJECT_WISE without subjectId is rejected; with subjectId succeeds
+  assert.equal(
+    validateRoutineSubjectSelection({
+      className: 'Class 10',
+      subjectMode: 'SUBJECT_WISE',
+      subjectId: '',
+    }).valid,
+    false
+  );
+  assert.equal(
+    validateRoutineSubjectSelection({
+      className: 'Class 10',
+      subjectMode: 'SUBJECT_WISE',
+      subjectId: 'SUB-PHY',
+    }).valid,
+    true
+  );
 
+  // Subject label formatting
+  const subjectMap = new Map([['SUB-PHY', { name: 'Physics', code: 'PHY-C10' }]]);
+  assert.equal(
+    formatRoutineSubjectLabel({ subjectMode: 'AS_PER_REQUIRED', subjectId: '' }, subjectMap),
+    'As per required'
+  );
+  assert.equal(
+    formatRoutineSubjectLabel({ subjectMode: 'SUBJECT_WISE', subjectId: 'SUB-PHY' }, subjectMap),
+    'Physics (PHY-C10)'
+  );
+});
 
+test('Class Routine Merged / Substitute Classes: Permits same-teacher merges while catching batch double-booking & different-teacher room conflicts', () => {
+  const existing: ClassRoutineSlot[] = [
+    {
+      slotId: 'RTN-001',
+      batchId: 'BAT-001',
+      className: 'Class 9',
+      subjectMode: 'SUBJECT_WISE',
+      subjectId: 'SUB-MTH',
+      teacherId: 'MIE-T001',
+      dayOfWeek: 'Saturday',
+      startTime: '16:00',
+      endTime: '17:00',
+      room: 'Room 201',
+      createdAt: '2026-11-01T00:00:00.000Z',
+      updatedAt: '2026-11-01T00:00:00.000Z',
+    },
+  ];
 
+  // 1. Without merge flag, same teacher overlapping on another batch triggers TEACHER_OVERLAP & ROOM_OVERLAP
+  const unmerged = detectRoutineConflicts(
+    {
+      batchId: 'BAT-002',
+      teacherId: 'MIE-T001',
+      dayOfWeek: 'Saturday',
+      startTime: '16:00',
+      endTime: '17:00',
+      room: 'Room 201',
+      isMergedClass: false,
+    },
+    existing
+  );
+  assert.ok(unmerged.some((c) => c.type === 'TEACHER_OVERLAP'));
+  assert.ok(unmerged.some((c) => c.type === 'ROOM_OVERLAP'));
 
+  // 2. With isMergedClass: true, the SAME teacher merging BAT-002 in Room 201 produces ZERO conflicts
+  const mergedSameTeacher = detectRoutineConflicts(
+    {
+      batchId: 'BAT-002',
+      teacherId: 'MIE-T001',
+      dayOfWeek: 'Saturday',
+      startTime: '16:00',
+      endTime: '17:00',
+      room: 'Room 201',
+      isMergedClass: true,
+    },
+    existing
+  );
+  assert.equal(mergedSameTeacher.length, 0);
+
+  // 3. Different teacher trying to use Room 201 at the same time STILL triggers ROOM_OVERLAP even if merged
+  const diffTeacherRoom = detectRoutineConflicts(
+    {
+      batchId: 'BAT-003',
+      teacherId: 'MIE-T002',
+      dayOfWeek: 'Saturday',
+      startTime: '16:00',
+      endTime: '17:00',
+      room: 'Room 201',
+      isMergedClass: true,
+    },
+    existing
+  );
+  assert.equal(diffTeacherRoom.some((c) => c.type === 'ROOM_OVERLAP'), true);
+  assert.equal(diffTeacherRoom.some((c) => c.type === 'TEACHER_OVERLAP'), false);
+
+  // 4. Including an already-scheduled batch in mergedBatchIds triggers BATCH_OVERLAP
+  const duplicateMergedBatch = detectRoutineConflicts(
+    {
+      batchId: 'BAT-002',
+      mergedBatchIds: ['BAT-001'],
+      teacherId: 'MIE-T001',
+      dayOfWeek: 'Saturday',
+      startTime: '16:00',
+      endTime: '17:00',
+      room: 'Room 201',
+      isMergedClass: true,
+    },
+    existing
+  );
+  assert.equal(duplicateMergedBatch.some((c) => c.type === 'BATCH_OVERLAP'), true);
+
+  // 5. Filter matching recognizes mergedBatchIds, mergedClassNames, and substituteForTeacherId
+  const mergedSlot: ClassRoutineSlot = {
+    slotId: 'RTN-002',
+    batchId: 'BAT-002',
+    className: 'Class 8',
+    subjectMode: 'SUBJECT_WISE',
+    subjectId: 'SUB-SCI',
+    teacherId: 'MIE-T001',
+    substituteForTeacherId: 'MIE-T003',
+    isMergedClass: true,
+    mergedBatchIds: ['BAT-004'],
+    mergedClassNames: ['Class 7'],
+    dayOfWeek: 'Sunday',
+    startTime: '15:00',
+    endTime: '16:00',
+    createdAt: '2026-11-01T00:00:00.000Z',
+    updatedAt: '2026-11-01T00:00:00.000Z',
+  };
+  assert.equal(doesSlotMatchFilters(mergedSlot, { batchFilter: 'BAT-004' }), true);
+  assert.equal(doesSlotMatchFilters(mergedSlot, { classFilter: 'Class 7' }), true);
+  assert.equal(doesSlotMatchFilters(mergedSlot, { teacherFilter: 'MIE-T003' }), true);
+  assert.equal(doesSlotMatchFilters(mergedSlot, { batchFilter: 'BAT-999' }), false);
+});

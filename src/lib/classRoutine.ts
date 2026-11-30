@@ -1,4 +1,4 @@
-import type { ClassRoutineSlot, DayOfWeek } from '../types/mms';
+import type { ClassRoutineSlot, DayOfWeek, RoutineSubjectMode } from '../types/mms';
 
 /**
  * Canonical Bangladesh coaching institute week order (Saturday through Friday).
@@ -22,6 +22,126 @@ export const ROUTINE_DAY_LABELS: Record<DayOfWeek, { en: string; shortEn: string
   Thursday: { en: 'Thursday', shortEn: 'Thu', bn: 'বৃহস্পতিবার' },
   Friday: { en: 'Friday', shortEn: 'Fri', bn: 'শুক্রবার' },
 };
+
+const BANGLA_DIGIT_MAP: Record<string, string> = {
+  '০': '0',
+  '১': '1',
+  '২': '2',
+  '৩': '3',
+  '৪': '4',
+  '৫': '5',
+  '৬': '6',
+  '৭': '7',
+  '৮': '8',
+  '৯': '9',
+};
+
+function normalizeBanglaDigits(input: string): string {
+  return input.replace(/[০-৯]/g, (ch) => BANGLA_DIGIT_MAP[ch] ?? ch);
+}
+
+/**
+ * Returns true if the given class label belongs to Primary level (Class 1 through Class 5).
+ * Supports English ("Class 1"–"Class 5", "Grade 3", "Std 4", "Class IV", "1"–"5") and
+ * Bangla ("ক্লাস ১"–"ক্লাস ৫", "প্রথম"–"পঞ্চম") while strictly excluding Class 6–12, SSC, HSC, etc.
+ */
+export function isPrimaryClassLevel(className: string): boolean {
+  const raw = (className || '').trim();
+  if (!raw) return false;
+
+  const normalized = normalizeBanglaDigits(raw).replace(/\s+/g, ' ').trim();
+
+  // Bangla ordinal names for classes 1–5
+  if (/(?:^|[\s\-–—(])(প্রথম|দ্বিতীয়|দ্বিতীয়|তৃতীয়|তৃতীয়|চতুর্থ|পঞ্চম)(?:$|[\s\-–—)])/.test(normalized)) {
+    return true;
+  }
+
+  // Roman numerals I–V (strictly bounded so VI, IX, XI do not match)
+  if (/^(?:class|grade|std\.?|standard)\s+(?:i|ii|iii|iv|v)(?:$|[\s\-–—(/])/i.test(normalized)) {
+    return true;
+  }
+
+  // Numeric class level (1–5 only; 6–12 and 10+ return false)
+  const numericMatch =
+    /^(?:(?:class|grade|std\.?|standard|primary|ক্লাস|শ্রেণি|শ্রেণী)\s*[-–—:.]?\s*)?(\d{1,2})(?:$|[\s\-–—(/])/.exec(
+      normalized.toLowerCase()
+    );
+  if (numericMatch) {
+    const level = Number(numericMatch[1]);
+    return Number.isInteger(level) && level >= 1 && level <= 5;
+  }
+
+  return false;
+}
+
+/**
+ * Enforces the institute's routine subject policy:
+ * - Class 1–5: Allows either "AS_PER_REQUIRED" (all subjects combined) OR a specific subject ("SUBJECT_WISE").
+ * - Class 6 and above: Strictly requires "SUBJECT_WISE" with a specific subject selected.
+ */
+export function validateRoutineSubjectSelection(input: {
+  className: string;
+  subjectMode?: RoutineSubjectMode;
+  subjectId?: string;
+}): { valid: boolean; effectiveMode: RoutineSubjectMode; error?: string } {
+  const effectiveMode: RoutineSubjectMode =
+    input.subjectMode === 'AS_PER_REQUIRED' ? 'AS_PER_REQUIRED' : 'SUBJECT_WISE';
+
+  if (effectiveMode === 'AS_PER_REQUIRED') {
+    if (!isPrimaryClassLevel(input.className)) {
+      return {
+        valid: false,
+        effectiveMode,
+        error:
+          'As per required mode is only allowed for Class 1–5. Class 6 and above must follow a subject-wise routine.',
+      };
+    }
+    return { valid: true, effectiveMode: 'AS_PER_REQUIRED' };
+  }
+
+  if (!(input.subjectId || '').trim()) {
+    return {
+      valid: false,
+      effectiveMode: 'SUBJECT_WISE',
+      error: 'Please select a specific subject for this routine slot.',
+    };
+  }
+
+  return { valid: true, effectiveMode: 'SUBJECT_WISE' };
+}
+
+export function formatRoutineSubjectLabel(
+  slot: Pick<ClassRoutineSlot, 'subjectMode' | 'subjectId'>,
+  subjectMap?: Map<string, { name: string; code: string }>
+): string {
+  if (slot.subjectMode === 'AS_PER_REQUIRED') {
+    return 'As per required';
+  }
+  const sub = slot.subjectId ? subjectMap?.get(slot.subjectId) : undefined;
+  return sub ? `${sub.name} (${sub.code})` : slot.subjectId || 'Subject TBA';
+}
+
+export function doesSlotMatchFilters(
+  slot: ClassRoutineSlot,
+  filters: { batchFilter?: string; classFilter?: string; teacherFilter?: string }
+): boolean {
+  if (filters.batchFilter && filters.batchFilter !== 'ALL') {
+    const matchesPrimary = slot.batchId === filters.batchFilter;
+    const matchesMerged = (slot.mergedBatchIds || []).includes(filters.batchFilter);
+    if (!matchesPrimary && !matchesMerged) return false;
+  }
+  if (filters.classFilter && filters.classFilter !== 'ALL') {
+    const matchesPrimary = slot.className === filters.classFilter;
+    const matchesMerged = (slot.mergedClassNames || []).includes(filters.classFilter);
+    if (!matchesPrimary && !matchesMerged) return false;
+  }
+  if (filters.teacherFilter && filters.teacherFilter !== 'ALL') {
+    const matchesTeacher = slot.teacherId === filters.teacherFilter;
+    const matchesCovered = slot.substituteForTeacherId === filters.teacherFilter;
+    if (!matchesTeacher && !matchesCovered) return false;
+  }
+  return true;
+}
 
 export function parseTimeToMinutes(timeHHMM: string): number {
   const match = /^(\d{1,2}):(\d{2})$/.exec((timeHHMM || '').trim());
@@ -73,14 +193,17 @@ export interface RoutineConflict {
 }
 
 /**
- * Detects time overlaps on the same day for the same batch, teacher, or room.
- * Half-open intervals [start, end) are used so back-to-back classes (e.g. 08:00-09:00 & 09:00-10:00)
- * do NOT trigger a false conflict.
+ * Detects time overlaps on the same day for batches, teachers, or rooms.
+ * - Half-open intervals [start, end) avoid false conflicts for back-to-back classes.
+ * - Batch overlap checks both primary batchId and any mergedBatchIds so the same batch is never double-booked.
+ * - Merged / substitute sessions (isMergedClass: true) intentionally allow the SAME teacher to merge
+ *   multiple classes at the same time (including in the same room) without emitting false teacher/room conflicts,
+ *   while still alerting if a DIFFERENT teacher tries to book the same room.
  */
 export function detectRoutineConflicts(
   candidate: Pick<
     ClassRoutineSlot,
-    'dayOfWeek' | 'startTime' | 'endTime' | 'batchId' | 'teacherId' | 'room'
+    'dayOfWeek' | 'startTime' | 'endTime' | 'batchId' | 'teacherId' | 'room' | 'isMergedClass' | 'mergedBatchIds'
   > & { slotId?: string },
   existingSlots: ClassRoutineSlot[]
 ): RoutineConflict[] {
@@ -90,6 +213,9 @@ export function detectRoutineConflicts(
 
   const conflicts: RoutineConflict[] = [];
   const normRoom = (candidate.room || '').trim().toLowerCase();
+  const candidateBatchSet = new Set(
+    [candidate.batchId, ...(candidate.mergedBatchIds || [])].filter(Boolean)
+  );
 
   for (const slot of existingSlots) {
     if (candidate.slotId && slot.slotId === candidate.slotId) continue;
@@ -102,22 +228,32 @@ export function detectRoutineConflicts(
     const overlaps = cStart < sEnd && sStart < cEnd;
     if (!overlaps) continue;
 
-    if (slot.batchId === candidate.batchId) {
+    const slotBatchIds = [slot.batchId, ...(slot.mergedBatchIds || [])].filter(Boolean);
+    const hasSharedBatch = slotBatchIds.some((bid) => candidateBatchSet.has(bid));
+    if (hasSharedBatch) {
       conflicts.push({
         type: 'BATCH_OVERLAP',
         conflictingSlotId: slot.slotId,
         message: `Batch already has a class scheduled on ${slot.dayOfWeek} (${formatTimeRange12h(slot.startTime, slot.endTime)}).`,
       });
     }
-    if (candidate.teacherId && slot.teacherId && slot.teacherId === candidate.teacherId) {
+
+    const sameTeacher = Boolean(
+      candidate.teacherId && slot.teacherId && slot.teacherId === candidate.teacherId
+    );
+    const intentionalTeacherMerge =
+      sameTeacher && Boolean(candidate.isMergedClass || slot.isMergedClass);
+
+    if (sameTeacher && !intentionalTeacherMerge) {
       conflicts.push({
         type: 'TEACHER_OVERLAP',
         conflictingSlotId: slot.slotId,
-        message: `Assigned teacher is already teaching another class on ${slot.dayOfWeek} (${formatTimeRange12h(slot.startTime, slot.endTime)}).`,
+        message: `Assigned teacher is already teaching another class on ${slot.dayOfWeek} (${formatTimeRange12h(slot.startTime, slot.endTime)}). Enable "Merged / Combined Class" if the same teacher is merging classes.`,
       });
     }
+
     const slotRoom = (slot.room || '').trim().toLowerCase();
-    if (normRoom && slotRoom && normRoom === slotRoom) {
+    if (normRoom && slotRoom && normRoom === slotRoom && !intentionalTeacherMerge) {
       conflicts.push({
         type: 'ROOM_OVERLAP',
         conflictingSlotId: slot.slotId,

@@ -3,7 +3,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   CalendarClock,
+  Check,
   Clock,
+  GitMerge,
+  Layers,
   LayoutGrid,
   List,
   MapPin,
@@ -15,7 +18,12 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../../services/api/apiClient';
 import { useAuth } from '../../contexts/AuthContext';
-import type { BatchSubjectConfig, ClassRoutineSlot, DayOfWeek } from '../../types/mms';
+import type {
+  BatchSubjectConfig,
+  ClassRoutineSlot,
+  DayOfWeek,
+  RoutineSubjectMode,
+} from '../../types/mms';
 import {
   AccessRestrictedPanel,
   Button,
@@ -31,7 +39,10 @@ import {
 import {
   computeSlotDurationMinutes,
   detectRoutineConflicts,
+  doesSlotMatchFilters,
+  formatRoutineSubjectLabel,
   formatTimeRange12h,
+  isPrimaryClassLevel,
   ROUTINE_DAY_LABELS,
   ROUTINE_DAYS,
   sortRoutineSlots,
@@ -84,8 +95,12 @@ export function ClassRoutinePage() {
 
   const [batchId, setBatchId] = useState('');
   const [className, setClassName] = useState('');
+  const [subjectMode, setSubjectMode] = useState<RoutineSubjectMode>('SUBJECT_WISE');
   const [subjectId, setSubjectId] = useState('');
   const [teacherId, setTeacherId] = useState('');
+  const [isMergedClass, setIsMergedClass] = useState(false);
+  const [mergedBatchIds, setMergedBatchIds] = useState<string[]>([]);
+  const [substituteForTeacherId, setSubstituteForTeacherId] = useState('');
   const [dayOfWeek, setDayOfWeek] = useState<DayOfWeek>('Saturday');
   const [startTime, setStartTime] = useState('16:00');
   const [endTime, setEndTime] = useState('17:15');
@@ -122,17 +137,17 @@ export function ClassRoutinePage() {
   const classOptions = useMemo(() => {
     const set = new Set<string>();
     (data?.batches || []).forEach((b) => b.className && set.add(b.className));
-    (data?.routines || []).forEach((r) => r.className && set.add(r.className));
+    (data?.routines || []).forEach((r) => {
+      if (r.className) set.add(r.className);
+      (r.mergedClassNames || []).forEach((cn) => cn && set.add(cn));
+    });
     return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   }, [data]);
 
   const filteredRoutines = useMemo(() => {
-    const list = (data?.routines || []).filter((slot) => {
-      if (batchFilter !== 'ALL' && slot.batchId !== batchFilter) return false;
-      if (classFilter !== 'ALL' && slot.className !== classFilter) return false;
-      if (teacherFilter !== 'ALL' && slot.teacherId !== teacherFilter) return false;
-      return true;
-    });
+    const list = (data?.routines || []).filter((slot) =>
+      doesSlotMatchFilters(slot, { batchFilter, classFilter, teacherFilter })
+    );
     return sortRoutineSlots(list);
   }, [data, batchFilter, classFilter, teacherFilter]);
 
@@ -148,6 +163,14 @@ export function ClassRoutinePage() {
   }, [filteredRoutines]);
 
   const selectedBatch = batchId ? batchMap.get(batchId) : undefined;
+  const effectiveClassName = (className || selectedBatch?.className || '').trim();
+  const isPrimaryClass = useMemo(
+    () => isPrimaryClassLevel(effectiveClassName),
+    [effectiveClassName]
+  );
+  const effectiveSubjectMode: RoutineSubjectMode =
+    isPrimaryClass && subjectMode === 'AS_PER_REQUIRED' ? 'AS_PER_REQUIRED' : 'SUBJECT_WISE';
+
   const batchSubjectOptions = useMemo(() => {
     if (!data) return [];
     if (selectedBatch && selectedBatch.subjectIds.length > 0) {
@@ -156,18 +179,25 @@ export function ClassRoutinePage() {
     return data.subjects;
   }, [data, selectedBatch]);
 
+  const mergeableBatches = useMemo(
+    () => (data?.batches || []).filter((b) => b.batchId !== batchId),
+    [data, batchId]
+  );
+
   const timeValidation = useMemo(
     () => validateRoutineTimeRange(startTime, endTime),
     [startTime, endTime]
   );
 
   const draftConflicts = useMemo(() => {
-    if (!data || !batchId || !subjectId || !timeValidation.valid) return [];
+    if (!data || !batchId || !timeValidation.valid) return [];
     return detectRoutineConflicts(
       {
         slotId: editingSlot?.slotId,
         batchId,
         teacherId: teacherId || undefined,
+        isMergedClass,
+        mergedBatchIds: isMergedClass ? mergedBatchIds : undefined,
         dayOfWeek,
         startTime,
         endTime,
@@ -175,15 +205,34 @@ export function ClassRoutinePage() {
       },
       data.routines
     );
-  }, [data, editingSlot, batchId, subjectId, teacherId, dayOfWeek, startTime, endTime, room, timeValidation.valid]);
+  }, [
+    data,
+    editingSlot,
+    batchId,
+    teacherId,
+    isMergedClass,
+    mergedBatchIds,
+    dayOfWeek,
+    startTime,
+    endTime,
+    room,
+    timeValidation.valid,
+  ]);
 
   const saveMutation = useMutation({
     mutationFn: () => {
       const payload = {
         batchId,
-        className: className.trim() || selectedBatch?.className || '',
-        subjectId,
+        className: effectiveClassName,
+        subjectMode: effectiveSubjectMode,
+        subjectId: effectiveSubjectMode === 'AS_PER_REQUIRED' ? '' : subjectId,
         teacherId: teacherId || undefined,
+        isMergedClass,
+        mergedBatchIds: isMergedClass ? mergedBatchIds : [],
+        substituteForTeacherId:
+          isMergedClass && substituteForTeacherId && substituteForTeacherId !== teacherId
+            ? substituteForTeacherId
+            : '',
         dayOfWeek,
         startTime,
         endTime,
@@ -207,7 +256,8 @@ export function ClassRoutinePage() {
       setModalOpen(false);
       setEditingSlot(null);
     },
-    onError: (err: Error) => notify({ variant: 'error', title: 'Could not save routine slot', description: err.message }),
+    onError: (err: Error) =>
+      notify({ variant: 'error', title: 'Could not save routine slot', description: err.message }),
   });
 
   const deleteMutation = useMutation({
@@ -217,19 +267,27 @@ export function ClassRoutinePage() {
       queryClient.invalidateQueries({ queryKey: ['class-routines'] });
       setDeleteTarget(null);
     },
-    onError: (err: Error) => notify({ variant: 'error', title: 'Delete failed', description: err.message }),
+    onError: (err: Error) =>
+      notify({ variant: 'error', title: 'Delete failed', description: err.message }),
   });
 
   const openCreateModal = (defaultDay?: DayOfWeek) => {
-    const firstBatch = (batchFilter !== 'ALL' ? batchMap.get(batchFilter) : data?.batches[0]) || data?.batches[0];
+    const firstBatch =
+      (batchFilter !== 'ALL' ? batchMap.get(batchFilter) : data?.batches[0]) || data?.batches[0];
     const firstSubId = firstBatch?.subjectIds[0] || data?.subjects[0]?.subjectId || '';
     const cfg = firstBatch?.subjectConfigs?.find((c) => c.subjectId === firstSubId);
+    const defaultClass = firstBatch?.className || '';
+    const defaultPrimary = isPrimaryClassLevel(defaultClass);
 
     setEditingSlot(null);
     setBatchId(firstBatch?.batchId || '');
-    setClassName(firstBatch?.className || '');
+    setClassName(defaultClass);
+    setSubjectMode(defaultPrimary ? 'AS_PER_REQUIRED' : 'SUBJECT_WISE');
     setSubjectId(firstSubId);
     setTeacherId(cfg?.teacherId || firstBatch?.teacherIds[0] || '');
+    setIsMergedClass(false);
+    setMergedBatchIds([]);
+    setSubstituteForTeacherId('');
     setDayOfWeek(defaultDay || 'Saturday');
     setStartTime('16:00');
     setEndTime('17:15');
@@ -242,8 +300,16 @@ export function ClassRoutinePage() {
     setEditingSlot(slot);
     setBatchId(slot.batchId);
     setClassName(slot.className);
-    setSubjectId(slot.subjectId);
+    setSubjectMode(
+      slot.subjectMode === 'AS_PER_REQUIRED' && isPrimaryClassLevel(slot.className)
+        ? 'AS_PER_REQUIRED'
+        : 'SUBJECT_WISE'
+    );
+    setSubjectId(slot.subjectId || '');
     setTeacherId(slot.teacherId || '');
+    setIsMergedClass(Boolean(slot.isMergedClass));
+    setMergedBatchIds(slot.mergedBatchIds || []);
+    setSubstituteForTeacherId(slot.substituteForTeacherId || '');
     setDayOfWeek(slot.dayOfWeek);
     setStartTime(slot.startTime);
     setEndTime(slot.endTime);
@@ -254,13 +320,24 @@ export function ClassRoutinePage() {
 
   const handleBatchChange = (nextBatchId: string) => {
     setBatchId(nextBatchId);
+    setMergedBatchIds((prev) => prev.filter((id) => id !== nextBatchId));
     const b = batchMap.get(nextBatchId);
     if (b) {
       setClassName(b.className);
+      if (!isPrimaryClassLevel(b.className)) {
+        setSubjectMode('SUBJECT_WISE');
+      }
       const nextSub = b.subjectIds[0] || '';
       setSubjectId(nextSub);
       const cfg = b.subjectConfigs?.find((c) => c.subjectId === nextSub);
       setTeacherId(cfg?.teacherId || b.teacherIds[0] || '');
+    }
+  };
+
+  const handleClassNameChange = (nextClassName: string) => {
+    setClassName(nextClassName);
+    if (!isPrimaryClassLevel(nextClassName)) {
+      setSubjectMode('SUBJECT_WISE');
     }
   };
 
@@ -270,6 +347,25 @@ export function ClassRoutinePage() {
     if (cfg?.teacherId) {
       setTeacherId(cfg.teacherId);
     }
+  };
+
+  const toggleMergedBatch = (targetBatchId: string) => {
+    setMergedBatchIds((prev) =>
+      prev.includes(targetBatchId)
+        ? prev.filter((id) => id !== targetBatchId)
+        : [...prev, targetBatchId]
+    );
+  };
+
+  const formatMergedBatchSummary = (slot: ClassRoutineSlot) => {
+    const ids = slot.mergedBatchIds || [];
+    if (ids.length === 0) return '';
+    return ids
+      .map((id) => {
+        const b = batchMap.get(id);
+        return b ? `${b.name} (${b.className})` : id;
+      })
+      .join(', ');
   };
 
   if (!canRead) return <AccessRestrictedPanel />;
@@ -282,12 +378,17 @@ export function ClassRoutinePage() {
     .filter(Boolean)
     .join(' · ');
 
+  const canSubmit =
+    Boolean(batchId) &&
+    timeValidation.valid &&
+    (effectiveSubjectMode === 'AS_PER_REQUIRED' || Boolean(subjectId));
+
   return (
     <div className="space-y-5">
       <div className="no-print">
         <PageHeader
           title="Class Routine Builder"
-          description="Create, schedule, edit, and print weekly class timetables by batch, class, subject, and faculty with overlap conflict detection."
+          description="Create, schedule, edit, and print weekly timetables. Supports Class 1–5 'As per required' combined routines, Class 6+ subject-wise schedules, and merged/substitute classes."
           actions={
             <>
               <Button variant="outline" size="sm" onClick={printCurrentReport}>
@@ -400,7 +501,7 @@ export function ClassRoutinePage() {
         ) : filteredRoutines.length === 0 ? (
           <EmptyState
             title="No class slots scheduled for the current filter"
-            description="Add weekly class sessions with start/end times, room, subject, and faculty."
+            description="Add weekly class sessions with start/end times, room, subject (or 'As per required' for Class 1–5), and faculty."
             action={
               canWrite && (
                 <Button size="sm" onClick={() => openCreateModal()}>
@@ -449,14 +550,23 @@ export function ClassRoutinePage() {
                   ) : (
                     <div className="p-3 space-y-2.5">
                       {slots.map((slot) => {
-                        const sub = subjectMap.get(slot.subjectId);
                         const batch = batchMap.get(slot.batchId);
                         const teacher = slot.teacherId ? teacherMap.get(slot.teacherId) : undefined;
+                        const coveredTeacher = slot.substituteForTeacherId
+                          ? teacherMap.get(slot.substituteForTeacherId)
+                          : undefined;
                         const duration = computeSlotDurationMinutes(slot.startTime, slot.endTime);
+                        const isAsPerRequired = slot.subjectMode === 'AS_PER_REQUIRED';
+                        const mergedSummary = formatMergedBatchSummary(slot);
+
                         return (
                           <div
                             key={slot.slotId}
-                            className="p-3 rounded-[8px] bg-white border border-[#E7EBF2] space-y-1.5"
+                            className={`p-3 rounded-[8px] bg-white border space-y-1.5 ${
+                              slot.isMergedClass
+                                ? 'border-[#C7D2FE] bg-[#FAFBFD]'
+                                : 'border-[#E7EBF2]'
+                            }`}
                           >
                             <div className="flex items-start justify-between gap-2">
                               <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#4263EB] tabular-nums">
@@ -486,13 +596,36 @@ export function ClassRoutinePage() {
                               )}
                             </div>
 
-                            <div className="text-[14px] font-bold text-[#172033]">
-                              {sub ? `${sub.name} (${sub.code})` : slot.subjectId}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <div className="text-[14px] font-bold text-[#172033]">
+                                {formatRoutineSubjectLabel(slot, subjectMap)}
+                              </div>
+                              {isAsPerRequired && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold bg-[#ECFDF5] text-[#0F766E] border border-[#A7F3D0]">
+                                  <Layers className="h-2.5 w-2.5" />
+                                  সকল সাবজেক্ট সমন্বয়
+                                </span>
+                              )}
+                              {slot.isMergedClass && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold bg-[#EEF2FF] text-[#4263EB] border border-[#C7D2FE]">
+                                  <GitMerge className="h-2.5 w-2.5" />
+                                  Merged Class
+                                  {slot.mergedBatchIds && slot.mergedBatchIds.length > 0
+                                    ? ` (+${slot.mergedBatchIds.length})`
+                                    : ''}
+                                </span>
+                              )}
                             </div>
 
                             <div className="text-[12px] text-[#64748B]">
                               {batch?.name || slot.batchId} · {slot.className}
                             </div>
+
+                            {slot.isMergedClass && mergedSummary && (
+                              <div className="text-[11px] text-[#3B5BDB] font-medium">
+                                Combined with: {mergedSummary}
+                              </div>
+                            )}
 
                             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[#64748B] pt-1 border-t border-[#F1F5F9]">
                               <span className="inline-flex items-center gap-1">
@@ -506,6 +639,13 @@ export function ClassRoutinePage() {
                                 </span>
                               )}
                             </div>
+
+                            {coveredTeacher && (
+                              <div className="text-[11px] text-[#B45309] font-medium">
+                                Covering for: {coveredTeacher.fullName}
+                              </div>
+                            )}
+
                             {slot.notes && (
                               <div className="text-[11px] text-[#64748B] italic">{slot.notes}</div>
                             )}
@@ -535,9 +675,12 @@ export function ClassRoutinePage() {
               </thead>
               <tbody className="divide-y divide-[#E7EBF2]">
                 {filteredRoutines.map((slot) => {
-                  const sub = subjectMap.get(slot.subjectId);
                   const batch = batchMap.get(slot.batchId);
                   const teacher = slot.teacherId ? teacherMap.get(slot.teacherId) : undefined;
+                  const coveredTeacher = slot.substituteForTeacherId
+                    ? teacherMap.get(slot.substituteForTeacherId)
+                    : undefined;
+                  const mergedSummary = formatMergedBatchSummary(slot);
                   return (
                     <tr key={slot.slotId} className="hover:bg-[#F8FAFC]">
                       <td className="px-4 py-3 font-semibold text-[#243B64] whitespace-nowrap">
@@ -550,13 +693,38 @@ export function ClassRoutinePage() {
                         {formatTimeRange12h(slot.startTime, slot.endTime)}
                       </td>
                       <td className="px-4 py-3">
-                        <div className="font-medium text-[#172033]">{batch?.name || slot.batchId}</div>
+                        <div className="font-medium text-[#172033] flex flex-wrap items-center gap-1.5">
+                          <span>{batch?.name || slot.batchId}</span>
+                          {slot.isMergedClass && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold bg-[#EEF2FF] text-[#4263EB] border border-[#C7D2FE]">
+                              <GitMerge className="h-2.5 w-2.5" />
+                              Merged
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[12px] text-[#64748B]">{slot.className}</div>
+                        {slot.isMergedClass && mergedSummary && (
+                          <div className="text-[11px] text-[#3B5BDB] mt-0.5">
+                            + {mergedSummary}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3 font-semibold text-[#172033]">
-                        {sub ? `${sub.name} (${sub.code})` : slot.subjectId}
+                        <div>{formatRoutineSubjectLabel(slot, subjectMap)}</div>
+                        {slot.subjectMode === 'AS_PER_REQUIRED' && (
+                          <div className="text-[11px] font-normal text-[#0F766E]">
+                            সকল সাবজেক্ট সমন্বয় (Class 1–5)
+                          </div>
+                        )}
                       </td>
-                      <td className="px-4 py-3 text-[#64748B]">{teacher?.fullName || 'TBA'}</td>
+                      <td className="px-4 py-3 text-[#64748B]">
+                        <div>{teacher?.fullName || 'TBA'}</div>
+                        {coveredTeacher && (
+                          <div className="text-[11px] text-[#B45309]">
+                            Covering: {coveredTeacher.fullName}
+                          </div>
+                        )}
+                      </td>
                       <td className="px-4 py-3 text-[#64748B]">{slot.room || '—'}</td>
                       {canWrite && (
                         <td className="px-4 py-3 no-print">
@@ -590,7 +758,7 @@ export function ClassRoutinePage() {
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title={editingSlot ? `Edit Routine Slot — ${editingSlot.slotId}` : 'Add Class Routine Slot'}
-        description="Set the day, start & end time, subject, teacher, and room. Overlap conflicts are highlighted live."
+        description="Set the day, class timing, subject mode, teacher, and optional multi-class merge coordination."
         footer={
           <div className="flex justify-end gap-2">
             <Button variant="outline" size="sm" onClick={() => setModalOpen(false)}>
@@ -599,7 +767,7 @@ export function ClassRoutinePage() {
             <Button
               size="sm"
               loading={saveMutation.isPending}
-              disabled={!batchId || !subjectId || !timeValidation.valid}
+              disabled={!canSubmit}
               onClick={() => saveMutation.mutate()}
             >
               <CalendarClock className="h-4 w-4" />
@@ -622,7 +790,7 @@ export function ClassRoutinePage() {
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Field label="Batch" required>
+            <Field label="Primary Batch" required>
               <select
                 value={batchId}
                 onChange={(e) => handleBatchChange(e.target.value)}
@@ -636,35 +804,110 @@ export function ClassRoutinePage() {
                 ))}
               </select>
             </Field>
-            <Field label="Class" required>
+            <Field
+              label="Class"
+              required
+              helperText={
+                isPrimaryClass
+                  ? 'Primary (Class 1–5): Supports "As per required" or specific subject'
+                  : effectiveClassName
+                    ? 'Class 6+: Subject-wise routine'
+                    : undefined
+              }
+            >
               <input
                 value={className}
-                onChange={(e) => setClassName(e.target.value)}
-                placeholder="e.g. Class 10"
+                onChange={(e) => handleClassNameChange(e.target.value)}
+                placeholder="e.g. Class 4 or Class 10"
                 className={inputClass}
               />
             </Field>
           </div>
 
+          {/* Class 1–5 Flexible Subject Mode Selector */}
+          {isPrimaryClass && (
+            <div className="p-3 rounded-[10px] bg-[#F0FDF9] border border-[#A7F3D0] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12px] font-semibold text-[#0F766E] flex items-center gap-1.5">
+                  <Layers className="h-3.5 w-3.5" />
+                  Primary Routine Mode (Class 1–5)
+                </span>
+                <span className="text-[11px] text-[#0F766E]/80">ক্লাস ১–৫ বিশেষ অপশন</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSubjectMode('AS_PER_REQUIRED')}
+                  className={`px-3 py-2 rounded-[8px] border text-left transition-colors cursor-pointer ${
+                    effectiveSubjectMode === 'AS_PER_REQUIRED'
+                      ? 'bg-[#0F766E] text-white border-[#0F766E]'
+                      : 'bg-white text-[#172033] border-[#D1FAE5] hover:border-[#0F766E]/50'
+                  }`}
+                >
+                  <div className="text-[12px] font-semibold">As per required</div>
+                  <div
+                    className={`text-[11px] ${
+                      effectiveSubjectMode === 'AS_PER_REQUIRED' ? 'text-white/85' : 'text-[#64748B]'
+                    }`}
+                  >
+                    সকল সাবজেক্ট সমন্বয়
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSubjectMode('SUBJECT_WISE')}
+                  className={`px-3 py-2 rounded-[8px] border text-left transition-colors cursor-pointer ${
+                    effectiveSubjectMode === 'SUBJECT_WISE'
+                      ? 'bg-[#243B64] text-white border-[#243B64]'
+                      : 'bg-white text-[#172033] border-[#D1FAE5] hover:border-[#243B64]/50'
+                  }`}
+                >
+                  <div className="text-[12px] font-semibold">Specific Subject</div>
+                  <div
+                    className={`text-[11px] ${
+                      effectiveSubjectMode === 'SUBJECT_WISE' ? 'text-white/85' : 'text-[#64748B]'
+                    }`}
+                  >
+                    নির্দিষ্ট সাবজেক্ট সিলেক্ট
+                  </div>
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Field label="Subject" required>
-              <select
-                value={subjectId}
-                onChange={(e) => handleSubjectChange(e.target.value)}
-                className={selectClass}
-              >
-                <option value="">Select subject</option>
-                {batchSubjectOptions.map((s) => (
-                  <option key={s.subjectId} value={s.subjectId}>
-                    {s.name} ({s.code})
-                  </option>
-                ))}
-              </select>
-            </Field>
+            {effectiveSubjectMode === 'AS_PER_REQUIRED' ? (
+              <Field label="Subject">
+                <div className="min-h-10 px-3 py-1.5 rounded-[8px] border border-[#A7F3D0] bg-[#ECFDF5] text-[#0F766E] text-[12px] font-semibold flex items-center gap-2 leading-snug">
+                  <Layers className="h-4 w-4 shrink-0" />
+                  <span>As per required (সকল সাবজেক্ট সমন্বয়)</span>
+                </div>
+              </Field>
+            ) : (
+              <Field label="Subject" required>
+                <select
+                  value={subjectId}
+                  onChange={(e) => handleSubjectChange(e.target.value)}
+                  className={selectClass}
+                >
+                  <option value="">Select subject</option>
+                  {batchSubjectOptions.map((s) => (
+                    <option key={s.subjectId} value={s.subjectId}>
+                      {s.name} ({s.code})
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
+
             <Field label="Assigned Teacher">
               <select
                 value={teacherId}
-                onChange={(e) => setTeacherId(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setTeacherId(next);
+                  if (substituteForTeacherId === next) setSubstituteForTeacherId('');
+                }}
                 className={selectClass}
               >
                 <option value="">TBA / Unassigned</option>
@@ -691,7 +934,11 @@ export function ClassRoutinePage() {
                 ))}
               </select>
             </Field>
-            <Field label="Start Time" required error={!timeValidation.valid ? timeValidation.error : undefined}>
+            <Field
+              label="Start Time"
+              required
+              error={!timeValidation.valid ? timeValidation.error : undefined}
+            >
               <input
                 type="time"
                 value={startTime}
@@ -709,6 +956,97 @@ export function ClassRoutinePage() {
             </Field>
           </div>
 
+          {/* Merged / Substitute Multi-Class Coordination */}
+          <div className="p-3.5 rounded-[10px] bg-[#F8FAFC] border border-[#E7EBF2] space-y-3">
+            <label
+              htmlFor="routine-merged-toggle"
+              className="flex items-start gap-2.5 cursor-pointer select-none"
+            >
+              <input
+                id="routine-merged-toggle"
+                type="checkbox"
+                checked={isMergedClass}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setIsMergedClass(checked);
+                  if (!checked) {
+                    setMergedBatchIds([]);
+                    setSubstituteForTeacherId('');
+                  }
+                }}
+                className="mt-0.5 h-4 w-4 rounded border-[#CBD5E1] text-[#4263EB] focus:ring-[#4263EB]"
+              />
+              <div>
+                <div className="text-[13px] font-semibold text-[#243B64] flex items-center gap-1.5">
+                  <GitMerge className="h-3.5 w-3.5 text-[#4263EB]" />
+                  Merge / Combine Multiple Classes (বিকল্প / সমন্বিত ক্লাস)
+                </div>
+                <div className="text-[11px] text-[#64748B] mt-0.5">
+                  Use when a teacher is absent or one teacher merges multiple batches/classes together at the same time.
+                </div>
+              </div>
+            </label>
+
+            {isMergedClass && (
+              <div className="pt-2 border-t border-[#E7EBF2] space-y-3">
+                <div className="space-y-1.5">
+                  <div className="text-[12px] font-semibold text-[#243B64]">
+                    Additional Batches to Merge (Optional)
+                  </div>
+                  {mergeableBatches.length === 0 ? (
+                    <div className="text-[12px] text-[#64748B]">
+                      No other batches available to merge. Same-teacher overlap with other slots is still permitted.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-36 overflow-y-auto pr-1">
+                      {mergeableBatches.map((b) => {
+                        const selected = mergedBatchIds.includes(b.batchId);
+                        return (
+                          <button
+                            key={b.batchId}
+                            type="button"
+                            onClick={() => toggleMergedBatch(b.batchId)}
+                            className={`px-2.5 py-2 rounded-[8px] border text-left text-[12px] flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                              selected
+                                ? 'bg-[#EEF2FF] border-[#4263EB] text-[#243B64] font-semibold'
+                                : 'bg-white border-[#E7EBF2] text-[#475569] hover:border-[#CBD5E1]'
+                            }`}
+                          >
+                            <span className="truncate">
+                              {b.name} <span className="text-[#64748B] font-normal">({b.className})</span>
+                            </span>
+                            {selected && <Check className="h-3.5 w-3.5 text-[#4263EB] shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <Field label="Covering for Absent Teacher (Optional)">
+                  <select
+                    value={substituteForTeacherId}
+                    onChange={(e) => setSubstituteForTeacherId(e.target.value)}
+                    className={selectClass}
+                  >
+                    <option value="">None (Regular combined session)</option>
+                    {(data?.teachers || [])
+                      .filter((t) => t.teacherId !== teacherId)
+                      .map((t) => (
+                        <option key={t.teacherId} value={t.teacherId}>
+                          {t.fullName} ({t.teacherId})
+                        </option>
+                      ))}
+                  </select>
+                </Field>
+
+                <div className="text-[11px] text-[#15966A] font-medium">
+                  Same-teacher overlap &amp; shared room merge are permitted for this combined session.
+                </div>
+              </div>
+            )}
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Field label="Room / Hall">
               <input
@@ -722,7 +1060,7 @@ export function ClassRoutinePage() {
               <input
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="e.g. Practical session / Weekly test"
+                placeholder="e.g. Substitute class / All subjects revision"
                 className={inputClass}
               />
             </Field>

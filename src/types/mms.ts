@@ -766,12 +766,19 @@ export type DayOfWeek =
   | 'Thursday'
   | 'Friday';
 
+export type RoutineSubjectMode = 'SUBJECT_WISE' | 'AS_PER_REQUIRED';
+
 export interface ClassRoutineSlot {
   slotId: string;
   batchId: string;
   className: string;
-  subjectId: string;
+  subjectId: string; // Empty string when subjectMode === 'AS_PER_REQUIRED' (Class 1-5 only)
+  subjectMode?: RoutineSubjectMode;
   teacherId?: string;
+  substituteForTeacherId?: string;
+  isMergedClass?: boolean;
+  mergedBatchIds?: string[];
+  mergedClassNames?: string[];
   dayOfWeek: DayOfWeek;
   startTime: string; // HH:mm 24-hour
   endTime: string; // HH:mm 24-hour
