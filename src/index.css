@@ -78,14 +78,34 @@
   }
 }
 
-/* QR Attendance Scanner live detection animations */
-@keyframes qr-scan-laser {
-  0%, 100% {
-    top: 12%;
-    opacity: 0.9;
+/* QR Attendance Scanner precision optical animations (compositor-only) */
+.qr-optical-grid {
+  background-image: radial-gradient(rgba(148, 163, 184, 0.16) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+@keyframes qr-scan-sweep {
+  0% {
+    transform: translateY(0%);
+    opacity: 0.75;
   }
   50% {
-    top: 84%;
+    transform: translateY(204px);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(0%);
+    opacity: 0.75;
+  }
+}
+
+@keyframes qr-reticle-breathe {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.88;
+  }
+  50% {
+    transform: scale(1.022);
     opacity: 1;
   }
 }
@@ -93,21 +113,39 @@
 @keyframes qr-pulse-ring {
   0% {
     transform: scale(0.65);
-    opacity: 0.9;
+    opacity: 0.85;
   }
   100% {
-    transform: scale(1.75);
+    transform: scale(1.95);
     opacity: 0;
+  }
+}
+
+@keyframes qr-stroke-draw {
+  0% {
+    stroke-dashoffset: 48;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes qr-countdown {
+  0% {
+    transform: scaleX(1);
+  }
+  100% {
+    transform: scaleX(0);
   }
 }
 
 @keyframes qr-pop-in {
   0% {
-    transform: scale(0.84) translateY(8px);
+    transform: scale(0.88) translateY(10px);
     opacity: 0;
   }
   70% {
-    transform: scale(1.03) translateY(-1px);
+    transform: scale(1.02) translateY(-1px);
     opacity: 1;
   }
   100% {
@@ -134,19 +172,75 @@
   }
 }
 
-.animate-qr-laser {
-  animation: qr-scan-laser 2.1s ease-in-out infinite;
+@keyframes gate-row-in {
+  0% {
+    transform: translateY(-8px);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.animate-qr-sweep {
+  animation: qr-scan-sweep 2.2s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+.animate-qr-reticle-breathe {
+  animation: qr-reticle-breathe 3.2s ease-in-out infinite;
 }
 
 .animate-qr-pulse-ring {
-  animation: qr-pulse-ring 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: qr-pulse-ring 1s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-qr-pulse-ring-delayed {
+  animation: qr-pulse-ring 1.15s cubic-bezier(0.16, 1, 0.3, 1) 0.16s forwards;
+}
+
+.animate-qr-stroke-draw {
+  stroke-dasharray: 48;
+  stroke-dashoffset: 48;
+  animation: qr-stroke-draw 0.38s cubic-bezier(0.16, 1, 0.3, 1) 0.1s forwards;
+}
+
+.animate-qr-countdown-success {
+  transform-origin: left center;
+  animation: qr-countdown 2.6s linear forwards;
+}
+
+.animate-qr-countdown-error {
+  transform-origin: left center;
+  animation: qr-countdown 3s linear forwards;
 }
 
 .animate-qr-pop-in {
-  animation: qr-pop-in 0.32s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: qr-pop-in 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .animate-qr-shake {
-  animation: qr-shake 0.42s ease-in-out;
+  animation: qr-shake 0.4s ease-in-out;
 }
+
+.animate-gate-row-in {
+  animation: gate-row-in 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-qr-sweep,
+  .animate-qr-reticle-breathe,
+  .animate-qr-pulse-ring,
+  .animate-qr-pulse-ring-delayed,
+  .animate-qr-pop-in,
+  .animate-qr-shake,
+  .animate-gate-row-in {
+    animation: none !important;
+  }
+  .animate-qr-stroke-draw {
+    animation: none !important;
+    stroke-dashoffset: 0 !important;
+  }
+}
+
 
