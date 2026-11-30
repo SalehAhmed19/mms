@@ -7,8 +7,10 @@ import {
   canAccessPrivateBatch,
   computeObligationFeeAdjustment,
   formatInstitutionalId,
+  getActiveBillingPolicySummary,
   hasFineRecordForDate,
   hasPermission,
+  resolveBillingSchedule,
   validateAttendanceTransition,
 } from '../src/lib/businessRules';
 import {
@@ -115,15 +117,15 @@ test('Fee Calculation: Discounts and waivers never produce negative fee', () => 
   );
 });
 
-// SRS §22.3 Mandatory 14 Fine Calculation Test Cases
+// SRS §22.3 Mandatory 14 Fine Calculation Test Cases (2027+ Same-Month 5th–15th / 16th policy)
 test('SRS §22.3 Test 01: Full payment on 15th -> No fine', () => {
   const res = calculateMonthlyFineAndStatus({
-    billingYear: 2026,
+    billingYear: 2027,
     billingMonth: 11,
     netPrincipal: 1000,
     paidPrincipal: 1000,
-    evaluationDateDhaka: '2026-11-25',
-    principalCompletedDateDhaka: '2026-11-15',
+    evaluationDateDhaka: '2027-11-25',
+    principalCompletedDateDhaka: '2027-11-15',
     applicationSubmitted: false,
     applicationStatus: 'Not Submitted',
     fineExemptionStatus: 'Not Applicable',
@@ -137,12 +139,12 @@ test('SRS §22.3 Test 01: Full payment on 15th -> No fine', () => {
 
 test('SRS §22.3 Test 02: Full payment on 16th, no application -> ৳50 fine', () => {
   const res = calculateMonthlyFineAndStatus({
-    billingYear: 2026,
+    billingYear: 2027,
     billingMonth: 11,
     netPrincipal: 1000,
     paidPrincipal: 1000,
-    evaluationDateDhaka: '2026-11-25',
-    principalCompletedDateDhaka: '2026-11-16',
+    evaluationDateDhaka: '2027-11-25',
+    principalCompletedDateDhaka: '2027-11-16',
     applicationSubmitted: false,
     applicationStatus: 'Not Submitted',
     fineExemptionStatus: 'Not Applicable',
@@ -155,12 +157,12 @@ test('SRS §22.3 Test 02: Full payment on 16th, no application -> ৳50 fine', (
 
 test('SRS §22.3 Test 03: Full payment on 20th, no application -> ৳250 fine', () => {
   const res = calculateMonthlyFineAndStatus({
-    billingYear: 2026,
+    billingYear: 2027,
     billingMonth: 11,
     netPrincipal: 1000,
     paidPrincipal: 1000,
-    evaluationDateDhaka: '2026-11-25',
-    principalCompletedDateDhaka: '2026-11-20',
+    evaluationDateDhaka: '2027-11-25',
+    principalCompletedDateDhaka: '2027-11-20',
     applicationSubmitted: false,
     applicationStatus: 'Not Submitted',
     fineExemptionStatus: 'Not Applicable',
@@ -173,12 +175,12 @@ test('SRS §22.3 Test 03: Full payment on 20th, no application -> ৳250 fine', 
 
 test('SRS §22.3 Test 04: Full payment on 25th, no application -> ৳500 fine', () => {
   const res = calculateMonthlyFineAndStatus({
-    billingYear: 2026,
+    billingYear: 2027,
     billingMonth: 11,
     netPrincipal: 1000,
     paidPrincipal: 1000,
-    evaluationDateDhaka: '2026-11-25',
-    principalCompletedDateDhaka: '2026-11-25',
+    evaluationDateDhaka: '2027-11-25',
+    principalCompletedDateDhaka: '2027-11-25',
     applicationSubmitted: false,
     applicationStatus: 'Not Submitted',
     fineExemptionStatus: 'Not Applicable',
@@ -191,11 +193,11 @@ test('SRS §22.3 Test 04: Full payment on 25th, no application -> ৳500 fine', 
 
 test('SRS §22.3 Test 05-07: Application pending (provisional), full exemption waived, rejected payable', () => {
   const pending = calculateMonthlyFineAndStatus({
-    billingYear: 2026,
+    billingYear: 2027,
     billingMonth: 11,
     netPrincipal: 1000,
     paidPrincipal: 0,
-    evaluationDateDhaka: '2026-11-20',
+    evaluationDateDhaka: '2027-11-20',
     applicationSubmitted: true,
     applicationStatus: 'Under Review',
     fineExemptionStatus: 'Pending',
@@ -206,11 +208,11 @@ test('SRS §22.3 Test 05-07: Application pending (provisional), full exemption w
   assert.equal(pending.finalFine, 250);
 
   const fullExempt = calculateMonthlyFineAndStatus({
-    billingYear: 2026,
+    billingYear: 2027,
     billingMonth: 11,
     netPrincipal: 1000,
     paidPrincipal: 0,
-    evaluationDateDhaka: '2026-11-20',
+    evaluationDateDhaka: '2027-11-20',
     applicationSubmitted: true,
     applicationStatus: 'Approved',
     fineExemptionStatus: 'Approved',
@@ -222,11 +224,11 @@ test('SRS §22.3 Test 05-07: Application pending (provisional), full exemption w
   assert.equal(fullExempt.finalFine, 0);
 
   const partialExempt = calculateMonthlyFineAndStatus({
-    billingYear: 2026,
+    billingYear: 2027,
     billingMonth: 11,
     netPrincipal: 1000,
     paidPrincipal: 0,
-    evaluationDateDhaka: '2026-11-20',
+    evaluationDateDhaka: '2027-11-20',
     applicationSubmitted: true,
     applicationStatus: 'Approved',
     fineExemptionStatus: 'Approved',
@@ -235,11 +237,11 @@ test('SRS §22.3 Test 05-07: Application pending (provisional), full exemption w
   assert.equal(partialExempt.finalFine, 150);
 
   const rejected = calculateMonthlyFineAndStatus({
-    billingYear: 2026,
+    billingYear: 2027,
     billingMonth: 11,
     netPrincipal: 1000,
     paidPrincipal: 0,
-    evaluationDateDhaka: '2026-11-20',
+    evaluationDateDhaka: '2027-11-20',
     applicationSubmitted: true,
     applicationStatus: 'Rejected',
     fineExemptionStatus: 'Rejected',
@@ -251,11 +253,11 @@ test('SRS §22.3 Test 05-07: Application pending (provisional), full exemption w
 
 test('SRS §22.3 Test 09-14: Partial payments, duplicate fine check, and previous month persistence', () => {
   const partialBefore15 = calculateMonthlyFineAndStatus({
-    billingYear: 2026,
+    billingYear: 2027,
     billingMonth: 11,
     netPrincipal: 1000,
     paidPrincipal: 500,
-    evaluationDateDhaka: '2026-11-12',
+    evaluationDateDhaka: '2027-11-12',
     applicationSubmitted: false,
     applicationStatus: 'Not Submitted',
     fineExemptionStatus: 'Not Applicable',
@@ -266,11 +268,11 @@ test('SRS §22.3 Test 09-14: Partial payments, duplicate fine check, and previou
   assert.equal(partialBefore15.paymentStatus, 'Partial');
 
   const partialAfter15 = calculateMonthlyFineAndStatus({
-    billingYear: 2026,
+    billingYear: 2027,
     billingMonth: 11,
     netPrincipal: 1000,
     paidPrincipal: 500,
-    evaluationDateDhaka: '2026-11-20',
+    evaluationDateDhaka: '2027-11-20',
     applicationSubmitted: false,
     applicationStatus: 'Not Submitted',
     fineExemptionStatus: 'Not Applicable',
@@ -281,17 +283,17 @@ test('SRS §22.3 Test 09-14: Partial payments, duplicate fine check, and previou
   assert.equal(partialAfter15.totalOutstanding, 750);
 
   // Duplicate fine check for same obligation and date
-  const fines = [{ obligationId: 'OBL-001', fineDate: '2026-11-20' }];
-  assert.equal(hasFineRecordForDate(fines, 'OBL-001', '2026-11-20'), true);
-  assert.equal(hasFineRecordForDate(fines, 'OBL-001', '2026-11-21'), false);
+  const fines = [{ obligationId: 'OBL-001', fineDate: '2027-11-20' }];
+  assert.equal(hasFineRecordForDate(fines, 'OBL-001', '2027-11-20'), true);
+  assert.equal(hasFineRecordForDate(fines, 'OBL-001', '2027-11-21'), false);
 
   // Previous month unpaid retains full month fine (October has 31 days: 16..31 = 16 days = ৳800)
   const prevMonth = calculateMonthlyFineAndStatus({
-    billingYear: 2026,
+    billingYear: 2027,
     billingMonth: 10,
     netPrincipal: 1500,
     paidPrincipal: 0,
-    evaluationDateDhaka: '2026-11-28',
+    evaluationDateDhaka: '2027-11-28',
     applicationSubmitted: false,
     applicationStatus: 'Not Submitted',
     fineExemptionStatus: 'Not Applicable',
@@ -2718,3 +2720,144 @@ test('Class Routine Merged / Substitute Classes: Permits same-teacher merges whi
   assert.equal(doesSlotMatchFilters(mergedSlot, { teacherFilter: 'MIE-T003' }), true);
   assert.equal(doesSlotMatchFilters(mergedSlot, { batchFilter: 'BAT-999' }), false);
 });
+
+test('Dual-Phase Academic Year Billing: 2026 Postpaid (next month 1st–10th, fine from 11th) & Auto-Switch Jan 2027+ Same-Month (5th–15th, fine from 16th)', () => {
+  // 1. November 2026 -> Postpaid window Dec 1–10, 2026; late fine starts Dec 11, 2026
+  const nov2026 = resolveBillingSchedule(2026, 11);
+  assert.equal(nov2026.mode, 'POSTPAID_NEXT_MONTH');
+  assert.equal(nov2026.paymentWindowStart, '2026-12-01');
+  assert.equal(nov2026.dueDate, '2026-12-10');
+  assert.equal(nov2026.firstLateDate, '2026-12-11');
+  assert.equal(nov2026.fineCycleEndDate, '2026-12-31');
+
+  // Nov 2026 unpaid on Nov 30 -> NOT overdue yet, 0 fine
+  const nov30Check = calculateMonthlyFineAndStatus({
+    billingYear: 2026,
+    billingMonth: 11,
+    netPrincipal: 2000,
+    paidPrincipal: 0,
+    evaluationDateDhaka: '2026-11-30',
+    applicationSubmitted: false,
+    applicationStatus: 'Not Submitted',
+    fineExemptionStatus: 'Not Applicable',
+    approvedExemptionAmount: 0,
+  });
+  assert.equal(nov30Check.billingMode, 'POSTPAID_NEXT_MONTH');
+  assert.equal(nov30Check.chargeableLateDays, 0);
+  assert.equal(nov30Check.originalFine, 0);
+  assert.equal(nov30Check.paymentStatus, 'Unpaid');
+
+  // Nov 2026 paid on Dec 10 (last day of postpaid window) -> 0 fine, Paid
+  const dec10Paid = calculateMonthlyFineAndStatus({
+    billingYear: 2026,
+    billingMonth: 11,
+    netPrincipal: 2000,
+    paidPrincipal: 2000,
+    evaluationDateDhaka: '2026-12-20',
+    principalCompletedDateDhaka: '2026-12-10',
+    applicationSubmitted: false,
+    applicationStatus: 'Not Submitted',
+    fineExemptionStatus: 'Not Applicable',
+    approvedExemptionAmount: 0,
+  });
+  assert.equal(dec10Paid.chargeableLateDays, 0);
+  assert.equal(dec10Paid.finalFine, 0);
+  assert.equal(dec10Paid.paymentStatus, 'Paid');
+
+  // Nov 2026 paid on Dec 11 -> 1 late day (৳50)
+  const dec11Paid = calculateMonthlyFineAndStatus({
+    billingYear: 2026,
+    billingMonth: 11,
+    netPrincipal: 2000,
+    paidPrincipal: 2000,
+    evaluationDateDhaka: '2026-12-20',
+    principalCompletedDateDhaka: '2026-12-11',
+    applicationSubmitted: false,
+    applicationStatus: 'Not Submitted',
+    fineExemptionStatus: 'Not Applicable',
+    approvedExemptionAmount: 0,
+  });
+  assert.equal(dec11Paid.chargeableLateDays, 1);
+  assert.equal(dec11Paid.finalFine, 50);
+
+  // Nov 2026 unpaid on Dec 15 -> 5 late days (Dec 11..15) = ৳250, Overdue
+  const dec15Overdue = calculateMonthlyFineAndStatus({
+    billingYear: 2026,
+    billingMonth: 11,
+    netPrincipal: 2000,
+    paidPrincipal: 0,
+    evaluationDateDhaka: '2026-12-15',
+    applicationSubmitted: false,
+    applicationStatus: 'Not Submitted',
+    fineExemptionStatus: 'Not Applicable',
+    approvedExemptionAmount: 0,
+  });
+  assert.equal(dec15Overdue.chargeableLateDays, 5);
+  assert.equal(dec15Overdue.finalFine, 250);
+  assert.equal(dec15Overdue.paymentStatus, 'Overdue');
+
+  // 2. December 2026 -> Cross-year postpaid rollover: Jan 1–10, 2027, fine from Jan 11, 2027
+  const dec2026 = resolveBillingSchedule(2026, 12);
+  assert.equal(dec2026.mode, 'POSTPAID_NEXT_MONTH');
+  assert.equal(dec2026.paymentWindowStart, '2027-01-01');
+  assert.equal(dec2026.dueDate, '2027-01-10');
+  assert.equal(dec2026.firstLateDate, '2027-01-11');
+
+  const dec2026Late = calculateMonthlyFineAndStatus({
+    billingYear: 2026,
+    billingMonth: 12,
+    netPrincipal: 2000,
+    paidPrincipal: 0,
+    evaluationDateDhaka: '2027-01-13',
+    applicationSubmitted: false,
+    applicationStatus: 'Not Submitted',
+    fineExemptionStatus: 'Not Applicable',
+    approvedExemptionAmount: 0,
+  });
+  assert.equal(dec2026Late.chargeableLateDays, 3); // Jan 11, 12, 13
+  assert.equal(dec2026Late.finalFine, 150);
+
+  // 3. January 2027 -> Automatically transitions to Same-Month 5th–15th, fine from 16th!
+  const jan2027 = resolveBillingSchedule(2027, 1);
+  assert.equal(jan2027.mode, 'PREPAID_SAME_MONTH');
+  assert.equal(jan2027.paymentWindowStart, '2027-01-05');
+  assert.equal(jan2027.dueDate, '2027-01-15');
+  assert.equal(jan2027.firstLateDate, '2027-01-16');
+
+  const jan2027OnTime = calculateMonthlyFineAndStatus({
+    billingYear: 2027,
+    billingMonth: 1,
+    netPrincipal: 2000,
+    paidPrincipal: 2000,
+    evaluationDateDhaka: '2027-01-20',
+    principalCompletedDateDhaka: '2027-01-15',
+    applicationSubmitted: false,
+    applicationStatus: 'Not Submitted',
+    fineExemptionStatus: 'Not Applicable',
+    approvedExemptionAmount: 0,
+  });
+  assert.equal(jan2027OnTime.billingMode, 'PREPAID_SAME_MONTH');
+  assert.equal(jan2027OnTime.chargeableLateDays, 0);
+  assert.equal(jan2027OnTime.finalFine, 0);
+
+  const jan2027Late = calculateMonthlyFineAndStatus({
+    billingYear: 2027,
+    billingMonth: 1,
+    netPrincipal: 2000,
+    paidPrincipal: 0,
+    evaluationDateDhaka: '2027-01-18',
+    applicationSubmitted: false,
+    applicationStatus: 'Not Submitted',
+    fineExemptionStatus: 'Not Applicable',
+    approvedExemptionAmount: 0,
+  });
+  assert.equal(jan2027Late.chargeableLateDays, 3); // Jan 16, 17, 18
+  assert.equal(jan2027Late.finalFine, 150);
+  assert.equal(jan2027Late.paymentStatus, 'Overdue');
+
+  // 4. Active policy summary switches automatically on 2027-01-01
+  assert.equal(getActiveBillingPolicySummary('2026-11-30').mode, 'POSTPAID_NEXT_MONTH');
+  assert.equal(getActiveBillingPolicySummary('2026-12-31').mode, 'POSTPAID_NEXT_MONTH');
+  assert.equal(getActiveBillingPolicySummary('2027-01-01').mode, 'PREPAID_SAME_MONTH');
+});
+

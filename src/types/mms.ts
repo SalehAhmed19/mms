@@ -311,6 +311,7 @@ export interface DiscountRecord {
 export type PaymentStatus = 'Paid' | 'Partial' | 'Unpaid' | 'Overdue' | 'Waived' | 'Refunded';
 export type ApplicationStatus = 'Not Submitted' | 'Submitted' | 'Under Review' | 'Approved' | 'Rejected';
 export type FineExemptionStatus = 'Not Applicable' | 'Pending' | 'Approved' | 'Rejected';
+export type BillingScheduleMode = 'POSTPAID_NEXT_MONTH' | 'PREPAID_SAME_MONTH';
 
 export interface FeeObligation {
   obligationId: string;
@@ -325,8 +326,8 @@ export interface FeeObligation {
   paidPrincipal: number;
   paidFine: number;
   outstandingPrincipal: number;
-  paymentWindowStart: string; // YYYY-MM-05
-  dueDate: string; // YYYY-MM-15
+  paymentWindowStart: string; // Postpaid (<=2026): next month 01; Same-month (>=2027): billing month 05
+  dueDate: string; // Postpaid (<=2026): next month 10; Same-month (>=2027): billing month 15
   chargeableLateDays: number;
   originalFine: number;
   approvedExemption: number;
@@ -636,9 +637,13 @@ export interface SystemSettings {
   currencySymbol: '৳';
   timezone: 'Asia/Dhaka';
   defaultLanguage: 'en' | 'bn';
-  paymentWindowStartDay: number; // 5
-  paymentWindowEndDay: number; // 15
-  lateFineStartDay: number; // 16
+  paymentWindowStartDay: number; // 5 (Same-month starting Jan 2027)
+  paymentWindowEndDay: number; // 15 (Same-month starting Jan 2027)
+  lateFineStartDay: number; // 16 (Same-month starting Jan 2027)
+  postpaidPaymentWindowStartDay?: number; // 1 (Postpaid through 2026 — next month)
+  postpaidPaymentWindowEndDay?: number; // 10 (Postpaid through 2026 — next month)
+  postpaidLateFineStartDay?: number; // 11 (Postpaid through 2026 — next month)
+  prepaidTransitionYear?: number; // 2027 (Auto-switches from Jan 2027)
   dailyLateFineBdt: number; // 50
   revenueShareTeacherPct: number; // 66
   revenueShareMentoriumPct: number; // 33

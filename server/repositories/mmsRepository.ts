@@ -42,6 +42,11 @@ import {
   calculateMonthlyFineAndStatus,
   calculateRevenueDistribution,
   getDhakaDateString,
+  POSTPAID_LATE_FINE_START_DAY,
+  POSTPAID_PAYMENT_WINDOW_END_DAY,
+  POSTPAID_PAYMENT_WINDOW_START_DAY,
+  PREPAID_TRANSITION_YEAR,
+  resolveBillingSchedule,
 } from '../../src/lib/businessRules';
 import {
   buildWorkbookSnapshotPayload,
@@ -2061,6 +2066,10 @@ function buildDemoSeed(): MmsDatabaseSchema {
       paymentWindowStartDay: 5,
       paymentWindowEndDay: 15,
       lateFineStartDay: 16,
+      postpaidPaymentWindowStartDay: POSTPAID_PAYMENT_WINDOW_START_DAY,
+      postpaidPaymentWindowEndDay: POSTPAID_PAYMENT_WINDOW_END_DAY,
+      postpaidLateFineStartDay: POSTPAID_LATE_FINE_START_DAY,
+      prepaidTransitionYear: PREPAID_TRANSITION_YEAR,
       dailyLateFineBdt: 50,
       revenueShareTeacherPct: 66,
       revenueShareMentoriumPct: 33,
@@ -2103,6 +2112,60 @@ function normalizeDatabaseSchema(db: MmsDatabaseSchema): MmsDatabaseSchema {
       existingIds.add(st.studentId);
     }
   }
+
+  // Ensure dual-phase billing policy fields exist (2026 Postpaid 1st–10th next month -> Jan 2027+ Same-Month 5th–15th)
+  if (db.systemSettings) {
+    if (db.systemSettings.postpaidPaymentWindowStartDay == null) {
+      db.systemSettings.postpaidPaymentWindowStartDay = POSTPAID_PAYMENT_WINDOW_START_DAY;
+    }
+    if (db.systemSettings.postpaidPaymentWindowEndDay == null) {
+      db.systemSettings.postpaidPaymentWindowEndDay = POSTPAID_PAYMENT_WINDOW_END_DAY;
+    }
+    if (db.systemSettings.postpaidLateFineStartDay == null) {
+      db.systemSettings.postpaidLateFineStartDay = POSTPAID_LATE_FINE_START_DAY;
+    }
+    if (db.systemSettings.prepaidTransitionYear == null) {
+      db.systemSettings.prepaidTransitionYear = PREPAID_TRANSITION_YEAR;
+    }
+  }
+
+  // Seamlessly align any legacy stored obligations whose window/due dates predate the 2026 Postpaid policy
+  const transitionYear = db.systemSettings?.prepaidTransitionYear ?? PREPAID_TRANSITION_YEAR;
+  const dailyRate = db.systemSettings?.dailyLateFineBdt ?? 50;
+  const todayDhaka = getDhakaDateString();
+  if (Array.isArray(db.feeObligations)) {
+    for (const obl of db.feeObligations) {
+      const expected = resolveBillingSchedule(obl.billingYear, obl.billingMonth, { transitionYear });
+      if (obl.paymentWindowStart !== expected.paymentWindowStart || obl.dueDate !== expected.dueDate) {
+        const calc = calculateMonthlyFineAndStatus({
+          billingYear: obl.billingYear,
+          billingMonth: obl.billingMonth,
+          netPrincipal: obl.netPrincipal,
+          paidPrincipal: obl.paidPrincipal,
+          paidFine: obl.paidFine,
+          evaluationDateDhaka: obl.lastFineCalculatedDate || todayDhaka,
+          principalCompletedDateDhaka: obl.principalCompletedDate,
+          applicationSubmitted: obl.applicationSubmitted,
+          applicationStatus: obl.applicationStatus,
+          fineExemptionStatus: obl.fineExemptionStatus,
+          approvedExemptionAmount: obl.approvedExemption,
+          dailyRate,
+          transitionYear,
+        });
+        obl.paymentWindowStart = calc.paymentWindowStart;
+        obl.dueDate = calc.dueDate;
+        obl.chargeableLateDays = calc.chargeableLateDays;
+        obl.originalFine = calc.originalFine;
+        obl.approvedExemption = calc.approvedExemption;
+        obl.finalFine = calc.finalFine;
+        obl.fineProvisional = calc.fineProvisional;
+        obl.outstandingPrincipal = calc.outstandingPrincipal;
+        obl.totalOutstanding = calc.totalOutstanding;
+        obl.paymentStatus = calc.paymentStatus;
+      }
+    }
+  }
+
   return db;
 }
 

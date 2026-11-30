@@ -1046,8 +1046,9 @@ export function SystemSettingsPage() {
             <div className="p-3.5 rounded-[10px] bg-[#F8FAFC] border border-[#E7EBF2] text-[12px] text-[#64748B] flex items-start gap-2">
               <Info className="h-4 w-4 text-[#4263EB] shrink-0 mt-0.5" />
               <span>
-                Fixed institutional defaults: Currency <strong>BDT (৳)</strong>, Timezone <strong>Asia/Dhaka</strong>,
-                Payment Window <strong>5th–15th</strong>, Revenue Split <strong>66:33:1</strong>.
+                Billing Policy: <strong>2026 Postpaid (1st–10th of next month, fine from 11th)</strong> → Auto-switches{' '}
+                <strong>Jan 2027+ Same-Month (5th–15th, fine from 16th)</strong>. Currency <strong>BDT (৳)</strong>,
+                Timezone <strong>Asia/Dhaka</strong>, Revenue Split <strong>66:33:1</strong>.
               </span>
             </div>
           </div>

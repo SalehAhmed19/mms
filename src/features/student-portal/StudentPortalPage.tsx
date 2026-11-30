@@ -65,6 +65,10 @@ import {
 } from '../../lib/receiptBuilder';
 import { downloadReceiptPdf } from '../../lib/receiptPdf';
 import {
+  getActiveBillingPolicySummary,
+  resolveBillingSchedule,
+} from '../../lib/businessRules';
+import {
   cn,
   formatBdt,
   formatDateTimeDhaka,
@@ -178,6 +182,10 @@ interface StudentPortalPayload {
     dailyLateFineBdt: number;
     paymentWindowStartDay: number;
     paymentWindowEndDay: number;
+    postpaidPaymentWindowStartDay?: number;
+    postpaidPaymentWindowEndDay?: number;
+    postpaidLateFineStartDay?: number;
+    prepaidTransitionYear?: number;
   };
 }
 
@@ -954,38 +962,47 @@ export function StudentPortalPage() {
         ) : activeTab === 'fees' ? (
           /* ================= TAB 5: FEES, FINES, PAY DUE & RECEIPTS ================= */
           <div className="space-y-5">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <Card className="p-4">
-                <div className="text-[12px] text-[#64748B]">Monthly Net Tuition</div>
-                <div className="text-[20px] font-bold text-[#243B64] tabular-nums mt-0.5">
-                  {formatBdt(data.feeSummary.netMonthlyFee)}
+            {(() => {
+              const activePolicy = getActiveBillingPolicySummary(
+                undefined,
+                data.institution.dailyLateFineBdt,
+                data.institution.prepaidTransitionYear
+              );
+              return (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <Card className="p-4">
+                    <div className="text-[12px] text-[#64748B]">Monthly Net Tuition</div>
+                    <div className="text-[20px] font-bold text-[#243B64] tabular-nums mt-0.5">
+                      {formatBdt(data.feeSummary.netMonthlyFee)}
+                    </div>
+                    <div className="text-[11px] text-[#64748B] mt-0.5">
+                      {activePolicy.shortWindowLabelEn}
+                    </div>
+                  </Card>
+                  <Card className="p-4">
+                    <div className="text-[12px] text-[#64748B]">Outstanding Principal</div>
+                    <div className="text-[20px] font-bold text-[#D94848] tabular-nums mt-0.5">
+                      {formatBdt(data.feeSummary.totalOutstandingPrincipal)}
+                    </div>
+                  </Card>
+                  <Card className="p-4">
+                    <div className="text-[12px] text-[#64748B]">Payable Late Fine</div>
+                    <div className="text-[20px] font-bold text-[#D99020] tabular-nums mt-0.5">
+                      {formatBdt(data.feeSummary.totalOutstandingFine)}
+                    </div>
+                    <div className="text-[11px] text-[#64748B] mt-0.5">
+                      {activePolicy.shortFineLabelEn}
+                    </div>
+                  </Card>
+                  <Card className="p-4">
+                    <div className="text-[12px] text-[#64748B]">Total Paid (Lifetime)</div>
+                    <div className="text-[20px] font-bold text-[#15966A] tabular-nums mt-0.5">
+                      {formatBdt(data.feeSummary.totalPaidLifetime)}
+                    </div>
+                  </Card>
                 </div>
-                <div className="text-[11px] text-[#64748B] mt-0.5">
-                  Payment Window: {data.institution.paymentWindowStartDay}th–{data.institution.paymentWindowEndDay}th
-                </div>
-              </Card>
-              <Card className="p-4">
-                <div className="text-[12px] text-[#64748B]">Outstanding Principal</div>
-                <div className="text-[20px] font-bold text-[#D94848] tabular-nums mt-0.5">
-                  {formatBdt(data.feeSummary.totalOutstandingPrincipal)}
-                </div>
-              </Card>
-              <Card className="p-4">
-                <div className="text-[12px] text-[#64748B]">Payable Late Fine</div>
-                <div className="text-[20px] font-bold text-[#D99020] tabular-nums mt-0.5">
-                  {formatBdt(data.feeSummary.totalOutstandingFine)}
-                </div>
-                <div className="text-[11px] text-[#64748B] mt-0.5">
-                  ৳{data.institution.dailyLateFineBdt}/day after {data.institution.paymentWindowEndDay}th
-                </div>
-              </Card>
-              <Card className="p-4">
-                <div className="text-[12px] text-[#64748B]">Total Paid (Lifetime)</div>
-                <div className="text-[20px] font-bold text-[#15966A] tabular-nums mt-0.5">
-                  {formatBdt(data.feeSummary.totalPaidLifetime)}
-                </div>
-              </Card>
-            </div>
+              );
+            })()}
 
             {/* Monthly Fee Obligations & Online Payment Submission */}
             <Card className="overflow-hidden">
@@ -1014,13 +1031,19 @@ export function StudentPortalPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#E7EBF2]">
-                      {data.obligations.map((o) => (
+                      {data.obligations.map((o) => {
+                        const sched = resolveBillingSchedule(o.billingYear, o.billingMonth, {
+                          transitionYear: data.institution.prepaidTransitionYear,
+                        });
+                        return (
                         <tr key={o.obligationId} className="hover:bg-[#F8FAFC]">
                           <td className="px-4 py-3">
                             <div className="font-semibold text-[#172033]">
                               {formatMonthYear(o.billingMonth, o.billingYear)}
                             </div>
-                            <div className="text-[11px] text-[#64748B]">Due date: {o.dueDate}</div>
+                            <div className="text-[11px] text-[#64748B]">
+                              Window: {sched.windowLabelEn}
+                            </div>
                           </td>
                           <td className="px-4 py-3 text-right tabular-nums">{formatBdt(o.netPrincipal)}</td>
                           <td className="px-4 py-3 text-right tabular-nums text-[#D99020]">
@@ -1049,7 +1072,8 @@ export function StudentPortalPage() {
                             )}
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

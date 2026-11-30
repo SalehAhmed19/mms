@@ -53,6 +53,11 @@ import {
   formatInstitutionalId,
   getDhakaDateString,
   hasFineRecordForDate,
+  POSTPAID_LATE_FINE_START_DAY,
+  POSTPAID_PAYMENT_WINDOW_END_DAY,
+  POSTPAID_PAYMENT_WINDOW_START_DAY,
+  PREPAID_TRANSITION_YEAR,
+  resolveBillingSchedule,
   validateAttendanceTransition,
 } from '../../src/lib/businessRules';
 import {
@@ -170,7 +175,12 @@ function generateOpaqueQrToken(
   };
 }
 
-function recalcObligationInPlace(obl: FeeObligation, evaluationDateDhaka: string, dailyRate: number) {
+function recalcObligationInPlace(
+  obl: FeeObligation,
+  evaluationDateDhaka: string,
+  dailyRate: number,
+  transitionYear: number = PREPAID_TRANSITION_YEAR
+) {
   const calc = calculateMonthlyFineAndStatus({
     billingYear: obl.billingYear,
     billingMonth: obl.billingMonth,
@@ -184,6 +194,7 @@ function recalcObligationInPlace(obl: FeeObligation, evaluationDateDhaka: string
     fineExemptionStatus: obl.fineExemptionStatus,
     approvedExemptionAmount: obl.approvedExemption,
     dailyRate,
+    transitionYear,
   });
 
   obl.paymentWindowStart = calc.paymentWindowStart;
@@ -1833,6 +1844,10 @@ export const mmsService = {
         const obligationId = `OBL-${String(db.idCounters.obligation).padStart(3, '0')}`;
         const nowIso = new Date().toISOString();
 
+        const schedule = resolveBillingSchedule(input.billingYear, input.billingMonth, {
+          transitionYear: db.systemSettings.prepaidTransitionYear ?? PREPAID_TRANSITION_YEAR,
+        });
+
         const obl: FeeObligation = {
           obligationId,
           studentId: student.studentId,
@@ -1846,8 +1861,8 @@ export const mmsService = {
           paidPrincipal: 0,
           paidFine: 0,
           outstandingPrincipal: netPrincipal,
-          paymentWindowStart: `${input.billingYear}-${String(input.billingMonth).padStart(2, '0')}-05`,
-          dueDate: `${input.billingYear}-${String(input.billingMonth).padStart(2, '0')}-15`,
+          paymentWindowStart: schedule.paymentWindowStart,
+          dueDate: schedule.dueDate,
           chargeableLateDays: 0,
           originalFine: 0,
           approvedExemption: 0,
@@ -1862,7 +1877,12 @@ export const mmsService = {
           updatedAt: nowIso,
         };
 
-        recalcObligationInPlace(obl, todayDhaka, db.systemSettings.dailyLateFineBdt);
+        recalcObligationInPlace(
+          obl,
+          todayDhaka,
+          db.systemSettings.dailyLateFineBdt,
+          db.systemSettings.prepaidTransitionYear ?? PREPAID_TRANSITION_YEAR
+        );
         db.feeObligations.unshift(obl);
 
         db.financialLedger.unshift({
@@ -2222,7 +2242,12 @@ export const mmsService = {
       let duplicatesPrevented = 0;
 
       for (const obl of db.feeObligations) {
-        recalcObligationInPlace(obl, targetDate, db.systemSettings.dailyLateFineBdt);
+        recalcObligationInPlace(
+          obl,
+          targetDate,
+          db.systemSettings.dailyLateFineBdt,
+          db.systemSettings.prepaidTransitionYear ?? PREPAID_TRANSITION_YEAR
+        );
         updatedCount += 1;
 
         if (obl.originalFine > 0) {
@@ -4475,6 +4500,14 @@ export const mmsService = {
         dailyLateFineBdt: db.systemSettings.dailyLateFineBdt,
         paymentWindowStartDay: db.systemSettings.paymentWindowStartDay,
         paymentWindowEndDay: db.systemSettings.paymentWindowEndDay,
+        postpaidPaymentWindowStartDay:
+          db.systemSettings.postpaidPaymentWindowStartDay ?? POSTPAID_PAYMENT_WINDOW_START_DAY,
+        postpaidPaymentWindowEndDay:
+          db.systemSettings.postpaidPaymentWindowEndDay ?? POSTPAID_PAYMENT_WINDOW_END_DAY,
+        postpaidLateFineStartDay:
+          db.systemSettings.postpaidLateFineStartDay ?? POSTPAID_LATE_FINE_START_DAY,
+        prepaidTransitionYear:
+          db.systemSettings.prepaidTransitionYear ?? PREPAID_TRANSITION_YEAR,
       },
     };
   },

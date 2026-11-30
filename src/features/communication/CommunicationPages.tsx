@@ -23,6 +23,7 @@ import {
   formatBdt,
   formatMonthYear,
 } from '../../lib/utils';
+import { resolveBillingSchedule } from '../../lib/businessRules';
 
 export function WhatsAppContactsPage() {
   const { can, notify } = useAuth();
@@ -208,12 +209,13 @@ export function PaymentRemindersPage() {
   const buildTemplateMessage = (o: (typeof dueObligations)[number]) => {
     const st = studentMap.get(o.studentId);
     const period = formatMonthYear(o.billingMonth, o.billingYear);
+    const schedule = resolveBillingSchedule(o.billingYear, o.billingMonth);
     if (templateType === 'LATE_FINE') {
       // SRS §11.5 Late Fine Notification Template
-      return `Assalamu Alaikum. Dear Guardian of ${st?.fullName || o.studentId} (ID: ${o.studentId}), your monthly tuition fee for ${period} at Mentorium: Institute of Excellence is past the payment window (5th–15th). Outstanding Principal: ${formatBdt(o.outstandingPrincipal)}, Late Fine (${o.chargeableLateDays} days @ ৳50/day): ${formatBdt(o.finalFine)}, Total Payable: ${formatBdt(o.totalOutstanding)}. Please contact the office or submit a payment delay application if needed.`;
+      return `Assalamu Alaikum. Dear Guardian of ${st?.fullName || o.studentId} (ID: ${o.studentId}), your monthly tuition fee for ${period} at Mentorium: Institute of Excellence is past the payment window (${schedule.windowLabelEn}). Outstanding Principal: ${formatBdt(o.outstandingPrincipal)}, Late Fine (${o.chargeableLateDays} days @ ৳50/day): ${formatBdt(o.finalFine)}, Total Payable: ${formatBdt(o.totalOutstanding)}. Please contact the office or submit a payment delay application if needed.`;
     }
     // SRS §11.4 Monthly Fee Reminder Template
-    return `Assalamu Alaikum. Dear Guardian of ${st?.fullName || o.studentId} (ID: ${o.studentId}), this is a polite reminder from Mentorium: Institute of Excellence for ${period} monthly fee. Principal Due: ${formatBdt(o.outstandingPrincipal)}, Payment Window: 5th to 15th (Due Date: ${o.dueDate}). Thank you for your cooperation.`;
+    return `Assalamu Alaikum. Dear Guardian of ${st?.fullName || o.studentId} (ID: ${o.studentId}), this is a polite reminder from Mentorium: Institute of Excellence for ${period} monthly fee. Principal Due: ${formatBdt(o.outstandingPrincipal)}, Payment Window: ${schedule.windowLabelEn} (${o.paymentWindowStart} to ${o.dueDate}). Thank you for your cooperation.`;
   };
 
   return (

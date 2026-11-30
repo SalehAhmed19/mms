@@ -36,6 +36,7 @@ import { Button, Card, EmptyState, LoadingSkeleton, selectClass } from '../../co
 import { HelpTooltip, PageGuideBadge } from '../../components/ui/HelpTooltip';
 import { SensitiveAmount } from '../../components/ui/SensitiveAmount';
 import { FEATURE_GUIDES } from '../../lib/featureGuides';
+import { getActiveBillingPolicySummary } from '../../lib/businessRules';
 import { exportToCsv, formatBdt, formatDateTimeDhaka } from '../../lib/utils';
 
 const REVENUE_COLORS = ['#4263EB', '#243B64', '#15966A'];
@@ -309,7 +310,9 @@ export function DashboardPage() {
               className="text-[18px] font-bold text-[#D94848]"
             />
           </div>
-          <p className="text-[11px] text-[#94A3B8] mt-1">৳50/day after 15th</p>
+          <p className="text-[11px] text-[#94A3B8] mt-1">
+            {getActiveBillingPolicySummary().shortFineLabelEn}
+          </p>
         </Link>
         <Link to="/charity-ledger" className="p-4 hover:bg-[#F8FAFC] transition-colors">
           <p className="text-[12px] text-[#64748B]">{t('dashboard.kpis.charityBalance')}</p>

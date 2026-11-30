@@ -62,7 +62,7 @@ export function LateFinesPage() {
     <div>
       <PageHeader
         title="Late Fines Management"
-        description="Automated ৳50/day fine calculation starting on the 16th of each billing month (idempotent per obligation & date — SRS §10)."
+        description="Automated ৳50/day fine calculation: Postpaid 2026 starts on the 11th of the next month (after 1st–10th window); automatically switches from Jan 2027 to the 16th of the billing month (after 5th–15th window)."
         actions={
           canManage && (
             <div className="flex items-center gap-2">

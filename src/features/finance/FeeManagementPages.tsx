@@ -44,7 +44,9 @@ import { exportToCsv, formatBdt, formatDateTimeDhaka, formatMonthYear } from '..
 import {
   calculateNetMonthlyFee,
   computeObligationFeeAdjustment,
+  getActiveBillingPolicySummary,
   getDhakaDateString,
+  resolveBillingSchedule,
 } from '../../lib/businessRules';
 
 export function FeeManagementPage() {
@@ -979,7 +981,7 @@ export function MonthlyObligationsPage() {
     <div>
       <PageHeader
         title="Monthly Fee Obligations"
-        description="Payment window: 5th–15th inclusive. Late fine starts 16th at ৳50/day. Principal and fine tracked separately."
+        description={getActiveBillingPolicySummary().fullPolicyBannerEn}
         actions={
           canWrite && (
             <Button size="sm" onClick={() => setGenOpen(true)}>
@@ -1044,7 +1046,12 @@ export function MonthlyObligationsPage() {
                       </td>
                       <td className="px-4 py-3">
                         <div className="font-medium text-[#172033]">{formatMonthYear(o.billingMonth, o.billingYear)}</div>
-                        <div className="text-[11px] text-[#64748B]">Due: {o.dueDate}</div>
+                        <div className="text-[11px] text-[#64748B] tabular-nums">
+                          {resolveBillingSchedule(o.billingYear, o.billingMonth).windowLabelEn}
+                        </div>
+                        <div className="text-[10px] text-[#94A3B8] tabular-nums">
+                          Due: {o.dueDate}
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums">
                         <SensitiveAmount amount={o.netPrincipal} size="sm" label="Net principal" />
@@ -1151,6 +1158,32 @@ export function MonthlyObligationsPage() {
               />
             </Field>
           </div>
+          {(() => {
+            const preview = resolveBillingSchedule(genYear, genMonth);
+            const isPostpaid = preview.mode === 'POSTPAID_NEXT_MONTH';
+            return (
+              <div
+                className={`p-3 rounded-[8px] border text-[12px] space-y-1 ${
+                  isPostpaid
+                    ? 'bg-[#EEF2FF] border-[#C7D2FE] text-[#243B64]'
+                    : 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
+                }`}
+              >
+                <div className="font-semibold">
+                  {isPostpaid
+                    ? 'Postpaid Schedule (2026 Policy — পোস্ট-পেইড)'
+                    : 'Automatic Same-Month Schedule (2027+ Academic Year)'}
+                </div>
+                <div className="tabular-nums">
+                  Payment Window: <strong>{preview.paymentWindowStart}</strong> to{' '}
+                  <strong>{preview.dueDate}</strong> ({preview.windowLabelBn})
+                </div>
+                <div className="tabular-nums opacity-90">
+                  Late Fine Starts: <strong>{preview.firstLateDate}</strong> at ৳50/day
+                </div>
+              </div>
+            );
+          })()}
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setGenOpen(false)}>Cancel</Button>
             <Button onClick={() => generateMutation.mutate()} loading={generateMutation.isPending}>

@@ -2,6 +2,7 @@ import type {
   ApplicationStatus,
   AttendanceEvent,
   AttendanceSession,
+  BillingScheduleMode,
   FineExemptionStatus,
   PaymentStatus,
   Permission,
@@ -10,10 +11,14 @@ import type {
 
 /**
  * Pure, deterministic institutional business rules for Mentorium Management System (MMS).
- * Strictly enforces SRS v2.1 Section 8, 9, 10, 12, 22.3, and 27.
+ * Strictly enforces SRS v2.1 Section 8, 9, 10, 12, 22.3, and 27, plus the 2026 Postpaid -> 2027+ Same-Month billing policy.
  */
 
 export const INSTITUTION_TIMEZONE = 'Asia/Dhaka';
+export const POSTPAID_PAYMENT_WINDOW_START_DAY = 1;
+export const POSTPAID_PAYMENT_WINDOW_END_DAY = 10;
+export const POSTPAID_LATE_FINE_START_DAY = 11;
+export const PREPAID_TRANSITION_YEAR = 2027;
 export const PAYMENT_WINDOW_START_DAY = 5;
 export const PAYMENT_WINDOW_END_DAY = 15;
 export const LATE_FINE_START_DAY = 16;
@@ -168,6 +173,160 @@ function daysBetweenUTC(startYmd: string, endYmd: string): number {
   return Math.floor((utcEnd - utcStart) / (24 * 60 * 60 * 1000));
 }
 
+const SHORT_MONTH_NAMES = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+export interface BillingScheduleResolution {
+  mode: BillingScheduleMode;
+  paymentYear: number;
+  paymentMonth: number;
+  windowStartDay: number;
+  windowEndDay: number;
+  fineStartDay: number;
+  paymentWindowStart: string; // YYYY-MM-DD
+  dueDate: string; // YYYY-MM-DD
+  firstLateDate: string; // YYYY-MM-DD
+  fineCycleEndDate: string; // YYYY-MM-DD (last day of payment calendar month)
+  windowLabelEn: string;
+  windowLabelBn: string;
+}
+
+/**
+ * Resolves the authoritative payment window & late-fine schedule for a given billing month:
+ * - Through 2026 (billingYear < transitionYear): POSTPAID — payment is due 1st–10th of the NEXT month,
+ *   and late fines begin on the 11th of the next month. (e.g., Nov 2026 -> Dec 1–10, 2026; Dec 2026 -> Jan 1–10, 2027)
+ * - From January 2027 onwards (billingYear >= transitionYear): AUTOMATIC SAME-MONTH — payment is due
+ *   5th–15th of the SAME billing month, and late fines begin on the 16th of that month.
+ */
+export function resolveBillingSchedule(
+  billingYear: number,
+  billingMonth: number,
+  options?: {
+    transitionYear?: number;
+    postpaidStartDay?: number;
+    postpaidEndDay?: number;
+    prepaidStartDay?: number;
+    prepaidEndDay?: number;
+  }
+): BillingScheduleResolution {
+  const transitionYear = options?.transitionYear ?? PREPAID_TRANSITION_YEAR;
+  const isPostpaid = billingYear < transitionYear;
+
+  const paymentYear = isPostpaid
+    ? billingMonth === 12
+      ? billingYear + 1
+      : billingYear
+    : billingYear;
+  const paymentMonth = isPostpaid
+    ? billingMonth === 12
+      ? 1
+      : billingMonth + 1
+    : billingMonth;
+
+  const windowStartDay = isPostpaid
+    ? (options?.postpaidStartDay ?? POSTPAID_PAYMENT_WINDOW_START_DAY)
+    : (options?.prepaidStartDay ?? PAYMENT_WINDOW_START_DAY);
+  const windowEndDay = isPostpaid
+    ? (options?.postpaidEndDay ?? POSTPAID_PAYMENT_WINDOW_END_DAY)
+    : (options?.prepaidEndDay ?? PAYMENT_WINDOW_END_DAY);
+  const fineStartDay = windowEndDay + 1;
+
+  const pmStr = String(paymentMonth).padStart(2, '0');
+  const startStr = String(windowStartDay).padStart(2, '0');
+  const endStr = String(windowEndDay).padStart(2, '0');
+  const lateStr = String(fineStartDay).padStart(2, '0');
+
+  const paymentWindowStart = `${paymentYear}-${pmStr}-${startStr}`;
+  const dueDate = `${paymentYear}-${pmStr}-${endStr}`;
+  const firstLateDate = `${paymentYear}-${pmStr}-${lateStr}`;
+  const fineCycleEndDate = new Date(Date.UTC(paymentYear, paymentMonth, 0))
+    .toISOString()
+    .slice(0, 10);
+
+  const monthShort = SHORT_MONTH_NAMES[paymentMonth - 1] || pmStr;
+  const windowLabelEn = isPostpaid
+    ? `${monthShort} ${windowStartDay}–${windowEndDay}, ${paymentYear} (Postpaid)`
+    : `${monthShort} ${windowStartDay}–${windowEndDay}, ${paymentYear} (Same-Month)`;
+  const windowLabelBn = isPostpaid
+    ? `পরবর্তী মাসের ${windowStartDay}–${windowEndDay} তারিখ (পোস্ট-পেইড)`
+    : `চলতি মাসের ${windowStartDay}–${windowEndDay} তারিখ`;
+
+  return {
+    mode: isPostpaid ? 'POSTPAID_NEXT_MONTH' : 'PREPAID_SAME_MONTH',
+    paymentYear,
+    paymentMonth,
+    windowStartDay,
+    windowEndDay,
+    fineStartDay,
+    paymentWindowStart,
+    dueDate,
+    firstLateDate,
+    fineCycleEndDate,
+    windowLabelEn,
+    windowLabelBn,
+  };
+}
+
+/**
+ * Returns the active institutional billing policy summary based on the current Dhaka date.
+ */
+export function getActiveBillingPolicySummary(
+  asOfDateDhaka: string = getDhakaDateString(),
+  dailyRate: number = DAILY_LATE_FINE_BDT,
+  transitionYear: number = PREPAID_TRANSITION_YEAR
+): {
+  mode: BillingScheduleMode;
+  windowStartDay: number;
+  windowEndDay: number;
+  fineStartDay: number;
+  transitionYear: number;
+  shortWindowLabelEn: string;
+  shortFineLabelEn: string;
+  fullPolicyBannerEn: string;
+  fullPolicyBannerBn: string;
+} {
+  const activeYear = Number(asOfDateDhaka.slice(0, 4)) || 2026;
+  const isPostpaid = activeYear < transitionYear;
+
+  if (isPostpaid) {
+    return {
+      mode: 'POSTPAID_NEXT_MONTH',
+      windowStartDay: POSTPAID_PAYMENT_WINDOW_START_DAY,
+      windowEndDay: POSTPAID_PAYMENT_WINDOW_END_DAY,
+      fineStartDay: POSTPAID_LATE_FINE_START_DAY,
+      transitionYear,
+      shortWindowLabelEn: '1st–10th of next month (Postpaid 2026)',
+      shortFineLabelEn: `৳${dailyRate}/day from 11th of next month`,
+      fullPolicyBannerEn: `Postpaid (2026): Next month 1st–10th (fine ৳${dailyRate}/day from 11th). Auto-switches Jan ${transitionYear}: Same month 5th–15th (fine from 16th).`,
+      fullPolicyBannerBn: `২০২৬ পোস্ট-পেইড: পরবর্তী মাসের ১–১০ তারিখ (১১ তারিখ থেকে ৳${dailyRate}/দিন ফাইন)। জানুয়ারি ${transitionYear} থেকে স্বয়ংক্রিয়ভাবে চলতি মাসের ৫–১৫ তারিখ (১৬ তারিখ থেকে ফাইন)।`,
+    };
+  }
+
+  return {
+    mode: 'PREPAID_SAME_MONTH',
+    windowStartDay: PAYMENT_WINDOW_START_DAY,
+    windowEndDay: PAYMENT_WINDOW_END_DAY,
+    fineStartDay: LATE_FINE_START_DAY,
+    transitionYear,
+    shortWindowLabelEn: '5th–15th of billing month',
+    shortFineLabelEn: `৳${dailyRate}/day after 15th`,
+    fullPolicyBannerEn: `Same-Month Billing (${transitionYear}+): Payment window 5th–15th of each billing month. Late fine starts 16th at ৳${dailyRate}/day.`,
+    fullPolicyBannerBn: `নতুন শিক্ষাবর্ষ (${transitionYear}+): চলতি মাসের ৫–১৫ তারিখের মধ্যে পরিশোধযোগ্য। ১৬ তারিখ থেকে ৳${dailyRate}/দিন ফাইন।`,
+  };
+}
+
 export interface FineCalculationInput {
   billingYear: number;
   billingMonth: number; // 1-12
@@ -181,11 +340,14 @@ export interface FineCalculationInput {
   fineExemptionStatus: FineExemptionStatus;
   approvedExemptionAmount: number;
   dailyRate?: number;
+  transitionYear?: number;
 }
 
 export interface FineCalculationResult {
+  billingMode: BillingScheduleMode;
   paymentWindowStart: string;
   dueDate: string;
+  firstLateDate: string;
   chargeableLateDays: number;
   originalFine: number;
   approvedExemption: number;
@@ -198,26 +360,31 @@ export interface FineCalculationResult {
 }
 
 /**
- * Authoritative Monthly Fee & Late Fine calculation engine (SRS §10 & §22.3).
+ * Authoritative Monthly Fee & Late Fine calculation engine:
  *
- * Rules:
- * - Payment window: 5th–15th inclusive.
- * - First chargeable late day: 16th of the billing month.
- * - Daily fine: BDT 50 per chargeable day (inclusive of the 16th through evaluation/completion date).
- *   Example: 15th => 0 days (৳0), 16th => 1 day (৳50), 20th => 5 days (৳250), 25th => 10 days (৳500).
+ * Dual-Phase Academic Year Policy:
+ * - Through 2026 (billingYear < 2027) — POSTPAID:
+ *   - Payment window: 1st–10th of the NEXT calendar month (e.g., Nov 2026 -> Dec 1–10, 2026).
+ *   - First chargeable late day: 11th of the next calendar month (e.g., Dec 11, 2026).
+ * - From January 2027 onwards (billingYear >= 2027) — AUTOMATIC SAME-MONTH:
+ *   - Payment window: 5th–15th of the SAME billing month (e.g., Jan 2027 -> Jan 5–15, 2027).
+ *   - First chargeable late day: 16th of the billing month (e.g., Jan 16, 2027).
+ *
+ * Shared Fine Rules:
+ * - Daily fine: BDT 50 (or configured dailyRate) per chargeable day inclusive of firstLateDate through evaluation/completion date.
  * - Partial payment does NOT stop fine accumulation while principal remains unpaid.
  * - Completed principal payment freezes fine accumulation on principalCompletedDateDhaka.
  * - Submitting an application does NOT waive a fine; fine becomes provisional while Submitted / Under Review.
  * - Fine exemption requires administrative approval (Approved status):
  *   Final Fine = max(0, Original Fine - Approved Exemption).
- * - Previous month's unpaid fine remains recorded based on the last day of that billing month (or current date if uncompleted).
+ * - Previous billing cycle unpaid fines remain capped at the end of that cycle's payment calendar month.
  */
 export function calculateMonthlyFineAndStatus(input: FineCalculationInput): FineCalculationResult {
   const dailyRate = input.dailyRate ?? DAILY_LATE_FINE_BDT;
-  const mm = String(input.billingMonth).padStart(2, '0');
-  const paymentWindowStart = `${input.billingYear}-${mm}-05`;
-  const dueDate = `${input.billingYear}-${mm}-15`;
-  const firstLateDate = `${input.billingYear}-${mm}-16`;
+  const schedule = resolveBillingSchedule(input.billingYear, input.billingMonth, {
+    transitionYear: input.transitionYear,
+  });
+  const { paymentWindowStart, dueDate, firstLateDate, fineCycleEndDate } = schedule;
 
   const netPrincipal = Math.max(0, Math.round(input.netPrincipal));
   const paidPrincipal = Math.max(0, Math.round(input.paidPrincipal));
@@ -227,8 +394,10 @@ export function calculateMonthlyFineAndStatus(input: FineCalculationInput): Fine
   // If net principal is 0 (fully waived), no fine applies
   if (netPrincipal === 0) {
     return {
+      billingMode: schedule.mode,
       paymentWindowStart,
       dueDate,
+      firstLateDate,
       chargeableLateDays: 0,
       originalFine: 0,
       approvedExemption: 0,
@@ -241,27 +410,12 @@ export function calculateMonthlyFineAndStatus(input: FineCalculationInput): Fine
     };
   }
 
-  // Determine effective stop date for fine accumulation:
-  // If principal is fully settled, fine stops accumulating at principalCompletedDateDhaka.
-  // Otherwise, fine accumulates through evaluationDateDhaka (capped at the billing month end
-  // if we want per-month isolation, OR up to evaluation date—Wait: SRS §10.3 & §22.3 Test 14:
-  // "Previous month remains unpaid -> Previous month's fine remains recorded" and
-  // "Payment on 25th -> 10 days (16th-25th)"). For previous months where evaluationDate is in a later month,
-  // capping per billing month at the last calendar day of that billing month keeps each monthly obligation
-  // bounded to its billing month's calendar while preserving its unpaid fine! Let's check:
-  // Within the billing month: daysBetween(16th, effectiveDate) + 1.
-  // In a subsequent month: if still unpaid, cap at last day of that billing month (16th through end of month)
-  // so previous month's recorded fine stays stable and doesn't double-charge alongside the next month's fine.
   const effectiveDate =
     outstandingPrincipal === 0 && input.principalCompletedDateDhaka
       ? input.principalCompletedDateDhaka
       : input.evaluationDateDhaka;
 
-  const lastDayOfBillingMonth = new Date(Date.UTC(input.billingYear, input.billingMonth, 0))
-    .toISOString()
-    .slice(0, 10);
-
-  const boundedDate = effectiveDate > lastDayOfBillingMonth ? lastDayOfBillingMonth : effectiveDate;
+  const boundedDate = effectiveDate > fineCycleEndDate ? fineCycleEndDate : effectiveDate;
 
   let chargeableLateDays = 0;
   if (boundedDate >= firstLateDate) {
@@ -301,8 +455,10 @@ export function calculateMonthlyFineAndStatus(input: FineCalculationInput): Fine
   }
 
   return {
+    billingMode: schedule.mode,
     paymentWindowStart,
     dueDate,
+    firstLateDate,
     chargeableLateDays,
     originalFine,
     approvedExemption,
