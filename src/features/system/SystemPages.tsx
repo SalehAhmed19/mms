@@ -20,6 +20,7 @@ import {
   Unlink,
   AlertTriangle,
   Trash2,
+  FlaskConical,
 } from 'lucide-react';
 import { apiRequest } from '../../services/api/apiClient';
 import { useAuth } from '../../contexts/AuthContext';
@@ -890,10 +891,11 @@ export function GoogleSheetsPage() {
 }
 
 export function SystemSettingsPage() {
-  const { can, notify } = useAuth();
+  const { user, can, notify } = useAuth();
   const queryClient = useQueryClient();
   const canManage = can('settings.manage');
   const canBackup = can('backups.manage');
+  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
 
   const query = useQuery({
     queryKey: ['system-overview'],
@@ -903,6 +905,12 @@ export function SystemSettingsPage() {
           settings: SystemSettings;
           backups: BackupRecord[];
           auditLogs: AuditLog[];
+          testingMode?: {
+            enabled: boolean;
+            activatedAt?: string;
+            liveStudentCount: number;
+            sandboxStudentCount: number;
+          };
         }>('/system/overview')
       ).data!,
     enabled: canManage || canBackup,
@@ -911,16 +919,19 @@ export function SystemSettingsPage() {
   const [institutionNameEn, setInstitutionNameEn] = useState('');
   const [institutionNameBn, setInstitutionNameBn] = useState('');
   const [dailyFine, setDailyFine] = useState('50');
-  const [initialized, setInitialized] = useState(false);
   const [clearDemoModalOpen, setClearDemoModalOpen] = useState(false);
   const [confirmClearText, setConfirmClearText] = useState('');
 
-  if (query.data && !initialized) {
+  useEffect(() => {
+    if (!query.data?.settings) return;
     setInstitutionNameEn(query.data.settings.institutionNameEn);
     setInstitutionNameBn(query.data.settings.institutionNameBn);
     setDailyFine(String(query.data.settings.dailyLateFineBdt));
-    setInitialized(true);
-  }
+  }, [
+    query.data?.settings.institutionNameEn,
+    query.data?.settings.institutionNameBn,
+    query.data?.settings.dailyLateFineBdt,
+  ]);
 
   const saveMutation = useMutation({
     mutationFn: () =>
@@ -973,15 +984,136 @@ export function SystemSettingsPage() {
     onError: (err: Error) => notify({ variant: 'error', title: 'Restore failed', description: err.message }),
   });
 
+  const toggleTestingModeMutation = useMutation({
+    mutationFn: (enabled: boolean) =>
+      apiRequest('/system/testing-mode', {
+        method: 'POST',
+        body: { enabled },
+      }),
+    onSuccess: (res, enabled) => {
+      notify({
+        variant: 'success',
+        title: enabled ? 'Testing Mode Enabled (_Demo)' : 'Returned to Live Mode',
+        description: res.message,
+      });
+      queryClient.invalidateQueries();
+    },
+    onError: (err: Error) =>
+      notify({ variant: 'error', title: 'Testing Mode toggle failed', description: err.message }),
+  });
+
+  const resetTestingModeMutation = useMutation({
+    mutationFn: () =>
+      apiRequest('/system/testing-mode/reset', {
+        method: 'POST',
+      }),
+    onSuccess: (res) => {
+      notify({
+        variant: 'success',
+        title: 'Testing Sandbox Refreshed',
+        description: res.message,
+      });
+      queryClient.invalidateQueries();
+    },
+    onError: (err: Error) =>
+      notify({ variant: 'error', title: 'Sandbox reset failed', description: err.message }),
+  });
+
   if (!canManage && !canBackup) return <AccessRestrictedPanel />;
-  const isDemoMode = query.data?.settings.demoMode === true;
+  const isTestingMode = query.data?.testingMode?.enabled === true;
+  const isDemoMode = query.data?.settings.demoMode === true && !isTestingMode;
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="System Settings & Backup Recovery"
-        description="Configure institutional parameters (Asia/Dhaka · BDT) and manage verified point-in-time snapshots."
+        description="Configure institutional parameters (Asia/Dhaka · BDT), switch into safe Testing Mode, and manage verified point-in-time snapshots."
       />
+
+      {isSuperAdmin && (
+        <Card
+          data-testid="testing-mode-settings-card"
+          className={`p-5 ${
+            isTestingMode
+              ? 'bg-[#EEF2FF] border-[#A5B4FC]'
+              : 'bg-white border-[#E7EBF2]'
+          }`}
+        >
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="space-y-1.5 max-w-2xl">
+              <div className="flex flex-wrap items-center gap-2">
+                <FlaskConical
+                  className={`h-5 w-5 ${isTestingMode ? 'text-[#4F46E5]' : 'text-[#243B64]'}`}
+                />
+                <h2 className="text-[16px] font-semibold text-[#243B64]">
+                  Testing Mode (Full-Website Sandbox)
+                </h2>
+                {isTestingMode ? (
+                  <span className="text-[11px] font-bold uppercase px-2 py-0.5 rounded bg-[#4F46E5] text-white">
+                    Testing Mode Active (_Demo)
+                  </span>
+                ) : (
+                  <span className="text-[11px] font-bold uppercase px-2 py-0.5 rounded bg-[#E2E8F0] text-[#475569]">
+                    Live Production
+                  </span>
+                )}
+              </div>
+              <p className="text-[12.5px] text-[#475569] leading-relaxed">
+                টেস্টিং মোড চালু করলে পুরো ওয়েবসাইট একটি নিরাপদ স্যান্ডবক্সে চলে যাবে এবং আপনার বর্তমান আসল ডেটা অনুযায়ী ক্লোন করা ডেমো ডেটা দেখাবে — প্রতিটি নাম ও রেকর্ডের সাথে{' '}
+                <strong className="font-mono text-[#3730A3]">_Demo</strong> যুক্ত থাকবে। এখানে ফি জেনারেট, পেমেন্ট, অ্যাটেনডেন্স বা যেকোনো ফিচার টেস্ট করলে আপনার আসল (Live) ডেটা বা Google Sheets-এ কোনো পরিবর্তন হবে না।
+              </p>
+              {isTestingMode && (
+                <p className="text-[12px] text-[#3730A3] font-medium">
+                  Active sandbox records: {query.data?.testingMode?.sandboxStudentCount ?? 0} _Demo students cloned from{' '}
+                  {query.data?.testingMode?.liveStudentCount ?? 0} live student records.
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={isTestingMode}
+                aria-label="Toggle Full-Website Testing Mode"
+                disabled={toggleTestingModeMutation.isPending || resetTestingModeMutation.isPending}
+                onClick={() => toggleTestingModeMutation.mutate(!isTestingMode)}
+                className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors cursor-pointer disabled:opacity-60 ${
+                  isTestingMode ? 'bg-[#4F46E5]' : 'bg-[#CBD5E1]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                    isTestingMode ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+
+              <Button
+                size="sm"
+                variant={isTestingMode ? 'outline' : 'primary'}
+                loading={toggleTestingModeMutation.isPending}
+                onClick={() => toggleTestingModeMutation.mutate(!isTestingMode)}
+              >
+                <FlaskConical className="h-4 w-4" />
+                {isTestingMode ? 'Exit Testing Mode' : 'Switch to Testing Mode'}
+              </Button>
+
+              {isTestingMode && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  loading={resetTestingModeMutation.isPending}
+                  onClick={() => resetTestingModeMutation.mutate()}
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  Re-clone Live Data (_Demo)
+                </Button>
+              )}
+            </div>
+          </div>
+        </Card>
+      )}
 
       {canManage && (
         <Card
@@ -995,11 +1127,17 @@ export function SystemSettingsPage() {
             <div className="space-y-1.5 max-w-2xl">
               <div className="flex items-center gap-2">
                 <h2 className="text-[16px] font-semibold text-[#243B64]">
-                  {isDemoMode
-                    ? 'Production Go-Live — Clear Demo Data'
-                    : 'Production Mode Active (Demo Data Cleared)'}
+                  {isTestingMode
+                    ? 'Production Data Controls (Paused in Testing Mode)'
+                    : isDemoMode
+                      ? 'Production Go-Live — Clear Demo Data'
+                      : 'Production Mode Active (Demo Data Cleared)'}
                 </h2>
-                {isDemoMode ? (
+                {isTestingMode ? (
+                  <span className="text-[11px] font-bold uppercase px-2 py-0.5 rounded bg-[#E2E8F0] text-[#475569]">
+                    Paused
+                  </span>
+                ) : isDemoMode ? (
                   <span className="text-[11px] font-bold uppercase px-2 py-0.5 rounded bg-[#D99020] text-white">
                     Demo Active
                   </span>
@@ -1018,6 +1156,8 @@ export function SystemSettingsPage() {
             <Button
               size="sm"
               className="bg-[#D94848] hover:bg-[#B91C1C]"
+              disabled={isTestingMode}
+              title={isTestingMode ? 'Exit Testing Mode first to manage Live production data' : undefined}
               onClick={() => {
                 setConfirmClearText('');
                 setClearDemoModalOpen(true);
@@ -1027,6 +1167,11 @@ export function SystemSettingsPage() {
               {isDemoMode ? 'Clear Demo Data & Go Live' : 'Reset Institutional Data'}
             </Button>
           </div>
+          {isTestingMode && (
+            <p className="mt-2.5 text-[11.5px] text-[#4F46E5] font-medium">
+              Live production reset is safely paused while Testing Mode is active. Exit Testing Mode to modify live data.
+            </p>
+          )}
         </Card>
       )}
 
@@ -1070,7 +1215,13 @@ export function SystemSettingsPage() {
                 Restoring a backup automatically creates a pre-restore safety snapshot first (SRS §15.4).
               </p>
             </div>
-            <Button size="sm" onClick={() => backupMutation.mutate()} loading={backupMutation.isPending}>
+            <Button
+              size="sm"
+              onClick={() => backupMutation.mutate()}
+              loading={backupMutation.isPending}
+              disabled={isTestingMode}
+              title={isTestingMode ? 'Exit Testing Mode first to create a live backup' : undefined}
+            >
               <HardDriveDownload className="h-4 w-4" />
               Create Verified Backup
             </Button>

@@ -17,7 +17,14 @@ import {
 import { apiRequest } from '../../services/api/apiClient';
 import { useAuth } from '../../contexts/AuthContext';
 import { useDragReorder } from '../../hooks/useDragReorder';
-import type { FeeObligation, FeeStructure, FeeType, Payment, PaymentMethod } from '../../types/mms';
+import type {
+  FeeObligation,
+  FeeStructure,
+  FeeType,
+  Payment,
+  PaymentMethod,
+  StudentPaymentRequest,
+} from '../../types/mms';
 import {
   AccessRestrictedPanel,
   Button,
@@ -843,7 +850,7 @@ export function FeeManagementPage() {
 }
 
 export function MonthlyObligationsPage() {
-  const { can, notify } = useAuth();
+  const { user, can, notify } = useAuth();
   const queryClient = useQueryClient();
   const today = getDhakaDateString();
   const [genOpen, setGenOpen] = useState(false);
@@ -862,10 +869,16 @@ export function MonthlyObligationsPage() {
   const [editDiscount, setEditDiscount] = useState('0');
   const [editWaiver, setEditWaiver] = useState('0');
   const [editReason, setEditReason] = useState('');
+  const [deleteOblTarget, setDeleteOblTarget] = useState<FeeObligation | null>(null);
+  const [deletePeriodOpen, setDeletePeriodOpen] = useState(false);
+  const [delPeriodMonth, setDelPeriodMonth] = useState(Number(today.slice(5, 7)));
+  const [delPeriodYear, setDelPeriodYear] = useState(Number(today.slice(0, 4)));
+  const [delIncludePaid, setDelIncludePaid] = useState(false);
 
   const canRead = can('finance.read');
   const canWrite = can('finance.write');
   const canCollect = can('payments.collect');
+  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
   const query = useFinanceData(canRead);
 
   const generateMutation = useMutation({
@@ -944,6 +957,43 @@ export function MonthlyObligationsPage() {
     onError: (err: Error) => notify({ variant: 'error', title: 'Fee adjustment failed', description: err.message }),
   });
 
+  const deleteObligationMutation = useMutation({
+    mutationFn: (obligationId: string) =>
+      apiRequest(`/obligations/${obligationId}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message || 'Obligation deleted' });
+      queryClient.invalidateQueries({ queryKey: ['finance-overview'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-summary-shell'] });
+      setDeleteOblTarget(null);
+    },
+    onError: (err: Error) =>
+      notify({ variant: 'error', title: 'Delete failed', description: err.message }),
+  });
+
+  const deletePeriodMutation = useMutation({
+    mutationFn: () =>
+      apiRequest('/obligations/delete-period', {
+        method: 'POST',
+        body: {
+          billingMonth: delPeriodMonth,
+          billingYear: delPeriodYear,
+          includePaid: delIncludePaid,
+        },
+      }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message || 'Period obligations deleted' });
+      queryClient.invalidateQueries({ queryKey: ['finance-overview'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-summary-shell'] });
+      setDeletePeriodOpen(false);
+    },
+    onError: (err: Error) =>
+      notify({ variant: 'error', title: 'Period delete failed', description: err.message }),
+  });
+
   if (!canRead) return <AccessRestrictedPanel />;
 
   const data = query.data;
@@ -977,18 +1027,42 @@ export function MonthlyObligationsPage() {
       })
     : null;
 
+  const periodMatchingObls = (data?.obligations || []).filter(
+    (o) => o.billingMonth === delPeriodMonth && o.billingYear === delPeriodYear
+  );
+  const periodDeletableCount = periodMatchingObls.filter(
+    (o) => delIncludePaid || (o.paymentStatus !== 'Paid' && o.paidPrincipal === 0 && o.paidFine === 0)
+  ).length;
+  const periodSkippedPaidCount = periodMatchingObls.length - periodDeletableCount;
+
   return (
     <div>
       <PageHeader
         title="Monthly Fee Obligations"
         description={getActiveBillingPolicySummary().fullPolicyBannerEn}
         actions={
-          canWrite && (
-            <Button size="sm" onClick={() => setGenOpen(true)}>
-              <FilePlus2 className="h-4 w-4" />
-              Generate Monthly Obligations
-            </Button>
-          )
+          <div className="flex flex-wrap items-center gap-2">
+            {isSuperAdmin && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="text-[#D94848] border-[#FECACA] hover:bg-[#FEF2F2]"
+                onClick={() => {
+                  setDelIncludePaid(false);
+                  setDeletePeriodOpen(true);
+                }}
+              >
+                <Trash2 className="h-4 w-4" />
+                Delete Period
+              </Button>
+            )}
+            {canWrite && (
+              <Button size="sm" onClick={() => setGenOpen(true)}>
+                <FilePlus2 className="h-4 w-4" />
+                Generate Monthly Obligations
+              </Button>
+            )}
+          </div>
         }
       />
 
@@ -1023,16 +1097,16 @@ export function MonthlyObligationsPage() {
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-[13px]">
               <thead>
-                <tr className="bg-[#F8FAFC] border-b border-[#E7EBF2] text-[12px] uppercase text-[#64748B]">
-                  <th className="px-4 py-3">Student</th>
-                  <th className="px-4 py-3">Period / Window</th>
-                  <th className="px-4 py-3 text-right">Net Principal</th>
-                  <th className="px-4 py-3 text-right">Paid Principal</th>
-                  <th className="px-4 py-3 text-right">Principal Due</th>
-                  <th className="px-4 py-3 text-right">Final Fine</th>
-                  <th className="px-4 py-3 text-right">Total Due</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Action</th>
+                <tr className="bg-[#F8FAFC] border-b border-[#E7EBF2] text-[11.5px] uppercase text-[#64748B]">
+                  <th className="px-3 py-3">Student</th>
+                  <th className="px-3 py-3">Period / Window</th>
+                  <th className="px-3 py-3 text-right">Net Principal</th>
+                  <th className="px-3 py-3 text-right">Paid</th>
+                  <th className="px-3 py-3 text-right">Principal Due</th>
+                  <th className="px-3 py-3 text-right">Final Fine</th>
+                  <th className="px-3 py-3 text-right">Total Due</th>
+                  <th className="px-3 py-3">Status</th>
+                  <th className="px-3 py-3 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E7EBF2]">
@@ -1040,11 +1114,11 @@ export function MonthlyObligationsPage() {
                   const st = studentMap.get(o.studentId);
                   return (
                     <tr key={o.obligationId} className="hover:bg-[#F8FAFC]">
-                      <td className="px-4 py-3">
+                      <td className="px-3 py-3">
                         <div className="font-mono text-[12px] font-semibold text-[#4263EB]">{o.studentId}</div>
                         <div className="font-medium text-[#172033]">{st?.fullName || o.studentId}</div>
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="px-3 py-3 whitespace-nowrap">
                         <div className="font-medium text-[#172033]">{formatMonthYear(o.billingMonth, o.billingYear)}</div>
                         <div className="text-[11px] text-[#64748B] tabular-nums">
                           {resolveBillingSchedule(o.billingYear, o.billingMonth).windowLabelEn}
@@ -1053,10 +1127,10 @@ export function MonthlyObligationsPage() {
                           Due: {o.dueDate}
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-right tabular-nums">
+                      <td className="px-3 py-3 text-right tabular-nums">
                         <SensitiveAmount amount={o.netPrincipal} size="sm" label="Net principal" />
                       </td>
-                      <td className="px-4 py-3 text-right tabular-nums text-[#15966A]">
+                      <td className="px-3 py-3 text-right tabular-nums text-[#15966A]">
                         <SensitiveAmount
                           amount={o.paidPrincipal}
                           size="sm"
@@ -1064,7 +1138,7 @@ export function MonthlyObligationsPage() {
                           className="text-[#15966A]"
                         />
                       </td>
-                      <td className="px-4 py-3 text-right tabular-nums font-medium">
+                      <td className="px-3 py-3 text-right tabular-nums font-medium">
                         <SensitiveAmount
                           amount={o.outstandingPrincipal}
                           size="sm"
@@ -1072,7 +1146,7 @@ export function MonthlyObligationsPage() {
                           className="font-medium text-[#172033]"
                         />
                       </td>
-                      <td className="px-4 py-3 text-right tabular-nums text-[#D99020]">
+                      <td className="px-3 py-3 text-right tabular-nums text-[#D99020]">
                         <div className="inline-flex flex-col items-end">
                           <SensitiveAmount
                             amount={o.finalFine}
@@ -1083,7 +1157,7 @@ export function MonthlyObligationsPage() {
                           {o.fineProvisional && <span className="block text-[10px] mt-0.5">Provisional</span>}
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-right tabular-nums font-bold text-[#D94848]">
+                      <td className="px-3 py-3 text-right tabular-nums font-bold text-[#D94848]">
                         <SensitiveAmount
                           amount={o.totalOutstanding}
                           size="sm"
@@ -1091,16 +1165,16 @@ export function MonthlyObligationsPage() {
                           className="font-bold text-[#D94848]"
                         />
                       </td>
-                      <td className="px-4 py-3"><StatusBadge status={o.paymentStatus} /></td>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-1.5">
+                      <td className="px-3 py-3"><StatusBadge status={o.paymentStatus} /></td>
+                      <td className="px-3 py-3">
+                        <div className="flex items-center justify-end gap-1.5">
                           {canCollect && o.totalOutstanding > 0 ? (
                             <Button size="sm" variant="secondary" onClick={() => openQuickPay(o)}>
                               <CreditCard className="h-3.5 w-3.5" />
                               Collect
                             </Button>
                           ) : (
-                            <span className="text-[12px] text-[#15966A] inline-flex items-center gap-1">
+                            <span className="text-[12px] text-[#15966A] inline-flex items-center gap-1 mr-1">
                               <CheckCircle2 className="h-3.5 w-3.5" />
                               Cleared
                             </span>
@@ -1109,11 +1183,24 @@ export function MonthlyObligationsPage() {
                             <Button
                               size="sm"
                               variant="outline"
+                              className="px-2"
+                              title="Edit fee obligation"
                               onClick={() => openEditObligation(o)}
                               aria-label={`Edit fee for ${o.obligationId}`}
                             >
                               <Pencil className="h-3.5 w-3.5" />
-                              Edit
+                            </Button>
+                          )}
+                          {isSuperAdmin && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="px-2 text-[#D94848] border-[#FECACA] hover:bg-[#FEF2F2]"
+                              title="Delete fee obligation"
+                              onClick={() => setDeleteOblTarget(o)}
+                              aria-label={`Delete obligation ${o.obligationId}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
                             </Button>
                           )}
                         </div>
@@ -1378,6 +1465,126 @@ export function MonthlyObligationsPage() {
         )}
       </Modal>
 
+      {/* Delete Single Obligation Confirmation Modal */}
+      <Modal
+        open={Boolean(deleteOblTarget)}
+        onClose={() => setDeleteOblTarget(null)}
+        title={`Delete Monthly Obligation — ${deleteOblTarget?.obligationId || ''}`}
+        description="Super Admin cleanup action: permanently removes this obligation and any linked payments, fines, delay applications, or exemptions."
+        size="sm"
+      >
+        {deleteOblTarget && (
+          <div className="space-y-4">
+            <div className="p-3.5 rounded-[10px] bg-[#FEF2F2] border border-[#FECACA] text-[12.5px] text-[#991B1B] space-y-1">
+              <div className="font-semibold">
+                {studentMap.get(deleteOblTarget.studentId)?.fullName || deleteOblTarget.studentId} (
+                <span className="font-mono">{deleteOblTarget.studentId}</span>)
+              </div>
+              <div>
+                Period: <strong>{formatMonthYear(deleteOblTarget.billingMonth, deleteOblTarget.billingYear)}</strong> ·
+                Status: <strong>{deleteOblTarget.paymentStatus}</strong>
+              </div>
+              {(deleteOblTarget.paidPrincipal > 0 || deleteOblTarget.paidFine > 0) && (
+                <div className="pt-1 font-semibold">
+                  Warning: Linked paid receipts ({formatBdt(deleteOblTarget.paidPrincipal + deleteOblTarget.paidFine)}) and
+                  ledger/charity entries will also be removed cleanly.
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" size="sm" onClick={() => setDeleteOblTarget(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
+                loading={deleteObligationMutation.isPending}
+                onClick={() => deleteObligationMutation.mutate(deleteOblTarget.obligationId)}
+              >
+                <Trash2 className="h-4 w-4" />
+                Confirm Delete
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Delete Entire Billing Period Confirmation Modal */}
+      <Modal
+        open={deletePeriodOpen}
+        onClose={() => setDeletePeriodOpen(false)}
+        title="Delete Monthly Obligations by Period"
+        description="Bulk-remove accidentally generated or test monthly obligations for a selected billing month and year."
+        size="sm"
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Billing Month" required>
+              <select
+                value={delPeriodMonth}
+                onChange={(e) => setDelPeriodMonth(Number(e.target.value))}
+                className={selectClass}
+              >
+                {Array.from({ length: 12 }).map((_, i) => (
+                  <option key={i + 1} value={i + 1}>
+                    {formatMonthYear(i + 1, delPeriodYear).split(' ')[0]}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Billing Year" required>
+              <input
+                type="number"
+                value={delPeriodYear}
+                onChange={(e) => setDelPeriodYear(Number(e.target.value))}
+                className={inputClass}
+              />
+            </Field>
+          </div>
+
+          <label className="flex items-start gap-2.5 p-3 rounded-[8px] bg-[#F8FAFC] border border-[#E7EBF2] text-[12.5px] text-[#334155] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={delIncludePaid}
+              onChange={(e) => setDelIncludePaid(e.target.checked)}
+              className="mt-0.5 rounded border-[#CBD5E1]"
+            />
+            <span>
+              Also delete obligations that already have payments recorded (cascades linked receipts &amp; ledger entries).
+            </span>
+          </label>
+
+          <div className="p-3 rounded-[8px] bg-[#FEF2F2] border border-[#FECACA] text-[12.5px] text-[#991B1B] space-y-1">
+            <div>
+              Matching records for <strong>{formatMonthYear(delPeriodMonth, delPeriodYear)}</strong>:{' '}
+              <strong>{periodMatchingObls.length}</strong>
+            </div>
+            <div>
+              Will be deleted: <strong>{periodDeletableCount}</strong>
+              {periodSkippedPaidCount > 0 && (
+                <span> · Skipped (Paid/Partially Paid): <strong>{periodSkippedPaidCount}</strong></span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={() => setDeletePeriodOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              loading={deletePeriodMutation.isPending}
+              disabled={periodDeletableCount === 0}
+              onClick={() => deletePeriodMutation.mutate()}
+            >
+              <Trash2 className="h-4 w-4" />
+              Delete {periodDeletableCount} Obligation{periodDeletableCount === 1 ? '' : 's'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
       <ReceiptPreviewModal
         receipt={autoReceipt}
         onClose={() => setAutoReceipt(null)}
@@ -1388,16 +1595,19 @@ export function MonthlyObligationsPage() {
 }
 
 export function PaymentsPage() {
-  const { can, notify } = useAuth();
+  const { user, can, notify } = useAuth();
   const queryClient = useQueryClient();
   const [reverseTarget, setReverseTarget] = useState<Payment | null>(null);
   const [reverseReason, setReverseReason] = useState('');
+  const [deletePayTarget, setDeletePayTarget] = useState<Payment | null>(null);
+  const [deleteReqTarget, setDeleteReqTarget] = useState<StudentPaymentRequest | null>(null);
   const [methodFilter, setMethodFilter] = useState('ALL');
   const [selectedReceipt, setSelectedReceipt] = useState<InstitutionalReceiptData | null>(null);
 
   const canRead = can('finance.read');
   const canCollect = can('payments.collect');
   const canReverse = can('payments.reverse');
+  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
   const query = useFinanceData(canRead);
 
   const reviewStudentPaymentMutation = useMutation({
@@ -1429,6 +1639,35 @@ export function PaymentsPage() {
       setReverseReason('');
     },
     onError: (err: Error) => notify({ variant: 'error', title: 'Reversal failed', description: err.message }),
+  });
+
+  const deletePaymentMutation = useMutation({
+    mutationFn: (paymentId: string) =>
+      apiRequest(`/payments/${paymentId}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message || 'Payment deleted' });
+      queryClient.invalidateQueries({ queryKey: ['finance-overview'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-summary-shell'] });
+      setDeletePayTarget(null);
+    },
+    onError: (err: Error) => notify({ variant: 'error', title: 'Delete failed', description: err.message }),
+  });
+
+  const deletePaymentRequestMutation = useMutation({
+    mutationFn: (requestId: string) =>
+      apiRequest(`/finance/student-payment-requests/${requestId}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message || 'Submission deleted' });
+      queryClient.invalidateQueries({ queryKey: ['finance-overview'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      setDeleteReqTarget(null);
+    },
+    onError: (err: Error) => notify({ variant: 'error', title: 'Delete failed', description: err.message }),
   });
 
   const payments = useMemo(
@@ -1514,7 +1753,7 @@ export function PaymentsPage() {
                   <th className="px-4 py-2.5">Channel &amp; TrxID</th>
                   <th className="px-4 py-2.5 text-right">Amount</th>
                   <th className="px-4 py-2.5">Status</th>
-                  {canCollect && <th className="px-4 py-2.5">Action</th>}
+                  {(canCollect || isSuperAdmin) && <th className="px-4 py-2.5">Action</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E7EBF2]">
@@ -1549,41 +1788,54 @@ export function PaymentsPage() {
                     <td className="px-4 py-3">
                       <StatusBadge status={req.status} />
                     </td>
-                    {canCollect && (
+                    {(canCollect || isSuperAdmin) && (
                       <td className="px-4 py-3">
-                        {req.status === 'Pending' ? (
-                          <div className="flex items-center gap-1.5">
-                            <Button
-                              size="sm"
-                              loading={reviewStudentPaymentMutation.isPending}
-                              onClick={() =>
-                                reviewStudentPaymentMutation.mutate({
-                                  requestId: req.requestId,
-                                  decision: 'APPROVE',
-                                })
-                              }
-                            >
-                              Approve
-                            </Button>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {canCollect && req.status === 'Pending' ? (
+                            <>
+                              <Button
+                                size="sm"
+                                loading={reviewStudentPaymentMutation.isPending}
+                                onClick={() =>
+                                  reviewStudentPaymentMutation.mutate({
+                                    requestId: req.requestId,
+                                    decision: 'APPROVE',
+                                  })
+                                }
+                              >
+                                Approve
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                loading={reviewStudentPaymentMutation.isPending}
+                                onClick={() =>
+                                  reviewStudentPaymentMutation.mutate({
+                                    requestId: req.requestId,
+                                    decision: 'REJECT',
+                                  })
+                                }
+                              >
+                                Reject
+                              </Button>
+                            </>
+                          ) : (
+                            <span className="text-[12px] text-[#64748B]">
+                              {req.paymentId ? `Receipt ${req.paymentId}` : req.reviewedBy || 'Reviewed'}
+                            </span>
+                          )}
+                          {isSuperAdmin && (
                             <Button
                               size="sm"
                               variant="outline"
-                              loading={reviewStudentPaymentMutation.isPending}
-                              onClick={() =>
-                                reviewStudentPaymentMutation.mutate({
-                                  requestId: req.requestId,
-                                  decision: 'REJECT',
-                                })
-                              }
+                              className="text-[#D94848] border-[#FECACA] hover:bg-[#FEF2F2]"
+                              aria-label={`Delete payment request ${req.requestId}`}
+                              onClick={() => setDeleteReqTarget(req)}
                             >
-                              Reject
+                              <Trash2 className="h-3.5 w-3.5" />
                             </Button>
-                          </div>
-                        ) : (
-                          <span className="text-[12px] text-[#64748B]">
-                            {req.paymentId ? `Receipt ${req.paymentId}` : req.reviewedBy || 'Reviewed'}
-                          </span>
-                        )}
+                          )}
+                        </div>
                       </td>
                     )}
                   </tr>
@@ -1704,6 +1956,18 @@ export function PaymentsPage() {
                             Reverse
                           </Button>
                         )}
+                        {isSuperAdmin && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="text-[#D94848] border-[#FECACA] hover:bg-[#FEF2F2]"
+                            aria-label={`Delete payment ${p.paymentId}`}
+                            onClick={() => setDeletePayTarget(p)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Delete
+                          </Button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -1742,6 +2006,78 @@ export function PaymentsPage() {
             </Button>
           </div>
         </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(deletePayTarget)}
+        onClose={() => setDeletePayTarget(null)}
+        title={`Delete Payment Record ${deletePayTarget?.paymentId || ''}`}
+        description="Super Admin cleanup action: permanently removes this payment, its 66:33:1 revenue allocation, charity/ledger entries, and recalculates the student's obligation balance."
+        size="sm"
+      >
+        {deletePayTarget && (
+          <div className="space-y-4">
+            <div className="p-3.5 rounded-[10px] bg-[#FEF2F2] border border-[#FECACA] text-[12.5px] text-[#991B1B] space-y-1">
+              <div className="font-semibold">
+                {studentMap.get(deletePayTarget.studentId)?.fullName || deletePayTarget.studentId} (
+                <span className="font-mono">{deletePayTarget.studentId}</span>)
+              </div>
+              <div>
+                Amount: <strong>{formatBdt(deletePayTarget.totalAmount)}</strong> · Date: {deletePayTarget.paymentDate}
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" size="sm" onClick={() => setDeletePayTarget(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
+                loading={deletePaymentMutation.isPending}
+                onClick={() => deletePaymentMutation.mutate(deletePayTarget.paymentId)}
+              >
+                <Trash2 className="h-4 w-4" />
+                Delete Payment
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={Boolean(deleteReqTarget)}
+        onClose={() => setDeleteReqTarget(null)}
+        title={`Delete Student Payment Submission ${deleteReqTarget?.requestId || ''}`}
+        description="Permanently removes this submitted online payment request record."
+        size="sm"
+      >
+        {deleteReqTarget && (
+          <div className="space-y-4">
+            <div className="p-3.5 rounded-[10px] bg-[#FEF2F2] border border-[#FECACA] text-[12.5px] text-[#991B1B] space-y-1">
+              <div className="font-semibold">
+                {studentMap.get(deleteReqTarget.studentId)?.fullName || deleteReqTarget.studentId} · TrxID:{' '}
+                <span className="font-mono">{deleteReqTarget.transactionId}</span>
+              </div>
+              <div>
+                Amount: <strong>{formatBdt(deleteReqTarget.amount)}</strong> · Status: {deleteReqTarget.status}
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" size="sm" onClick={() => setDeleteReqTarget(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
+                loading={deletePaymentRequestMutation.isPending}
+                onClick={() => deletePaymentRequestMutation.mutate(deleteReqTarget.requestId)}
+              >
+                <Trash2 className="h-4 w-4" />
+                Delete Submission
+              </Button>
+            </div>
+          </div>
+        )}
       </Modal>
 
       <ReceiptPreviewModal

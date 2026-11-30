@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Calculator, FileText, ShieldCheck, AlertTriangle } from 'lucide-react';
+import { Calculator, FileText, ShieldCheck, AlertTriangle, Trash2 } from 'lucide-react';
 import { apiRequest } from '../../services/api/apiClient';
 import { useAuth } from '../../contexts/AuthContext';
-import type { ApplicationStatus, FeeObligation, PaymentApplication } from '../../types/mms';
+import type { ApplicationStatus, FeeObligation, FineExemption, PaymentApplication } from '../../types/mms';
 import {
   AccessRestrictedPanel,
   Button,
@@ -217,7 +217,7 @@ export function LateFinesPage() {
 }
 
 export function FeeApplicationsPage() {
-  const { can, notify } = useAuth();
+  const { user, can, notify } = useAuth();
   const queryClient = useQueryClient();
   const [submitOpen, setSubmitOpen] = useState(false);
   const [obligationId, setObligationId] = useState('');
@@ -226,9 +226,11 @@ export function FeeApplicationsPage() {
   const [reviewTarget, setReviewTarget] = useState<PaymentApplication | null>(null);
   const [reviewStatus, setReviewStatus] = useState<ApplicationStatus>('Under Review');
   const [adminComments, setAdminComments] = useState('');
+  const [deleteAppTarget, setDeleteAppTarget] = useState<PaymentApplication | null>(null);
 
   const canRead = can('finance.read');
   const canReview = can('applications.review');
+  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
   const query = useFinanceData(canRead);
 
   const submitMutation = useMutation({
@@ -260,6 +262,20 @@ export function FeeApplicationsPage() {
       setAdminComments('');
     },
     onError: (err: Error) => notify({ variant: 'error', title: 'Update failed', description: err.message }),
+  });
+
+  const deleteAppMutation = useMutation({
+    mutationFn: (applicationId: string) =>
+      apiRequest(`/payment-applications/${applicationId}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message || 'Application deleted' });
+      queryClient.invalidateQueries({ queryKey: ['finance-overview'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      setDeleteAppTarget(null);
+    },
+    onError: (err: Error) => notify({ variant: 'error', title: 'Delete failed', description: err.message }),
   });
 
   if (!canRead) return <AccessRestrictedPanel />;
@@ -328,19 +344,33 @@ export function FeeApplicationsPage() {
                     <td className="px-4 py-3 max-w-xs text-[#64748B]">{app.reason}</td>
                     <td className="px-4 py-3"><StatusBadge status={app.reviewStatus} /></td>
                     <td className="px-4 py-3">
-                      {canReview && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => {
-                            setReviewTarget(app);
-                            setReviewStatus(app.reviewStatus);
-                            setAdminComments(app.adminComments || '');
-                          }}
-                        >
-                          Review
-                        </Button>
-                      )}
+                      <div className="flex items-center gap-1.5">
+                        {canReview && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setReviewTarget(app);
+                              setReviewStatus(app.reviewStatus);
+                              setAdminComments(app.adminComments || '');
+                            }}
+                          >
+                            Review
+                          </Button>
+                        )}
+                        {isSuperAdmin && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="text-[#D94848] border-[#FECACA] hover:bg-[#FEF2F2]"
+                            aria-label={`Delete application ${app.applicationId}`}
+                            onClick={() => setDeleteAppTarget(app)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Delete
+                          </Button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -407,20 +437,52 @@ export function FeeApplicationsPage() {
           </div>
         </div>
       </Modal>
+      <Modal
+        open={Boolean(deleteAppTarget)}
+        onClose={() => setDeleteAppTarget(null)}
+        title={`Delete Delay Application ${deleteAppTarget?.applicationId || ''}`}
+        description="Permanently deletes this payment delay application and restores the parent obligation's application status."
+        size="sm"
+      >
+        {deleteAppTarget && (
+          <div className="space-y-4">
+            <div className="p-3.5 rounded-[10px] bg-[#FEF2F2] border border-[#FECACA] text-[12.5px] text-[#991B1B]">
+              <strong>{studentMap.get(deleteAppTarget.studentId) || deleteAppTarget.studentId}</strong> ·{' '}
+              {formatMonthYear(deleteAppTarget.billingMonth, deleteAppTarget.billingYear)}
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" size="sm" onClick={() => setDeleteAppTarget(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
+                loading={deleteAppMutation.isPending}
+                onClick={() => deleteAppMutation.mutate(deleteAppTarget.applicationId)}
+              >
+                <Trash2 className="h-4 w-4" />
+                Delete Application
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }
 
 export function FineExemptionsPage() {
-  const { can, notify } = useAuth();
+  const { user, can, notify } = useAuth();
   const queryClient = useQueryClient();
   const [targetObl, setTargetObl] = useState<FeeObligation | null>(null);
   const [decision, setDecision] = useState<'APPROVE_FULL' | 'APPROVE_PARTIAL' | 'REJECT'>('APPROVE_FULL');
   const [exemptionAmount, setExemptionAmount] = useState('');
   const [reason, setReason] = useState('');
+  const [deleteExTarget, setDeleteExTarget] = useState<FineExemption | null>(null);
 
   const canRead = can('finance.read');
   const canApprove = can('exemptions.approve');
+  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
   const query = useFinanceData(canRead);
 
   const decideMutation = useMutation({
@@ -443,6 +505,20 @@ export function FineExemptionsPage() {
       setExemptionAmount('');
     },
     onError: (err: Error) => notify({ variant: 'error', title: 'Exemption failed', description: err.message }),
+  });
+
+  const deleteExemptionMutation = useMutation({
+    mutationFn: (exemptionId: string) =>
+      apiRequest(`/fine-exemptions/${exemptionId}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message || 'Exemption deleted' });
+      queryClient.invalidateQueries({ queryKey: ['finance-overview'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      setDeleteExTarget(null);
+    },
+    onError: (err: Error) => notify({ variant: 'error', title: 'Delete failed', description: err.message }),
   });
 
   if (!canRead) return <AccessRestrictedPanel />;
@@ -555,6 +631,7 @@ export function FineExemptionsPage() {
                   <th className="px-4 py-3 text-right">Final Fine</th>
                   <th className="px-4 py-3">Decision By</th>
                   <th className="px-4 py-3">Status</th>
+                  {isSuperAdmin && <th className="px-4 py-3">Action</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E7EBF2]">
@@ -584,6 +661,20 @@ export function FineExemptionsPage() {
                     </td>
                     <td className="px-4 py-3">{ex.approvedBy}</td>
                     <td className="px-4 py-3"><StatusBadge status={ex.status} /></td>
+                    {isSuperAdmin && (
+                      <td className="px-4 py-3">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="text-[#D94848] border-[#FECACA] hover:bg-[#FEF2F2]"
+                          aria-label={`Delete exemption ${ex.exemptionId}`}
+                          onClick={() => setDeleteExTarget(ex)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Delete
+                        </Button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -643,6 +734,36 @@ export function FineExemptionsPage() {
                 disabled={reason.trim().length < 3}
               >
                 Record Decision
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+      <Modal
+        open={Boolean(deleteExTarget)}
+        onClose={() => setDeleteExTarget(null)}
+        title={`Delete Fine Exemption ${deleteExTarget?.exemptionId || ''}`}
+        description="Permanently deletes this fine exemption record and recalculates the parent obligation's payable fine."
+        size="sm"
+      >
+        {deleteExTarget && (
+          <div className="space-y-4">
+            <div className="p-3.5 rounded-[10px] bg-[#FEF2F2] border border-[#FECACA] text-[12.5px] text-[#991B1B]">
+              Student <strong className="font-mono">{deleteExTarget.studentId}</strong> · {deleteExTarget.exemptionType} ·
+              Exempted <strong>{formatBdt(deleteExTarget.exemptionAmount)}</strong>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" size="sm" onClick={() => setDeleteExTarget(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
+                loading={deleteExemptionMutation.isPending}
+                onClick={() => deleteExemptionMutation.mutate(deleteExTarget.exemptionId)}
+              >
+                <Trash2 className="h-4 w-4" />
+                Delete Exemption
               </Button>
             </div>
           </div>

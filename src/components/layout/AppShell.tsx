@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bell,
   ChevronDown,
@@ -9,9 +9,12 @@ import {
   ChevronRight,
   Compass,
   EyeOff,
+  FlaskConical,
   Globe,
   LogOut,
   Menu,
+  Power,
+  RotateCcw,
   Search,
   X,
 } from 'lucide-react';
@@ -27,7 +30,8 @@ import { usePrivacyBlur } from '../ui/SensitiveAmount';
 
 export function AppShell() {
   const { t } = useTranslation();
-  const { user, language, setLanguage, logout, can } = useAuth();
+  const { user, language, setLanguage, logout, can, notify } = useAuth();
+  const queryClient = useQueryClient();
   const { revealedCount, hideAllAmounts } = usePrivacyBlur();
   const location = useLocation();
   const navigate = useNavigate();
@@ -106,7 +110,44 @@ export function AppShell() {
 
   const pendingActions = dashRes?.data?.pendingActions ?? [];
   const totalNotifications = pendingActions.reduce((s, a) => s + a.count, 0);
-  const isDemoMode = dashRes?.data?.demoData === true;
+  const isTestingMode = dashRes?.data?.testingMode === true;
+  const isDemoMode = dashRes?.data?.demoData === true && !isTestingMode;
+  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
+
+  const exitTestingModeMutation = useMutation({
+    mutationFn: () =>
+      apiRequest('/system/testing-mode', {
+        method: 'POST',
+        body: { enabled: false },
+      }),
+    onSuccess: (res) => {
+      notify({
+        variant: 'success',
+        title: language === 'bn' ? 'লাইভ মোড চালু হয়েছে' : 'Returned to Live Production',
+        description: res.message,
+      });
+      queryClient.invalidateQueries();
+    },
+    onError: (err: Error) =>
+      notify({ variant: 'error', title: 'Could not exit Testing Mode', description: err.message }),
+  });
+
+  const resetTestingModeMutation = useMutation({
+    mutationFn: () =>
+      apiRequest('/system/testing-mode/reset', {
+        method: 'POST',
+      }),
+    onSuccess: (res) => {
+      notify({
+        variant: 'success',
+        title: language === 'bn' ? '_Demo স্যান্ডবক্স রিসেট হয়েছে' : 'Testing Sandbox Reset',
+        description: res.message,
+      });
+      queryClient.invalidateQueries();
+    },
+    onError: (err: Error) =>
+      notify({ variant: 'error', title: 'Reset failed', description: err.message }),
+  });
 
   const visibleGroups = useMemo(() => {
     return NAVIGATION_GROUPS.map((g) => ({
@@ -544,6 +585,48 @@ export function AppShell() {
             </div>
           </div>
         </header>
+
+        {/* Global TESTING MODE sandbox banner (isolates all changes from Live data) */}
+        {isTestingMode && (
+          <div
+            data-testid="testing-mode-banner"
+            className="bg-[#EEF2FF] border-b border-[#C7D2FE] px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3 text-[12.5px] text-[#312E81] no-print"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="inline-flex items-center gap-1.5 font-bold tracking-wide uppercase text-[11px] px-2 py-0.5 rounded bg-[#4F46E5] text-white shrink-0">
+                <FlaskConical className="h-3.5 w-3.5" />
+                TESTING MODE (_Demo)
+              </span>
+              <span className="truncate">
+                {language === 'bn'
+                  ? 'সম্পূর্ণ ওয়েবসাইট এখন টেস্টিং মোডে আছে — সব ডেটা _Demo ক্লোন এবং আসল (Live) ডেটা সম্পূর্ণ নিরাপদ।'
+                  : 'Full-website sandbox active — all records are isolated _Demo clones; Live production data is untouched.'}
+              </span>
+            </div>
+            {isSuperAdmin && (
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={resetTestingModeMutation.isPending || exitTestingModeMutation.isPending}
+                  onClick={() => resetTestingModeMutation.mutate()}
+                  className="inline-flex items-center gap-1.5 font-semibold text-[12px] px-2.5 py-1 rounded-[6px] bg-white border border-[#C7D2FE] text-[#3730A3] hover:bg-[#E0E7FF] transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Reset _Demo Data
+                </button>
+                <button
+                  type="button"
+                  disabled={exitTestingModeMutation.isPending || resetTestingModeMutation.isPending}
+                  onClick={() => exitTestingModeMutation.mutate()}
+                  className="inline-flex items-center gap-1.5 font-semibold text-[12px] px-2.5 py-1 rounded-[6px] bg-[#4F46E5] text-white hover:bg-[#4338CA] transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <Power className="h-3.5 w-3.5" />
+                  Exit Testing Mode
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Clear DEMO DATA banner whenever synthetic demo data is active */}
         {isDemoMode && (

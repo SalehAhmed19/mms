@@ -8,6 +8,7 @@ import {
   Edit3,
   Plus,
   ShieldCheck,
+  Trash2,
   UserX,
 } from 'lucide-react';
 import { apiRequest } from '../../services/api/apiClient';
@@ -114,6 +115,7 @@ export function AttendanceRecordsPage() {
   const [customModalOpen, setCustomModalOpen] = useState(false);
   const [customInitialPerson, setCustomInitialPerson] =
     useState<CustomAttendanceInitialPerson | null>(null);
+  const [deleteSessionTarget, setDeleteSessionTarget] = useState<AttendanceSession | null>(null);
 
   const canRead = can('attendance.read');
   const canCorrect = can('attendance.correct');
@@ -154,6 +156,20 @@ export function AttendanceRecordsPage() {
       setReason('');
     },
     onError: (err: Error) => notify({ variant: 'error', title: 'Correction failed', description: err.message }),
+  });
+
+  const deleteSessionMutation = useMutation({
+    mutationFn: (attendanceId: string) =>
+      apiRequest(`/attendance/${attendanceId}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message || 'Attendance session deleted' });
+      queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      setDeleteSessionTarget(null);
+    },
+    onError: (err: Error) => notify({ variant: 'error', title: 'Delete failed', description: err.message }),
   });
 
   const qrTokenByPersonId = useMemo(() => {
@@ -506,6 +522,18 @@ export function AttendanceRecordsPage() {
                             ) : canCorrect && s.personType === 'TEACHER' ? (
                               <span className="text-[11px] text-[#94A3B8] italic">Super Admin only</span>
                             ) : null}
+                            {isSuperAdmin && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="text-[#D94848] border-[#FECACA] hover:bg-[#FEF2F2]"
+                                aria-label={`Delete attendance record for ${s.personName} on ${s.date}`}
+                                onClick={() => setDeleteSessionTarget(s)}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                Delete
+                              </Button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -786,6 +814,41 @@ export function AttendanceRecordsPage() {
           staff={query.data?.staff || []}
         />
       )}
+
+      <Modal
+        open={Boolean(deleteSessionTarget)}
+        onClose={() => setDeleteSessionTarget(null)}
+        title={`Delete Attendance Session — ${deleteSessionTarget?.date || ''}`}
+        description="Super Admin cleanup action: permanently removes this attendance session and its linked scan events."
+        size="sm"
+      >
+        {deleteSessionTarget && (
+          <div className="space-y-4">
+            <div className="p-3.5 rounded-[10px] bg-[#FEF2F2] border border-[#FECACA] text-[12.5px] text-[#991B1B] space-y-1">
+              <div className="font-semibold">
+                {deleteSessionTarget.personName} (<span className="font-mono">{deleteSessionTarget.personId}</span>)
+              </div>
+              <div>
+                Role: {deleteSessionTarget.personType} · Status: <strong>{deleteSessionTarget.status}</strong>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" size="sm" onClick={() => setDeleteSessionTarget(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
+                loading={deleteSessionMutation.isPending}
+                onClick={() => deleteSessionMutation.mutate(deleteSessionTarget.attendanceId)}
+              >
+                <Trash2 className="h-4 w-4" />
+                Delete Session
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <QrIdCardModal
         open={Boolean(qrTarget)}

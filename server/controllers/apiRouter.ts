@@ -60,6 +60,7 @@ function sendOk<T>(req: AuthenticatedRequest, res: Response, message: string, da
       requestId: req.requestId,
       timestamp: new Date().toISOString(),
       demoData: db.systemSettings.demoMode,
+      testingMode: mmsRepository.isTestingMode(),
       stateVersion: db.stateVersion ?? 0,
     },
   };
@@ -162,6 +163,23 @@ function requireStudent(req: Request, res: Response, next: NextFunction) {
   }
   if (areq.user.role !== 'STUDENT' || !areq.user.studentId) {
     return sendErr(areq, res, 403, 'ACCESS_DENIED', 'This endpoint is restricted to authenticated students.');
+  }
+  next();
+}
+
+function requireSuperAdmin(req: Request, res: Response, next: NextFunction) {
+  const areq = req as AuthenticatedRequest;
+  if (!areq.user) {
+    return sendErr(areq, res, 401, 'AUTH_REQUIRED', 'Authentication required.');
+  }
+  if (areq.user.role !== 'SUPER_ADMIN') {
+    return sendErr(
+      areq,
+      res,
+      403,
+      'ACCESS_DENIED',
+      'This action is restricted to Super Administrator only.'
+    );
   }
   next();
 }
@@ -954,6 +972,43 @@ export function createApiRouter() {
     }
   });
 
+  router.delete('/obligations/:id', requireAuth, requireSuperAdmin, async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const removed = await mmsService.deleteFeeObligation(areq.user!, String(req.params.id), areq.requestId);
+      sendOk(
+        areq,
+        res,
+        `Fee obligation ${removed.deletedObligationId} deleted successfully.`,
+        removed
+      );
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/obligations/delete-period', requireAuth, requireSuperAdmin, async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z.object({
+        billingMonth: z.coerce.number().int().min(1).max(12),
+        billingYear: z.coerce.number().int().min(2024).max(2035),
+        includePaid: z.boolean().optional().default(false),
+      }).parse(req.body);
+      const result = await mmsService.deleteObligationsByPeriod(areq.user!, parsed, areq.requestId);
+      const skippedMsg =
+        result.skippedPaidCount > 0 ? ` (${result.skippedPaidCount} paid kept)` : '';
+      sendOk(
+        areq,
+        res,
+        `Deleted ${result.deletedCount} obligation${result.deletedCount === 1 ? '' : 's'}${skippedMsg}.`,
+        result
+      );
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
   router.post('/monthly-fees/generate', requireAuth, requirePermission('finance.write'), async (req, res) => {
     const areq = req as AuthenticatedRequest;
     try {
@@ -994,6 +1049,16 @@ export function createApiRouter() {
       const { reason } = z.object({ reason: z.string().min(3) }).parse(req.body);
       const result = await mmsService.reversePayment(areq.user!, String(req.params.id), reason, areq.requestId);
       sendOk(areq, res, 'Payment reversed with traceable audit entries.', result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.delete('/payments/:id', requireAuth, requireSuperAdmin, async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const result = await mmsService.deletePayment(areq.user!, String(req.params.id), areq.requestId);
+      sendOk(areq, res, `Payment ${result.deletedPaymentId} deleted and obligation balance recalculated.`, result);
     } catch (err) {
       handleError(areq, res, err);
     }
@@ -1040,6 +1105,16 @@ export function createApiRouter() {
     }
   });
 
+  router.delete('/payment-applications/:id', requireAuth, requireSuperAdmin, async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const result = await mmsService.deletePaymentApplication(areq.user!, String(req.params.id), areq.requestId);
+      sendOk(areq, res, `Delay application ${result.deletedApplicationId} deleted.`, result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
   router.post('/fine-exemptions', requireAuth, requirePermission('exemptions.approve'), async (req, res) => {
     const areq = req as AuthenticatedRequest;
     try {
@@ -1053,6 +1128,16 @@ export function createApiRouter() {
       }).parse(req.body);
       const result = await mmsService.decideFineExemption(areq.user!, parsed, areq.requestId);
       sendOk(areq, res, 'Fine exemption decision recorded and audited.', result, 201);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.delete('/fine-exemptions/:id', requireAuth, requireSuperAdmin, async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const result = await mmsService.deleteFineExemption(areq.user!, String(req.params.id), areq.requestId);
+      sendOk(areq, res, `Fine exemption ${result.deletedExemptionId} deleted and fine recalculated.`, result);
     } catch (err) {
       handleError(areq, res, err);
     }
@@ -1203,6 +1288,16 @@ export function createApiRouter() {
       }).parse(req.body);
       const updated = await mmsService.correctAttendanceSession(areq.user!, String(req.params.id), parsed, areq.requestId);
       sendOk(areq, res, 'Attendance session updated and logged.', { session: updated });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.delete('/attendance/:id', requireAuth, requireSuperAdmin, async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const removed = await mmsService.deleteAttendanceSession(areq.user!, String(req.params.id), areq.requestId);
+      sendOk(areq, res, `Attendance record ${removed.deletedAttendanceId} deleted.`, removed);
     } catch (err) {
       handleError(areq, res, err);
     }
@@ -1368,6 +1463,44 @@ export function createApiRouter() {
       }).parse(req.body);
       const updated = await mmsService.updateSettings(areq.user!, parsed, areq.requestId);
       sendOk(areq, res, 'System settings updated', { settings: updated });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.get('/system/testing-mode', requireAuth, requireSuperAdmin, (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    sendOk(areq, res, 'Testing mode status retrieved', mmsService.getTestingModeStatus());
+  });
+
+  router.post('/system/testing-mode', requireAuth, requireSuperAdmin, async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const { enabled } = z.object({ enabled: z.boolean() }).parse(req.body);
+      const status = await mmsService.setTestingMode(areq.user!, enabled, areq.requestId);
+      sendOk(
+        areq,
+        res,
+        enabled
+          ? 'Testing Mode activated! Full website now shows isolated "_Demo" data cloned from your records.'
+          : 'Testing Mode deactivated. Returned cleanly to Live Production data.',
+        status
+      );
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/system/testing-mode/reset', requireAuth, requireSuperAdmin, async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const status = await mmsService.resetTestingModeSandbox(areq.user!, areq.requestId);
+      sendOk(
+        areq,
+        res,
+        'Testing Mode sandbox refreshed from your latest live records with "_Demo" labels.',
+        status
+      );
     } catch (err) {
       handleError(areq, res, err);
     }
@@ -1703,6 +1836,25 @@ export function createApiRouter() {
             : 'Payment request rejected.',
           { request: updated }
         );
+      } catch (err) {
+        handleError(areq, res, err);
+      }
+    }
+  );
+
+  router.delete(
+    '/finance/student-payment-requests/:id',
+    requireAuth,
+    requireSuperAdmin,
+    async (req, res) => {
+      const areq = req as AuthenticatedRequest;
+      try {
+        const result = await mmsService.deleteStudentPaymentRequest(
+          areq.user!,
+          String(req.params.id),
+          areq.requestId
+        );
+        sendOk(areq, res, `Student payment submission ${result.deletedRequestId} deleted.`, result);
       } catch (err) {
         handleError(areq, res, err);
       }

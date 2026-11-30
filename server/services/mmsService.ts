@@ -93,6 +93,15 @@ import {
   reorderSubsetById,
 } from '../../src/lib/reorderHelpers';
 import {
+  deleteAttendanceSessionInPlace,
+  deleteFeeObligationInPlace,
+  deleteFineExemptionInPlace,
+  deleteObligationsByPeriodInPlace,
+  deletePaymentApplicationInPlace,
+  deletePaymentInPlace,
+  deleteStudentPaymentRequestInPlace,
+} from '../../src/lib/recordDeletion';
+import {
   invokeAppsScript,
   type AppsScriptBackupData,
   type AppsScriptPingData,
@@ -383,8 +392,12 @@ export const mmsService = {
     // Mask financial totals if role somehow lacks finance.read
     const canSeeFinance = actor.permissions.includes('finance.read');
 
+    const testingStatus = mmsRepository.getTestingModeStatus();
+
     return {
       demoData: db.systemSettings.demoMode,
+      testingMode: testingStatus.enabled,
+      testingModeActivatedAt: testingStatus.activatedAt,
       currentDateDhaka: todayDhaka,
       kpis: {
         totalStudents: db.students.length,
@@ -1794,6 +1807,141 @@ export const mmsService = {
       );
 
       return obl;
+    });
+  },
+
+  async deleteFeeObligation(actor: PublicUser, obligationId: string, requestId: string) {
+    if (actor.role !== 'SUPER_ADMIN') {
+      throw appError('Only Super Administrator can delete monthly fee obligations.', 'ACCESS_DENIED', 403);
+    }
+    return mmsRepository.withWriteLock((db) => {
+      const removed = deleteFeeObligationInPlace(db, obligationId);
+      if (!removed) throw appError('Fee obligation not found.', 'RECORD_NOT_FOUND', 404);
+      addAudit(
+        db,
+        actor,
+        'FEE_OBLIGATION_DELETED',
+        'FeeObligation',
+        obligationId,
+        requestId,
+        removed,
+        undefined
+      );
+      return removed;
+    });
+  },
+
+  async deleteObligationsByPeriod(
+    actor: PublicUser,
+    input: { billingMonth: number; billingYear: number; includePaid?: boolean },
+    requestId: string
+  ) {
+    if (actor.role !== 'SUPER_ADMIN') {
+      throw appError('Only Super Administrator can delete monthly fee obligation periods.', 'ACCESS_DENIED', 403);
+    }
+    return mmsRepository.withWriteLock((db) => {
+      const result = deleteObligationsByPeriodInPlace(db, input);
+      if (result.deletedCount === 0 && result.skippedPaidCount === 0) {
+        throw appError('No obligations found for the selected billing month and year.', 'RECORD_NOT_FOUND', 404);
+      }
+      addAudit(
+        db,
+        actor,
+        'FEE_OBLIGATION_PERIOD_DELETED',
+        'FeeObligation',
+        `${input.billingYear}-${String(input.billingMonth).padStart(2, '0')}`,
+        requestId,
+        undefined,
+        result
+      );
+      return result;
+    });
+  },
+
+  async deletePayment(actor: PublicUser, paymentId: string, requestId: string) {
+    if (actor.role !== 'SUPER_ADMIN') {
+      throw appError('Only Super Administrator can permanently delete payment records.', 'ACCESS_DENIED', 403);
+    }
+    return mmsRepository.withWriteLock((db) => {
+      const removed = deletePaymentInPlace(db, paymentId);
+      if (!removed) throw appError('Payment record not found.', 'RECORD_NOT_FOUND', 404);
+      addAudit(db, actor, 'PAYMENT_DELETED', 'Payment', paymentId, requestId, removed, undefined);
+      return removed;
+    });
+  },
+
+  async deleteStudentPaymentRequest(actor: PublicUser, targetRequestId: string, requestId: string) {
+    if (actor.role !== 'SUPER_ADMIN') {
+      throw appError('Only Super Administrator can delete student payment submissions.', 'ACCESS_DENIED', 403);
+    }
+    return mmsRepository.withWriteLock((db) => {
+      const removed = deleteStudentPaymentRequestInPlace(db, targetRequestId);
+      if (!removed) throw appError('Student payment request not found.', 'RECORD_NOT_FOUND', 404);
+      addAudit(
+        db,
+        actor,
+        'STUDENT_PAYMENT_REQUEST_DELETED',
+        'StudentPaymentRequest',
+        targetRequestId,
+        requestId,
+        removed,
+        undefined
+      );
+      return removed;
+    });
+  },
+
+  async deletePaymentApplication(actor: PublicUser, applicationId: string, requestId: string) {
+    if (actor.role !== 'SUPER_ADMIN') {
+      throw appError('Only Super Administrator can delete fee delay applications.', 'ACCESS_DENIED', 403);
+    }
+    return mmsRepository.withWriteLock((db) => {
+      const removed = deletePaymentApplicationInPlace(db, applicationId);
+      if (!removed) throw appError('Fee delay application not found.', 'RECORD_NOT_FOUND', 404);
+      addAudit(
+        db,
+        actor,
+        'PAYMENT_APPLICATION_DELETED',
+        'PaymentApplication',
+        applicationId,
+        requestId,
+        removed,
+        undefined
+      );
+      return removed;
+    });
+  },
+
+  async deleteFineExemption(actor: PublicUser, exemptionId: string, requestId: string) {
+    if (actor.role !== 'SUPER_ADMIN') {
+      throw appError('Only Super Administrator can delete fine exemption records.', 'ACCESS_DENIED', 403);
+    }
+    return mmsRepository.withWriteLock((db) => {
+      const removed = deleteFineExemptionInPlace(db, exemptionId);
+      if (!removed) throw appError('Fine exemption record not found.', 'RECORD_NOT_FOUND', 404);
+      addAudit(db, actor, 'FINE_EXEMPTION_DELETED', 'FineExemption', exemptionId, requestId, removed, undefined);
+      return removed;
+    });
+  },
+
+  async deleteAttendanceSession(actor: PublicUser, attendanceId: string, requestId: string) {
+    if (actor.role !== 'SUPER_ADMIN') {
+      throw appError('Only Super Administrator can delete attendance records.', 'ACCESS_DENIED', 403);
+    }
+    return mmsRepository.withWriteLock((db) => {
+      const removed = deleteAttendanceSessionInPlace(db, attendanceId);
+      if (!removed) throw appError('Attendance record not found.', 'RECORD_NOT_FOUND', 404);
+      addAudit(
+        db,
+        actor,
+        'ATTENDANCE_SESSION_DELETED',
+        'AttendanceSession',
+        attendanceId,
+        requestId,
+        removed,
+        undefined
+      );
+      return removed;
     });
   },
 
@@ -3220,6 +3368,13 @@ export const mmsService = {
   },
 
   async pushFullSnapshotToGoogleSheets(actor: PublicUser, requestId: string) {
+    if (mmsRepository.isTestingMode()) {
+      throw appError(
+        'Google Sheets sync is paused while Testing Mode is active so sandbox "_Demo" data never overwrites your live spreadsheet. Exit Testing Mode first.',
+        'CONFLICT_ERROR',
+        409
+      );
+    }
     const dbRead = mmsRepository.load();
     const { url } = resolveActiveAppsScriptUrl(dbRead);
     if (!url) {
@@ -3309,6 +3464,13 @@ export const mmsService = {
   },
 
   async pullStateFromGoogleSheets(actor: PublicUser, requestId: string) {
+    if (mmsRepository.isTestingMode()) {
+      throw appError(
+        'Exit Testing Mode before restoring live data from Google Sheets.',
+        'CONFLICT_ERROR',
+        409
+      );
+    }
     const dbRead = mmsRepository.load();
     const { url } = resolveActiveAppsScriptUrl(dbRead);
     if (!url) {
@@ -3347,6 +3509,13 @@ export const mmsService = {
   },
 
   async createGoogleDriveBackup(actor: PublicUser, requestId: string) {
+    if (mmsRepository.isTestingMode()) {
+      throw appError(
+        'Exit Testing Mode before saving a live Google Drive backup.',
+        'CONFLICT_ERROR',
+        409
+      );
+    }
     const dbRead = mmsRepository.load();
     const { url } = resolveActiveAppsScriptUrl(dbRead);
     if (!url) {
@@ -3509,9 +3678,52 @@ export const mmsService = {
     const db = mmsRepository.load();
     return {
       settings: db.systemSettings,
+      testingMode: mmsRepository.getTestingModeStatus(),
       backups: db.backups,
       auditLogs: db.auditLogs.slice(0, 150),
     };
+  },
+
+  getTestingModeStatus() {
+    return mmsRepository.getTestingModeStatus();
+  },
+
+  async setTestingMode(actor: PublicUser, enabled: boolean, requestId: string) {
+    if (actor.role !== 'SUPER_ADMIN') {
+      throw appError('Only Super Administrator can switch Testing Mode.', 'ACCESS_DENIED', 403);
+    }
+    const status = await mmsRepository.setTestingMode(enabled, actor.fullName);
+    const activeDb = mmsRepository.load();
+    addAudit(
+      activeDb,
+      actor,
+      enabled ? 'TESTING_MODE_ENABLED' : 'TESTING_MODE_DISABLED',
+      'SystemSettings',
+      'TESTING_MODE',
+      requestId,
+      { enabled: !enabled },
+      status
+    );
+    return status;
+  },
+
+  async resetTestingModeSandbox(actor: PublicUser, requestId: string) {
+    if (actor.role !== 'SUPER_ADMIN') {
+      throw appError('Only Super Administrator can reset Testing Mode data.', 'ACCESS_DENIED', 403);
+    }
+    const status = await mmsRepository.resetTestingModeSandbox();
+    const activeDb = mmsRepository.load();
+    addAudit(
+      activeDb,
+      actor,
+      'TESTING_MODE_SANDBOX_RESET',
+      'SystemSettings',
+      'TESTING_MODE',
+      requestId,
+      undefined,
+      status
+    );
+    return status;
   },
 
   async updateSettings(actor: PublicUser, patch: Partial<SystemSettings>, requestId: string) {
@@ -3524,6 +3736,13 @@ export const mmsService = {
   },
 
   async clearDemoData(actor: PublicUser, requestId: string) {
+    if (mmsRepository.isTestingMode()) {
+      throw appError(
+        'Exit Testing Mode before clearing live production data.',
+        'CONFLICT_ERROR',
+        409
+      );
+    }
     // Always preserve a verified safety backup before clearing demo records
     const safetyBackup = mmsRepository.createBackupFile(`${actor.fullName} (Pre-Go-Live Safety Copy)`);
 
@@ -3577,6 +3796,9 @@ export const mmsService = {
   },
 
   createBackup(actor: PublicUser, requestId: string) {
+    if (mmsRepository.isTestingMode()) {
+      throw appError('Exit Testing Mode before creating a live institutional backup.', 'CONFLICT_ERROR', 409);
+    }
     const record = mmsRepository.createBackupFile(actor.fullName);
     const db = mmsRepository.load();
     addAudit(db, actor, 'BACKUP_CREATED', 'Backup', record.backupId, requestId, undefined, record);
@@ -3584,6 +3806,9 @@ export const mmsService = {
   },
 
   restoreBackup(actor: PublicUser, backupId: string, requestId: string) {
+    if (mmsRepository.isTestingMode()) {
+      throw appError('Exit Testing Mode before restoring a live institutional backup.', 'CONFLICT_ERROR', 409);
+    }
     const result = mmsRepository.restoreBackupFile(backupId, actor.fullName);
     const db = mmsRepository.load();
     addAudit(db, actor, 'BACKUP_RESTORED', 'Backup', backupId, requestId, undefined, result);

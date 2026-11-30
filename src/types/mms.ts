@@ -40,6 +40,7 @@ export interface ApiMeta {
   requestId: string;
   timestamp: string;
   demoData?: boolean;
+  testingMode?: boolean;
   stateVersion?: number;
 }
 
@@ -659,10 +660,14 @@ export interface SystemSettings {
   lastDriveBackupAt?: string;
   autoSyncEnabled?: boolean;
   demoMode: boolean;
+  testingModeEnabled?: boolean;
+  testingModeActivatedAt?: string;
 }
 
 export interface DashboardSummary {
   demoData: boolean;
+  testingMode?: boolean;
+  testingModeActivatedAt?: string;
   currentDateDhaka: string;
   kpis: {
     totalStudents: number;

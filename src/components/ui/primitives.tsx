@@ -57,7 +57,8 @@ export function Button({
 export function Card({
   className,
   children,
-}: {
+  ...rest
+}: React.HTMLAttributes<HTMLDivElement> & {
   className?: string;
   children: React.ReactNode;
 }) {
@@ -67,6 +68,7 @@ export function Card({
         'bg-white border border-[#E7EBF2] rounded-[12px] shadow-[0_1px_2px_rgba(16,24,40,0.03)]',
         className
       )}
+      {...rest}
     >
       {children}
     </div>

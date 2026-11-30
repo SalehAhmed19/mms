@@ -57,6 +57,7 @@ import {
   type WorkbookSnapshotPayload,
 } from '../../src/lib/googleSheetsSync';
 import { invokeAppsScript } from '../services/googleAppsScriptClient';
+import { cloneDatabaseForTestingMode } from '../../src/lib/testingMode';
 
 export function isServerlessRuntime(): boolean {
   return Boolean(
@@ -134,6 +135,7 @@ const DATA_DIR = isServerlessRuntime()
   ? path.join(os.tmpdir(), 'mms-data')
   : path.resolve(process.cwd(), 'data');
 const STORE_PATH = path.join(DATA_DIR, 'mms-store.json');
+const TEST_STORE_PATH = path.join(DATA_DIR, 'mms-test-store.json');
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 
 function daysAgoDhaka(days: number, baseDate: Date = new Date()): string {
@@ -141,7 +143,7 @@ function daysAgoDhaka(days: number, baseDate: Date = new Date()): string {
   return getDhakaDateString(d);
 }
 
-function buildDemoSeed(): MmsDatabaseSchema {
+export function buildDemoSeed(): MmsDatabaseSchema {
   const now = new Date();
   const todayDhaka = getDhakaDateString(now);
   const [yearStr, monthStr] = todayDhaka.split('-');
@@ -2171,6 +2173,7 @@ function normalizeDatabaseSchema(db: MmsDatabaseSchema): MmsDatabaseSchema {
 
 class MmsRepository {
   private db: MmsDatabaseSchema | null = null;
+  private testDb: MmsDatabaseSchema | null = null;
   private writeQueue: Promise<void> = Promise.resolve();
   private hydrationPromise: Promise<void> | null = null;
   private hydratedFromRemote = false;
@@ -2231,10 +2234,13 @@ class MmsRepository {
    * - Refreshing reads automatically when cached state is older than 4 seconds
    */
   public async ensureHydrated(options?: { force?: boolean; minVersion?: number }): Promise<void> {
+    if (this.isTestingMode()) {
+      return;
+    }
     const force = Boolean(options?.force);
     const minVersion = typeof options?.minVersion === 'number' && options.minVersion > 0 ? options.minVersion : 0;
 
-    const localDb = this.load();
+    const localDb = this.loadLive();
     const remoteUrl = this.getConfiguredRemoteUrl(localDb);
     if (!remoteUrl || !validateAppsScriptWebAppUrl(remoteUrl).valid) {
       this.hydratedFromRemote = true;
@@ -2337,7 +2343,7 @@ class MmsRepository {
     };
   }
 
-  public load(): MmsDatabaseSchema {
+  public loadLive(): MmsDatabaseSchema {
     if (this.db) return this.db;
     this.ensureDirs();
     if (fs.existsSync(STORE_PATH)) {
@@ -2354,6 +2360,56 @@ class MmsRepository {
     return this.db;
   }
 
+  public isTestingMode(): boolean {
+    return this.loadLive().systemSettings.testingModeEnabled === true;
+  }
+
+  public getTestingModeStatus(): {
+    enabled: boolean;
+    activatedAt?: string;
+    liveStudentCount: number;
+    sandboxStudentCount: number;
+  } {
+    const live = this.loadLive();
+    const enabled = live.systemSettings.testingModeEnabled === true;
+    const active = enabled ? this.load() : live;
+    return {
+      enabled,
+      activatedAt: live.systemSettings.testingModeActivatedAt,
+      liveStudentCount: live.students.length,
+      sandboxStudentCount: enabled ? active.students.length : 0,
+    };
+  }
+
+  public load(): MmsDatabaseSchema {
+    const live = this.loadLive();
+    if (live.systemSettings.testingModeEnabled !== true) {
+      return live;
+    }
+    if (!this.testDb) {
+      this.ensureDirs();
+      if (fs.existsSync(TEST_STORE_PATH)) {
+        try {
+          const raw = fs.readFileSync(TEST_STORE_PATH, 'utf8');
+          this.testDb = normalizeDatabaseSchema(JSON.parse(raw) as MmsDatabaseSchema);
+        } catch {
+          this.testDb = null;
+        }
+      }
+      if (!this.testDb) {
+        this.testDb = cloneDatabaseForTestingMode(
+          live,
+          live.systemSettings.testingModeActivatedAt || new Date().toISOString()
+        );
+        this.persistTestSync();
+      }
+    }
+    // Always keep authentication accounts synced with live store so toggling never breaks active sessions
+    this.testDb.users = live.users;
+    this.testDb.bootstrapped = live.bootstrapped;
+    return this.testDb;
+  }
+
   private persistSync() {
     if (!this.db) return;
     this.ensureDirs();
@@ -2362,16 +2418,136 @@ class MmsRepository {
     fs.renameSync(tmpPath, STORE_PATH);
   }
 
+  private persistTestSync() {
+    if (!this.testDb) return;
+    this.ensureDirs();
+    const tmpPath = `${TEST_STORE_PATH}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(this.testDb, null, 2), 'utf8');
+    fs.renameSync(tmpPath, TEST_STORE_PATH);
+  }
+
+  public async setTestingMode(
+    enabled: boolean,
+    actorName: string
+  ): Promise<{
+    enabled: boolean;
+    activatedAt?: string;
+    liveStudentCount: number;
+    sandboxStudentCount: number;
+  }> {
+    let release!: () => void;
+    const prev = this.writeQueue;
+    this.writeQueue = new Promise<void>((res) => {
+      release = res;
+    });
+    await prev;
+    try {
+      const live = this.loadLive();
+      const nowIso = new Date().toISOString();
+
+      if (enabled) {
+        live.systemSettings.testingModeEnabled = true;
+        live.systemSettings.testingModeActivatedAt = nowIso;
+        live.stateVersion = (live.stateVersion ?? 0) + 1;
+        this.persistSync();
+
+        this.testDb = cloneDatabaseForTestingMode(live, nowIso);
+        this.testDb.users = live.users;
+        this.testDb.bootstrapped = live.bootstrapped;
+        this.persistTestSync();
+      } else {
+        live.systemSettings.testingModeEnabled = false;
+        live.systemSettings.testingModeActivatedAt = undefined;
+        live.stateVersion = (live.stateVersion ?? 0) + 1;
+        this.testDb = null;
+        if (fs.existsSync(TEST_STORE_PATH)) {
+          try {
+            fs.unlinkSync(TEST_STORE_PATH);
+          } catch {
+            // ignore cleanup errors
+          }
+        }
+        this.persistSync();
+      }
+
+      // Sync ONLY the live _MMS_State mode flag on serverless so cold starts stay consistent,
+      // while NEVER pushing sandbox _Demo records to live Google Sheets tabs.
+      const remoteUrl = this.getConfiguredRemoteUrl(live);
+      if (isServerlessRuntime() && remoteUrl && validateAppsScriptWebAppUrl(remoteUrl).valid) {
+        try {
+          const chunks = chunkString(JSON.stringify(live), 40000);
+          await invokeAppsScript<RemoteStateSaveData>(
+            remoteUrl,
+            'state.save',
+            { chunks },
+            `${actorName} (Testing Mode ${enabled ? 'ON' : 'OFF'})`
+          );
+          this.lastRemoteLoadAt = Date.now();
+        } catch (err) {
+          console.warn(
+            '[MMS] Remote testing mode flag sync warning:',
+            err instanceof Error ? err.message : String(err)
+          );
+        }
+      }
+
+      return {
+        enabled,
+        activatedAt: live.systemSettings.testingModeActivatedAt,
+        liveStudentCount: live.students.length,
+        sandboxStudentCount: enabled && this.testDb ? this.testDb.students.length : 0,
+      };
+    } finally {
+      release();
+    }
+  }
+
+  public async resetTestingModeSandbox(): Promise<{
+    enabled: boolean;
+    activatedAt?: string;
+    liveStudentCount: number;
+    sandboxStudentCount: number;
+  }> {
+    let release!: () => void;
+    const prev = this.writeQueue;
+    this.writeQueue = new Promise<void>((res) => {
+      release = res;
+    });
+    await prev;
+    try {
+      const live = this.loadLive();
+      if (live.systemSettings.testingModeEnabled !== true) {
+        throw Object.assign(new Error('Testing Mode is not currently active.'), {
+          code: 'CONFLICT_ERROR',
+          status: 409,
+        });
+      }
+      const nowIso = new Date().toISOString();
+      live.systemSettings.testingModeActivatedAt = nowIso;
+      this.persistSync();
+
+      this.testDb = cloneDatabaseForTestingMode(live, nowIso);
+      this.testDb.users = live.users;
+      this.testDb.bootstrapped = live.bootstrapped;
+      this.persistTestSync();
+
+      return {
+        enabled: true,
+        activatedAt: nowIso,
+        liveStudentCount: live.students.length,
+        sandboxStudentCount: this.testDb.students.length,
+      };
+    } finally {
+      release();
+    }
+  }
+
   /**
    * Serialized write lock (analogous to Apps Script LockService.getScriptLock())
    * to prevent concurrent ID counter collisions, duplicate payments, and torn updates.
    *
-   * On serverless runtimes (Netlify Functions):
-   * 1. Forces a fresh Google Sheet _MMS_State read right before mutating (eliminating split-brain
-   *    across warm Lambda containers).
-   * 2. Saves updated _MMS_State durably to Google Sheets.
-   * 3. Automatically pushes ONLY changed visible tabs (Teachers, Students, Payments, etc.) to
-   *    Google Sheets via sync.snapshot so the spreadsheet and website always stay 100% in sync.
+   * When Testing Mode is active, all writes target ONLY the isolated sandbox store
+   * (`mms-test-store.json`) and NEVER touch live production data or Google Sheets.
    */
   public async withWriteLock<T>(
     fn: (db: MmsDatabaseSchema) => T | Promise<T>,
@@ -2384,11 +2560,19 @@ class MmsRepository {
     });
     await prev;
     try {
+      if (this.isTestingMode()) {
+        const sandboxDb = this.load();
+        const result = await fn(sandboxDb);
+        sandboxDb.stateVersion = (sandboxDb.stateVersion ?? 0) + 1;
+        this.persistTestSync();
+        return result;
+      }
+
       if (isServerlessRuntime() && !options?.skipRemoteRefresh) {
         await this.ensureHydrated({ force: true });
       }
 
-      const db = this.load();
+      const db = this.loadLive();
       const preRemoteUrl = this.getConfiguredRemoteUrl(db);
       const shouldAutoSyncTables =
         !options?.skipSheetTables &&
