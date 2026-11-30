@@ -1110,14 +1110,15 @@ export function StudentsPage() {
               size="sm"
               onClick={() => {
                 if (!issuedCredentials) return;
+                const link = `${window.location.origin}/portal?id=${encodeURIComponent(issuedCredentials.studentId)}`;
                 navigator.clipboard?.writeText(
-                  `Mentorium Student Portal\nStudent ID: ${issuedCredentials.studentId}\nPassword: ${issuedCredentials.password}`
+                  `Mentorium Student Portal\nLogin Link: ${link}\nStudent ID: ${issuedCredentials.studentId}\nPassword: ${issuedCredentials.password}`
                 );
-                notify({ variant: 'success', title: 'Student credentials copied to clipboard' });
+                notify({ variant: 'success', title: 'Login link & credentials copied to clipboard' });
               }}
             >
               <Copy className="h-3.5 w-3.5" />
-              Copy Credentials
+              Copy Link &amp; Credentials
             </Button>
             <Button size="sm" onClick={() => setIssuedCredentials(null)}>
               Done
@@ -1144,9 +1145,17 @@ export function StudentsPage() {
                   {issuedCredentials.password}
                 </span>
               </div>
+              <div className="pt-2 border-t border-[#E7EBF2] space-y-1">
+                <span className="text-[11px] font-semibold text-[#64748B] uppercase tracking-wide">
+                  Direct Student Login Link
+                </span>
+                <div className="font-mono text-[11.5px] text-[#4263EB] bg-white px-2.5 py-1.5 rounded-[6px] border border-[#E7EBF2] break-all select-all">
+                  {`${window.location.origin}/portal?id=${encodeURIComponent(issuedCredentials.studentId)}`}
+                </div>
+              </div>
             </div>
             <p className="text-[12px] text-[#64748B]">
-              The student can sign in via the <strong>Student Portal</strong> tab on the login screen and change their password anytime.
+              Share the direct link above — it opens the <strong>Student Portal</strong> login tab automatically with their Student ID ready.
             </p>
           </div>
         )}

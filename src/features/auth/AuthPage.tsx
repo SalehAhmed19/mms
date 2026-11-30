@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -27,8 +28,24 @@ const studentLoginSchema = z.object({
 
 export function AuthPage() {
   const { t } = useTranslation();
+  const location = useLocation();
   const { needsSetup, language, setLanguage, bootstrapSuperAdmin, login, loginStudent } = useAuth();
-  const [loginMode, setLoginMode] = useState<'admin' | 'student'>('admin');
+
+  const searchParams = new URLSearchParams(location.search);
+  const prefillStudentId = (searchParams.get('id') || '')
+    .trim()
+    .replace(/[^A-Za-z0-9-]/g, '')
+    .slice(0, 24)
+    .toUpperCase();
+  const startsInStudentPortal =
+    location.pathname.startsWith('/portal') ||
+    location.pathname.startsWith('/student-login') ||
+    searchParams.get('mode') === 'student' ||
+    Boolean(prefillStudentId);
+
+  const [loginMode, setLoginMode] = useState<'admin' | 'student'>(
+    startsInStudentPortal ? 'student' : 'admin'
+  );
   const [serverError, setServerError] = useState<string | null>(null);
 
   const setupForm = useForm<z.infer<typeof setupSchema>>({
@@ -51,7 +68,7 @@ export function AuthPage() {
   const studentForm = useForm<z.infer<typeof studentLoginSchema>>({
     resolver: zodResolver(studentLoginSchema),
     defaultValues: {
-      studentId: '',
+      studentId: prefillStudentId,
       password: '',
     },
   });

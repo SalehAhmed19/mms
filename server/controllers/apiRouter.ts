@@ -1129,16 +1129,80 @@ export function createApiRouter() {
     }
   });
 
+  router.post('/attendance/manual', requireAuth, requirePermission('attendance.correct'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      if (areq.user?.role !== 'SUPER_ADMIN') {
+        return sendErr(
+          areq,
+          res,
+          403,
+          'ACCESS_DENIED',
+          'Only Super Administrator can record custom attendance.'
+        );
+      }
+      const parsed = z.object({
+        personType: z.enum(['STUDENT', 'TEACHER', 'STAFF']),
+        personId: z.string().trim().min(2),
+        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD date format'),
+        entryTime: z
+          .string()
+          .regex(/^([01]\d|2[0-3]):([0-5]\d)$/, 'Use 24-hour HH:mm format')
+          .optional()
+          .or(z.literal('')),
+        exitTime: z
+          .string()
+          .regex(/^([01]\d|2[0-3]):([0-5]\d)$/, 'Use 24-hour HH:mm format')
+          .optional()
+          .or(z.literal('')),
+        status: z.enum(['Present', 'Absent', 'Late', 'Left Early', 'Incomplete Session', 'Excused']),
+        reason: z.string().trim().min(3, 'Please provide a brief reason (min 3 characters)').max(300),
+      }).parse(req.body);
+
+      const result = await mmsService.recordCustomAttendance(
+        areq.user!,
+        {
+          ...parsed,
+          entryTime: parsed.entryTime || undefined,
+          exitTime: parsed.exitTime || undefined,
+        },
+        areq.requestId
+      );
+      sendOk(
+        areq,
+        res,
+        result.updatedExisting
+          ? `Custom attendance updated for ${result.session.personName} (${result.session.date}).`
+          : `Custom attendance recorded for ${result.session.personName} (${result.session.date}).`,
+        result,
+        result.updatedExisting ? 200 : 201
+      );
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
   router.patch('/attendance/:id', requireAuth, requirePermission('attendance.correct'), async (req, res) => {
     const areq = req as AuthenticatedRequest;
     try {
       const parsed = z.object({
         status: z.enum(['Present', 'Absent', 'Late', 'Left Early', 'Incomplete Session', 'Excused']),
+        entryTime: z
+          .string()
+          .regex(/^([01]\d|2[0-3]):([0-5]\d)$/, 'Use 24-hour HH:mm format')
+          .optional()
+          .or(z.literal('')),
+        exitTime: z
+          .string()
+          .regex(/^([01]\d|2[0-3]):([0-5]\d)$/, 'Use 24-hour HH:mm format')
+          .optional()
+          .or(z.literal('')),
+        clearExit: z.boolean().optional(),
         exitTimestamp: z.string().optional(),
-        correctionReason: z.string().min(3),
+        correctionReason: z.string().trim().min(3, 'Please provide an audit reason').max(300),
       }).parse(req.body);
       const updated = await mmsService.correctAttendanceSession(areq.user!, String(req.params.id), parsed, areq.requestId);
-      sendOk(areq, res, 'Attendance session corrected and logged.', { session: updated });
+      sendOk(areq, res, 'Attendance session updated and logged.', { session: updated });
     } catch (err) {
       handleError(areq, res, err);
     }

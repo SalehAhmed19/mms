@@ -69,7 +69,12 @@ import {
   syncBatchTeacherLinks,
   syncCourseTeacherLinks,
 } from '../../src/lib/academicHelpers';
-import { canRoleTakeAttendanceForPerson } from '../../src/lib/attendanceHelpers';
+import {
+  canRolePerformCustomAttendance,
+  canRoleTakeAttendanceForPerson,
+  extractDhakaTimeHHmm,
+  validateCustomAttendanceTimes,
+} from '../../src/lib/attendanceHelpers';
 import {
   buildWorkbookSnapshotPayload,
   validateAppsScriptWebAppUrl,
@@ -2724,10 +2729,207 @@ export const mmsService = {
     });
   },
 
+  async recordCustomAttendance(
+    actor: PublicUser,
+    input: {
+      personType: 'STUDENT' | 'TEACHER' | 'STAFF';
+      personId: string;
+      date: string;
+      entryTime?: string;
+      exitTime?: string;
+      status: AttendanceSession['status'];
+      reason: string;
+    },
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      const auth = canRolePerformCustomAttendance(actor.role);
+      if (!auth.allowed) {
+        throw appError(
+          auth.message || 'Only Super Administrator can record custom attendance.',
+          'FORBIDDEN',
+          403
+        );
+      }
+
+      const cleanPersonId = input.personId.trim();
+      let personName = '';
+      let batchId: string | undefined;
+
+      if (input.personType === 'STUDENT') {
+        const s = db.students.find((st) => st.studentId === cleanPersonId);
+        if (!s) throw appError(`Student ${cleanPersonId} not found.`, 'RECORD_NOT_FOUND', 404);
+        personName = s.fullName;
+        batchId = s.batchIds[0];
+      } else if (input.personType === 'TEACHER') {
+        const t = db.teachers.find((tc) => tc.teacherId === cleanPersonId);
+        if (!t) throw appError(`Teacher ${cleanPersonId} not found.`, 'RECORD_NOT_FOUND', 404);
+        personName = t.fullName;
+        batchId = t.batchIds[0];
+      } else {
+        const sf = db.staff.find((st) => st.staffId === cleanPersonId);
+        if (!sf) throw appError(`Staff member ${cleanPersonId} not found.`, 'RECORD_NOT_FOUND', 404);
+        personName = sf.fullName;
+      }
+
+      const validated = validateCustomAttendanceTimes({
+        date: input.date,
+        status: input.status,
+        entryTime: input.entryTime,
+        exitTime: input.exitTime,
+      });
+      if (!validated.valid) {
+        throw appError(validated.message || 'Invalid custom attendance date or time.', 'VALIDATION_ERROR', 400);
+      }
+
+      const cleanDate = input.date.trim();
+      const nowIso = new Date().toISOString();
+      const existing = db.attendanceSessions.find(
+        (a) => a.personId === cleanPersonId && a.date === cleanDate
+      );
+
+      const prevSnapshot = existing
+        ? {
+            status: existing.status,
+            entryTimestamp: existing.entryTimestamp,
+            exitTimestamp: existing.exitTimestamp,
+            durationMinutes: existing.durationMinutes,
+          }
+        : undefined;
+
+      let session: AttendanceSession;
+      if (existing) {
+        existing.status = input.status;
+        existing.entryTimestamp = validated.entryTimestamp;
+        existing.exitTimestamp = validated.exitTimestamp;
+        existing.durationMinutes = validated.durationMinutes;
+        existing.entryOperatorId = existing.entryOperatorId || actor.userId;
+        if (validated.exitTimestamp) {
+          existing.exitOperatorId = actor.userId;
+        } else {
+          existing.exitOperatorId = undefined;
+        }
+        existing.correctionReason = input.reason.trim();
+        existing.correctedBy = actor.fullName;
+        existing.updatedAt = nowIso;
+        session = existing;
+      } else {
+        const activeToken = db.qrTokens.find(
+          (tk) => tk.personId === cleanPersonId && tk.status === 'Active'
+        );
+        session = {
+          attendanceId: `ATT-${cleanDate.replace(/-/g, '')}-${cleanPersonId}`,
+          personId: cleanPersonId,
+          personName,
+          personType: input.personType,
+          batchId,
+          date: cleanDate,
+          entryTimestamp: validated.entryTimestamp,
+          exitTimestamp: validated.exitTimestamp,
+          durationMinutes: validated.durationMinutes,
+          status: input.status,
+          entryOperatorId: actor.userId,
+          exitOperatorId: validated.exitTimestamp ? actor.userId : undefined,
+          qrTokenId: activeToken?.qrTokenId || 'MANUAL-SUPER-ADMIN',
+          correctionReason: input.reason.trim(),
+          correctedBy: actor.fullName,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        db.attendanceSessions.unshift(session);
+        db.attendanceSessions.sort((a, b) => {
+          if (b.date !== a.date) return b.date.localeCompare(a.date);
+          return (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt);
+        });
+      }
+
+      if (validated.entryTimestamp) {
+        db.attendanceEvents.unshift({
+          attendanceEventId: `AEV-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+          attendanceId: session.attendanceId,
+          personId: cleanPersonId,
+          personType: input.personType,
+          qrTokenId: session.qrTokenId || 'MANUAL-SUPER-ADMIN',
+          eventType: 'ENTRY',
+          eventTimestamp: validated.entryTimestamp,
+          operatorId: actor.userId,
+          deviceReference: 'Super Admin Manual Entry',
+          status: 'Recorded',
+          createdAt: nowIso,
+        });
+      }
+      if (validated.exitTimestamp) {
+        db.attendanceEvents.unshift({
+          attendanceEventId: `AEV-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+          attendanceId: session.attendanceId,
+          personId: cleanPersonId,
+          personType: input.personType,
+          qrTokenId: session.qrTokenId || 'MANUAL-SUPER-ADMIN',
+          eventType: 'EXIT',
+          eventTimestamp: validated.exitTimestamp,
+          operatorId: actor.userId,
+          deviceReference: 'Super Admin Manual Entry',
+          status: 'Recorded',
+          createdAt: nowIso,
+        });
+      }
+
+      const dest: GoogleSyncLog['destination'] =
+        input.personType === 'STUDENT'
+          ? 'StudentAttendance'
+          : input.personType === 'TEACHER'
+            ? 'TeacherAttendance'
+            : 'StaffAttendance';
+
+      db.googleSyncLogs.unshift({
+        syncLogId: `SYN-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+        sourceRecordId: session.attendanceId,
+        destination: dest,
+        operationType: existing ? 'UPDATE' : 'CREATE',
+        status: db.systemSettings.googleSheetsConnected ? 'Pending' : 'Retry Scheduled',
+        attemptCount: 0,
+        payloadSummary: `${cleanPersonId} MANUAL (${cleanDate}) · ${input.status}`,
+        errorCode: db.systemSettings.googleSheetsConnected ? undefined : 'SHEETS_AWAITING_DEPLOYMENT',
+        errorMessage: db.systemSettings.googleSheetsConnected
+          ? undefined
+          : 'Queued locally; deploy Apps Script workbook to complete live sync.',
+        createdAt: nowIso,
+      });
+
+      addAudit(
+        db,
+        actor,
+        existing ? 'ATTENDANCE_MANUAL_UPDATED' : 'ATTENDANCE_MANUAL_RECORDED',
+        'AttendanceSession',
+        session.attendanceId,
+        requestId,
+        prevSnapshot,
+        {
+          personId: cleanPersonId,
+          date: cleanDate,
+          status: session.status,
+          entryTimestamp: session.entryTimestamp,
+          exitTimestamp: session.exitTimestamp,
+          durationMinutes: session.durationMinutes,
+          reason: input.reason.trim(),
+        }
+      );
+
+      return { session, updatedExisting: Boolean(existing) };
+    });
+  },
+
   async correctAttendanceSession(
     actor: PublicUser,
     attendanceId: string,
-    input: { status: AttendanceSession['status']; exitTimestamp?: string; correctionReason: string },
+    input: {
+      status: AttendanceSession['status'];
+      entryTime?: string;
+      exitTime?: string;
+      clearExit?: boolean;
+      exitTimestamp?: string;
+      correctionReason: string;
+    },
     requestId: string
   ) {
     return mmsRepository.withWriteLock((db) => {
@@ -2741,20 +2943,83 @@ export const mmsService = {
           403
         );
       }
-      const prev = { status: session.status, exitTimestamp: session.exitTimestamp };
+
+      const modifyingTimes =
+        input.entryTime !== undefined ||
+        input.exitTime !== undefined ||
+        input.clearExit === true ||
+        input.exitTimestamp !== undefined;
+
+      if (modifyingTimes) {
+        const customAuth = canRolePerformCustomAttendance(actor.role);
+        if (!customAuth.allowed) {
+          throw appError(
+            customAuth.message ||
+              'Only Super Administrator can edit check-in or check-out times.',
+            'FORBIDDEN',
+            403
+          );
+        }
+      }
+
+      const prev = {
+        status: session.status,
+        entryTimestamp: session.entryTimestamp,
+        exitTimestamp: session.exitTimestamp,
+        durationMinutes: session.durationMinutes,
+      };
+
       session.status = input.status;
-      if (input.exitTimestamp) {
+
+      if (input.entryTime !== undefined || input.exitTime !== undefined || input.clearExit) {
+        const effectiveEntry =
+          input.entryTime !== undefined
+            ? input.entryTime.trim()
+            : extractDhakaTimeHHmm(session.entryTimestamp);
+        const effectiveExit = input.clearExit
+          ? ''
+          : input.exitTime !== undefined
+            ? input.exitTime.trim()
+            : extractDhakaTimeHHmm(session.exitTimestamp);
+
+        const validated = validateCustomAttendanceTimes({
+          date: session.date,
+          status: input.status,
+          entryTime: effectiveEntry,
+          exitTime: effectiveExit,
+        });
+        if (!validated.valid) {
+          throw appError(
+            validated.message || 'Invalid check-in or check-out time.',
+            'VALIDATION_ERROR',
+            400
+          );
+        }
+
+        session.entryTimestamp = validated.entryTimestamp;
+        session.exitTimestamp = validated.exitTimestamp;
+        session.durationMinutes = validated.durationMinutes;
+        if (validated.exitTimestamp) {
+          session.exitOperatorId = actor.userId;
+        } else {
+          session.exitOperatorId = undefined;
+        }
+      } else if (input.exitTimestamp) {
         session.exitTimestamp = input.exitTimestamp;
         if (session.entryTimestamp) {
           session.durationMinutes = computeDurationMinutes(session.entryTimestamp, input.exitTimestamp);
         }
       }
-      session.correctionReason = input.correctionReason;
+
+      session.correctionReason = input.correctionReason.trim();
       session.correctedBy = actor.fullName;
       session.updatedAt = new Date().toISOString();
       addAudit(db, actor, 'ATTENDANCE_CORRECTED', 'AttendanceSession', attendanceId, requestId, prev, {
         status: session.status,
-        correctionReason: input.correctionReason,
+        entryTimestamp: session.entryTimestamp,
+        exitTimestamp: session.exitTimestamp,
+        durationMinutes: session.durationMinutes,
+        correctionReason: input.correctionReason.trim(),
       });
       return session;
     });

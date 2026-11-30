@@ -1566,6 +1566,32 @@ export function StudentDetailsPage() {
             </div>
           </div>
 
+          <div className="p-3.5 rounded-[10px] bg-[#EEF2FF]/60 border border-[#D8E1FB] space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[12px] font-semibold text-[#243B64]">
+                Direct Student Portal Login Link
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  const link = `${window.location.origin}/portal?id=${encodeURIComponent(student.studentId)}`;
+                  navigator.clipboard?.writeText(link);
+                  notify({ variant: 'success', title: 'Student login link copied to clipboard' });
+                }}
+              >
+                <Copy className="h-3.5 w-3.5" />
+                Copy Login Link
+              </Button>
+            </div>
+            <div className="font-mono text-[12px] text-[#4263EB] bg-white px-2.5 py-1.5 rounded-[6px] border border-[#D8E1FB] break-all select-all">
+              {`${window.location.origin}/portal?id=${encodeURIComponent(student.studentId)}`}
+            </div>
+            <p className="text-[11px] text-[#64748B]">
+              Opening this link automatically opens the Student Portal login tab with {student.studentId} pre-filled.
+            </p>
+          </div>
+
           {issuedPortalPassword && (
             <div className="p-4 rounded-[10px] bg-[#EAF8F1] border border-[#A7E3C7] space-y-2">
               <div className="text-[12px] font-semibold text-[#0E6245]">
@@ -1579,14 +1605,15 @@ export function StudentDetailsPage() {
                   size="sm"
                   variant="outline"
                   onClick={() => {
+                    const link = `${window.location.origin}/portal?id=${encodeURIComponent(student.studentId)}`;
                     navigator.clipboard?.writeText(
-                      `Mentorium Student Portal\nStudent ID: ${student.studentId}\nPassword: ${issuedPortalPassword}`
+                      `Mentorium Student Portal\nLogin Link: ${link}\nStudent ID: ${student.studentId}\nPassword: ${issuedPortalPassword}`
                     );
-                    notify({ variant: 'success', title: 'Copied Student ID & Password' });
+                    notify({ variant: 'success', title: 'Copied Login Link, Student ID & Password' });
                   }}
                 >
                   <Copy className="h-3.5 w-3.5" />
-                  Copy
+                  Copy All
                 </Button>
               </div>
             </div>

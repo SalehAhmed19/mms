@@ -73,8 +73,12 @@ import {
   validateRoutineTimeRange,
 } from '../src/lib/classRoutine';
 import {
+  buildDhakaTimestamp,
+  canRolePerformCustomAttendance,
   canRoleTakeAttendanceForPerson,
   computeDailyAbsentList,
+  extractDhakaTimeHHmm,
+  validateCustomAttendanceTimes,
 } from '../src/lib/attendanceHelpers';
 import {
   applyStudentReorderAndRenumberInPlace,
@@ -2446,6 +2450,66 @@ test('Student Portal Security Boundary: STUDENT role is strictly isolated from a
   assert.equal(hasPermission('STUDENT', 'users.manage'), false);
   assert.equal(canAccessPrivateBatch('STUDENT'), false);
 });
+
+test('34. Custom Attendance RBAC: Manual attendance & check-in/out editing restricted exclusively to SUPER_ADMIN', () => {
+  assert.equal(canRolePerformCustomAttendance('SUPER_ADMIN').allowed, true);
+  assert.equal(canRolePerformCustomAttendance('ADMIN').allowed, false);
+  assert.equal(canRolePerformCustomAttendance('ATTENDANCE_OPERATOR').allowed, false);
+  assert.equal(canRolePerformCustomAttendance('STUDENT').allowed, false);
+  assert.equal(canRolePerformCustomAttendance(null).allowed, false);
+  assert.equal(canRolePerformCustomAttendance(undefined).allowed, false);
+});
+
+test('35. Custom Attendance Times: Dhaka timestamp conversion, duration math, and validation rules', () => {
+  const iso = buildDhakaTimestamp('2026-12-01', '09:15');
+  assert.equal(iso, '2026-12-01T03:15:00.000Z');
+  assert.equal(extractDhakaTimeHHmm(iso!), '09:15');
+
+  // Rejects invalid calendar date (Feb 31)
+  assert.equal(buildDhakaTimestamp('2026-02-31', '09:00'), null);
+
+  // Valid Present session computes exact duration
+  const okPresent = validateCustomAttendanceTimes({
+    date: '2026-12-01',
+    status: 'Present',
+    entryTime: '09:15',
+    exitTime: '11:30',
+  });
+  assert.equal(okPresent.valid, true);
+  assert.equal(okPresent.durationMinutes, 135);
+  assert.equal(extractDhakaTimeHHmm(okPresent.entryTimestamp), '09:15');
+  assert.equal(extractDhakaTimeHHmm(okPresent.exitTimestamp), '11:30');
+
+  // Rejects check-out earlier than check-in
+  const reversed = validateCustomAttendanceTimes({
+    date: '2026-12-01',
+    status: 'Present',
+    entryTime: '14:00',
+    exitTime: '13:30',
+  });
+  assert.equal(reversed.valid, false);
+
+  // Requires check-in time for Present / Late / Incomplete Session
+  const missingEntry = validateCustomAttendanceTimes({
+    date: '2026-12-01',
+    status: 'Present',
+    entryTime: '',
+    exitTime: '',
+  });
+  assert.equal(missingEntry.valid, false);
+
+  // Allows empty times for Absent / Excused
+  const absentOk = validateCustomAttendanceTimes({
+    date: '2026-12-01',
+    status: 'Absent',
+    entryTime: '',
+    exitTime: '',
+  });
+  assert.equal(absentOk.valid, true);
+  assert.equal(absentOk.entryTimestamp, undefined);
+  assert.equal(absentOk.exitTimestamp, undefined);
+});
+
 
 
 

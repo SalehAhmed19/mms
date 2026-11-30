@@ -1,10 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Clock,
   QrCode,
   Download,
   Printer,
   Edit3,
+  Plus,
+  ShieldCheck,
   UserX,
 } from 'lucide-react';
 import { apiRequest } from '../../services/api/apiClient';
@@ -20,6 +23,7 @@ import {
   Modal,
   PageHeader,
   StatusBadge,
+  inputClass,
   selectClass,
   textareaClass,
 } from '../../components/ui/primitives';
@@ -33,10 +37,17 @@ import {
 import { getDhakaDateString } from '../../lib/businessRules';
 export { QrScannerView as QrScannerPage } from './QrScannerView';
 import {
+  canRolePerformCustomAttendance,
   canRoleTakeAttendanceForPerson,
   computeDailyAbsentList,
+  extractDhakaTimeHHmm,
+  validateCustomAttendanceTimes,
   type AttendancePersonType,
 } from '../../lib/attendanceHelpers';
+import {
+  CustomAttendanceModal,
+  type CustomAttendanceInitialPerson,
+} from './CustomAttendanceModal';
 
 interface AttendancePayload {
   date: string;
@@ -97,21 +108,48 @@ export function AttendanceRecordsPage() {
   const [editTarget, setEditTarget] = useState<AttendanceSession | null>(null);
   const [qrTarget, setQrTarget] = useState<QrModalTarget | null>(null);
   const [newStatus, setNewStatus] = useState<AttendanceStatus>('Present');
+  const [editEntryTime, setEditEntryTime] = useState('');
+  const [editExitTime, setEditExitTime] = useState('');
   const [reason, setReason] = useState('');
+  const [customModalOpen, setCustomModalOpen] = useState(false);
+  const [customInitialPerson, setCustomInitialPerson] =
+    useState<CustomAttendanceInitialPerson | null>(null);
 
   const canRead = can('attendance.read');
   const canCorrect = can('attendance.correct');
+  const isSuperAdmin = canRolePerformCustomAttendance(user?.role).allowed;
   const query = useAttendanceData(date, canRead);
 
+  const editTimeValidation = useMemo(() => {
+    if (!editTarget || !isSuperAdmin) return { valid: true as const };
+    return validateCustomAttendanceTimes({
+      date: editTarget.date,
+      status: newStatus,
+      entryTime: editEntryTime,
+      exitTime: editExitTime,
+    });
+  }, [editTarget, isSuperAdmin, newStatus, editEntryTime, editExitTime]);
+
   const correctMutation = useMutation({
-    mutationFn: () =>
-      apiRequest(`/attendance/${editTarget!.attendanceId}`, {
+    mutationFn: () => {
+      const body: Record<string, unknown> = {
+        status: newStatus,
+        correctionReason: reason.trim(),
+      };
+      if (isSuperAdmin) {
+        body.entryTime = editEntryTime.trim();
+        body.exitTime = editExitTime.trim();
+        body.clearExit = !editExitTime.trim();
+      }
+      return apiRequest(`/attendance/${editTarget!.attendanceId}`, {
         method: 'PATCH',
-        body: { status: newStatus, correctionReason: reason },
-      }),
+        body,
+      });
+    },
     onSuccess: (res) => {
       notify({ variant: 'success', title: res.message });
       queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       setEditTarget(null);
       setReason('');
     },
@@ -200,6 +238,18 @@ export function AttendanceRecordsPage() {
         description="Complete entry/exit session history, direct QR code access for quick exit scanning, and daily absent list."
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            {isSuperAdmin && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  setCustomInitialPerson(null);
+                  setCustomModalOpen(true);
+                }}
+              >
+                <Plus className="h-4 w-4" />
+                Custom Attendance
+              </Button>
+            )}
             <Button
               variant="outline"
               size="sm"
@@ -437,14 +487,21 @@ export function AttendanceRecordsPage() {
                               <Button
                                 variant="outline"
                                 size="sm"
+                                aria-label={
+                                  isSuperAdmin
+                                    ? `Edit time and status for ${s.personName} on ${s.date}`
+                                    : `Correct attendance for ${s.personName} on ${s.date}`
+                                }
                                 onClick={() => {
                                   setEditTarget(s);
                                   setNewStatus(s.status);
+                                  setEditEntryTime(extractDhakaTimeHHmm(s.entryTimestamp));
+                                  setEditExitTime(extractDhakaTimeHHmm(s.exitTimestamp));
                                   setReason(s.correctionReason || '');
                                 }}
                               >
                                 <Edit3 className="h-3.5 w-3.5" />
-                                Correct
+                                {isSuperAdmin ? 'Edit Time' : 'Correct'}
                               </Button>
                             ) : canCorrect && s.personType === 'TEACHER' ? (
                               <span className="text-[11px] text-[#94A3B8] italic">Super Admin only</span>
@@ -497,7 +554,7 @@ export function AttendanceRecordsPage() {
                     <th className="px-4 py-3">Role</th>
                     <th className="px-4 py-3">Class / Details</th>
                     <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3">QR Code</th>
+                    <th className="px-4 py-3">QR &amp; Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E7EBF2]">
@@ -518,26 +575,46 @@ export function AttendanceRecordsPage() {
                         />
                       </td>
                       <td className="px-4 py-3">
-                        {person.activeQrToken ? (
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            aria-label={`Open QR code for ${person.fullName}`}
-                            onClick={() =>
-                              openQrForPerson(
-                                person.personId,
-                                person.fullName,
-                                person.personType,
-                                person.subtitle
-                              )
-                            }
-                          >
-                            <QrCode className="h-3.5 w-3.5" />
-                            QR
-                          </Button>
-                        ) : (
-                          <span className="text-[12px] text-[#94A3B8]">No token</span>
-                        )}
+                        <div className="flex flex-wrap items-center gap-2">
+                          {person.activeQrToken ? (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              aria-label={`Open QR code for ${person.fullName}`}
+                              onClick={() =>
+                                openQrForPerson(
+                                  person.personId,
+                                  person.fullName,
+                                  person.personType,
+                                  person.subtitle
+                                )
+                              }
+                            >
+                              <QrCode className="h-3.5 w-3.5" />
+                              QR
+                            </Button>
+                          ) : (
+                            <span className="text-[12px] text-[#94A3B8]">No token</span>
+                          )}
+                          {isSuperAdmin && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              aria-label={`Record custom attendance for ${person.fullName}`}
+                              onClick={() => {
+                                setCustomInitialPerson({
+                                  personType: person.personType,
+                                  personId: person.personId,
+                                  personName: person.fullName,
+                                });
+                                setCustomModalOpen(true);
+                              }}
+                            >
+                              <Clock className="h-3.5 w-3.5" />
+                              Take Attendance
+                            </Button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -548,12 +625,43 @@ export function AttendanceRecordsPage() {
         </Card>
       )}
 
-      <Modal open={Boolean(editTarget)} onClose={() => setEditTarget(null)} title="Correct Attendance Session">
+      <Modal
+        open={Boolean(editTarget)}
+        onClose={() => setEditTarget(null)}
+        title={isSuperAdmin ? 'Edit Check-In / Check-Out & Status' : 'Correct Attendance Session'}
+        description={
+          editTarget
+            ? `${editTarget.personName} (${editTarget.personId}) · ${editTarget.date}`
+            : undefined
+        }
+      >
         <div className="space-y-4">
-          <Field label="Corrected Status" required>
+          {isSuperAdmin && (
+            <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-[8px] bg-[#EEF2FF] border border-[#D8E1FB] text-[12px] text-[#243B64]">
+              <span className="inline-flex items-center gap-1.5 font-semibold">
+                <ShieldCheck className="h-4 w-4 text-[#4263EB]" />
+                Super Admin Time Adjustment
+              </span>
+              <span className="text-[#475569]">Asia/Dhaka (UTC+6)</span>
+            </div>
+          )}
+
+          <Field label="Attendance Status" htmlFor="edit-att-status" required>
             <select
+              id="edit-att-status"
               value={newStatus}
-              onChange={(e) => setNewStatus(e.target.value as AttendanceStatus)}
+              onChange={(e) => {
+                const next = e.target.value as AttendanceStatus;
+                setNewStatus(next);
+                if (isSuperAdmin) {
+                  if (next === 'Absent' || next === 'Excused') {
+                    setEditEntryTime('');
+                    setEditExitTime('');
+                  } else if (next === 'Incomplete Session') {
+                    setEditExitTime('');
+                  }
+                }
+              }}
               className={selectClass}
             >
               <option value="Present">Present</option>
@@ -564,21 +672,120 @@ export function AttendanceRecordsPage() {
               <option value="Absent">Absent</option>
             </select>
           </Field>
-          <Field label="Audit Correction Reason" required>
-            <textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} className={textareaClass} />
+
+          {isSuperAdmin && (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Field
+                  label="Check-In Time"
+                  htmlFor="edit-att-entry"
+                  required={
+                    newStatus === 'Present' ||
+                    newStatus === 'Late' ||
+                    newStatus === 'Left Early' ||
+                    newStatus === 'Incomplete Session'
+                  }
+                >
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      id="edit-att-entry"
+                      type="time"
+                      value={editEntryTime}
+                      onChange={(e) => setEditEntryTime(e.target.value)}
+                      className={`${inputClass} tabular-nums`}
+                    />
+                    {editEntryTime && (
+                      <button
+                        type="button"
+                        onClick={() => setEditEntryTime('')}
+                        className="text-[11px] font-medium text-[#64748B] hover:text-[#D94848] px-1.5 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </Field>
+                <Field label="Check-Out Time" htmlFor="edit-att-exit" helperText="Optional">
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      id="edit-att-exit"
+                      type="time"
+                      value={editExitTime}
+                      onChange={(e) => setEditExitTime(e.target.value)}
+                      className={`${inputClass} tabular-nums`}
+                    />
+                    {editExitTime && (
+                      <button
+                        type="button"
+                        onClick={() => setEditExitTime('')}
+                        className="text-[11px] font-medium text-[#64748B] hover:text-[#D94848] px-1.5 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </Field>
+              </div>
+
+              {editTimeValidation.valid &&
+                'durationMinutes' in editTimeValidation &&
+                editTimeValidation.durationMinutes !== undefined && (
+                  <div className="flex items-center gap-2 px-3 py-2 rounded-[8px] bg-[#EAF8F1] border border-[#B7EBD2] text-[12px] text-[#0E6245] font-medium">
+                    <Clock className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      Updated Duration: <strong>{editTimeValidation.durationMinutes} min</strong>
+                    </span>
+                  </div>
+                )}
+
+              {!editTimeValidation.valid && (
+                <div
+                  role="alert"
+                  className="px-3 py-2 rounded-[8px] bg-[#FFF0F0] border border-[#FAD4D4] text-[12px] text-[#D94848] font-medium"
+                >
+                  {editTimeValidation.message}
+                </div>
+              )}
+            </>
+          )}
+
+          <Field label="Audit Correction Reason" htmlFor="edit-att-reason" required>
+            <textarea
+              id="edit-att-reason"
+              rows={3}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Explain why this attendance record is being adjusted..."
+              className={textareaClass}
+            />
           </Field>
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setEditTarget(null)}>Cancel</Button>
             <Button
               onClick={() => correctMutation.mutate()}
               loading={correctMutation.isPending}
-              disabled={reason.trim().length < 3}
+              disabled={reason.trim().length < 3 || !editTimeValidation.valid}
             >
-              Save Correction
+              Save Changes
             </Button>
           </div>
         </div>
       </Modal>
+
+      {isSuperAdmin && (
+        <CustomAttendanceModal
+          open={customModalOpen}
+          onClose={() => {
+            setCustomModalOpen(false);
+            setCustomInitialPerson(null);
+          }}
+          defaultDate={date}
+          initialPerson={customInitialPerson}
+          students={query.data?.students || []}
+          teachers={query.data?.teachers || []}
+          staff={query.data?.staff || []}
+        />
+      )}
 
       <QrIdCardModal
         open={Boolean(qrTarget)}
@@ -594,10 +801,14 @@ export function AttendanceRecordsPage() {
 }
 
 export function DailyAttendancePage() {
-  const { can } = useAuth();
+  const { user, can } = useAuth();
   const [date, setDate] = useState(getDhakaDateString());
   const [qrTarget, setQrTarget] = useState<QrModalTarget | null>(null);
+  const [customModalOpen, setCustomModalOpen] = useState(false);
+  const [customInitialPerson, setCustomInitialPerson] =
+    useState<CustomAttendanceInitialPerson | null>(null);
   const canRead = can('attendance.read');
+  const isSuperAdmin = canRolePerformCustomAttendance(user?.role).allowed;
   const query = useAttendanceData(date, canRead);
 
   const qrTokenByPersonId = useMemo(() => {
@@ -644,12 +855,26 @@ export function DailyAttendancePage() {
         title="Daily Attendance Monitor"
         description="Real-time daily entry/exit status, QR access, and absent roster for Asia/Dhaka operational date."
         actions={
-          <input
-            type="date"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-            className="h-9 px-3 text-[13px] border border-[#E7EBF2] rounded-[8px] bg-white"
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            {isSuperAdmin && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  setCustomInitialPerson(null);
+                  setCustomModalOpen(true);
+                }}
+              >
+                <Plus className="h-4 w-4" />
+                Custom Attendance
+              </Button>
+            )}
+            <input
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              className="h-9 px-3 text-[13px] border border-[#E7EBF2] rounded-[8px] bg-white"
+            />
+          </div>
         }
       />
 
@@ -758,7 +983,7 @@ export function DailyAttendancePage() {
                   <th className="px-4 py-3">Role</th>
                   <th className="px-4 py-3">Details</th>
                   <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">QR</th>
+                  <th className="px-4 py-3">QR &amp; Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E7EBF2]">
@@ -774,24 +999,44 @@ export function DailyAttendancePage() {
                       <StatusBadge status="Absent" tone="danger" />
                     </td>
                     <td className="px-4 py-3">
-                      {a.activeQrToken && (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() =>
-                            setQrTarget({
-                              personId: a.personId,
-                              personName: a.fullName,
-                              personType: a.personType,
-                              subtitle: a.subtitle,
-                              tokenValue: a.activeQrToken,
-                            })
-                          }
-                        >
-                          <QrCode className="h-3.5 w-3.5" />
-                          QR
-                        </Button>
-                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {a.activeQrToken && (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() =>
+                              setQrTarget({
+                                personId: a.personId,
+                                personName: a.fullName,
+                                personType: a.personType,
+                                subtitle: a.subtitle,
+                                tokenValue: a.activeQrToken,
+                              })
+                            }
+                          >
+                            <QrCode className="h-3.5 w-3.5" />
+                            QR
+                          </Button>
+                        )}
+                        {isSuperAdmin && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            aria-label={`Record custom attendance for ${a.fullName}`}
+                            onClick={() => {
+                              setCustomInitialPerson({
+                                personType: a.personType,
+                                personId: a.personId,
+                                personName: a.fullName,
+                              });
+                              setCustomModalOpen(true);
+                            }}
+                          >
+                            <Clock className="h-3.5 w-3.5" />
+                            Take Attendance
+                          </Button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -800,6 +1045,21 @@ export function DailyAttendancePage() {
           </div>
         )}
       </Card>
+
+      {isSuperAdmin && (
+        <CustomAttendanceModal
+          open={customModalOpen}
+          onClose={() => {
+            setCustomModalOpen(false);
+            setCustomInitialPerson(null);
+          }}
+          defaultDate={date}
+          initialPerson={customInitialPerson}
+          students={query.data?.students || []}
+          teachers={query.data?.teachers || []}
+          staff={query.data?.staff || []}
+        />
+      )}
 
       <QrIdCardModal
         open={Boolean(qrTarget)}
