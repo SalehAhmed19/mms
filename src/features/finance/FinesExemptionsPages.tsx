@@ -19,6 +19,7 @@ import {
   textareaClass,
 } from '../../components/ui/primitives';
 import { useFinanceData } from './useFinanceData';
+import { SensitiveAmount } from '../../components/ui/SensitiveAmount';
 import { formatBdt, formatMonthYear } from '../../lib/utils';
 import { getDhakaDateString } from '../../lib/businessRules';
 
@@ -84,20 +85,35 @@ export function LateFinesPage() {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-5">
         <Card className="p-4">
           <div className="text-[12px] font-medium text-[#64748B]">Original Accrued Fines</div>
-          <div className="text-[22px] font-bold text-[#243B64] tabular-nums mt-1">
-            {formatBdt((data?.obligations || []).reduce((s, o) => s + o.originalFine, 0))}
+          <div className="mt-1.5">
+            <SensitiveAmount
+              amount={(data?.obligations || []).reduce((s, o) => s + o.originalFine, 0)}
+              size="lg"
+              label="Original accrued fines"
+              className="text-[20px] font-bold text-[#243B64]"
+            />
           </div>
         </Card>
         <Card className="p-4">
           <div className="text-[12px] font-medium text-[#64748B]">Approved Fine Exemptions</div>
-          <div className="text-[22px] font-bold text-[#15966A] tabular-nums mt-1">
-            {formatBdt((data?.obligations || []).reduce((s, o) => s + o.approvedExemption, 0))}
+          <div className="mt-1.5">
+            <SensitiveAmount
+              amount={(data?.obligations || []).reduce((s, o) => s + o.approvedExemption, 0)}
+              size="lg"
+              label="Approved fine exemptions"
+              className="text-[20px] font-bold text-[#15966A]"
+            />
           </div>
         </Card>
         <Card className="p-4">
           <div className="text-[12px] font-medium text-[#64748B]">Final Net Payable Fines</div>
-          <div className="text-[22px] font-bold text-[#D94848] tabular-nums mt-1">
-            {formatBdt((data?.obligations || []).reduce((s, o) => s + Math.max(0, o.finalFine - o.paidFine), 0))}
+          <div className="mt-1.5">
+            <SensitiveAmount
+              amount={(data?.obligations || []).reduce((s, o) => s + Math.max(0, o.finalFine - o.paidFine), 0)}
+              size="lg"
+              label="Final net payable fines"
+              className="text-[20px] font-bold text-[#D94848]"
+            />
           </div>
         </Card>
       </div>
@@ -153,17 +169,38 @@ export function LateFinesPage() {
                         <div className="font-medium text-[#172033]">{st?.fullName || o.studentId}</div>
                       </td>
                       <td className="px-4 py-3">{formatMonthYear(o.billingMonth, o.billingYear)}</td>
-                      <td className="px-4 py-3 text-right tabular-nums">{formatBdt(o.outstandingPrincipal)}</td>
+                      <td className="px-4 py-3 text-right tabular-nums">
+                        <SensitiveAmount amount={o.outstandingPrincipal} size="sm" label="Principal due" />
+                      </td>
                       <td className="px-4 py-3 text-right tabular-nums font-medium">{o.chargeableLateDays}d</td>
-                      <td className="px-4 py-3 text-right tabular-nums">{formatBdt(o.originalFine)}</td>
+                      <td className="px-4 py-3 text-right tabular-nums">
+                        <SensitiveAmount amount={o.originalFine} size="sm" label="Original fine" />
+                      </td>
                       <td className="px-4 py-3 text-right tabular-nums text-[#15966A]">
-                        {o.approvedExemption > 0 ? `-${formatBdt(o.approvedExemption)}` : '—'}
+                        {o.approvedExemption > 0 ? (
+                          <SensitiveAmount
+                            amount={o.approvedExemption}
+                            prefix="-"
+                            size="sm"
+                            label="Approved exemption"
+                            className="text-[#15966A]"
+                          />
+                        ) : (
+                          '—'
+                        )}
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums font-bold text-[#D94848]">
-                        {formatBdt(o.finalFine)}
-                        {o.fineProvisional && (
-                          <span className="block text-[10px] font-semibold text-[#D99020]">Provisional</span>
-                        )}
+                        <div className="inline-flex flex-col items-end">
+                          <SensitiveAmount
+                            amount={o.finalFine}
+                            size="sm"
+                            label="Final fine"
+                            className="font-bold text-[#D94848]"
+                          />
+                          {o.fineProvisional && (
+                            <span className="block text-[10px] font-semibold text-[#D99020] mt-0.5">Provisional</span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-3"><StatusBadge status={o.applicationStatus} /></td>
                       <td className="px-4 py-3"><StatusBadge status={o.fineExemptionStatus} /></td>
@@ -453,9 +490,25 @@ export function FineExemptionsPage() {
                       <div className="font-mono text-[11px] text-[#4263EB]">{o.studentId}</div>
                     </td>
                     <td className="px-4 py-3">{formatMonthYear(o.billingMonth, o.billingYear)}</td>
-                    <td className="px-4 py-3 text-right tabular-nums">{formatBdt(o.originalFine)}</td>
-                    <td className="px-4 py-3 text-right tabular-nums text-[#15966A]">{formatBdt(o.approvedExemption)}</td>
-                    <td className="px-4 py-3 text-right tabular-nums font-bold text-[#D94848]">{formatBdt(o.finalFine)}</td>
+                    <td className="px-4 py-3 text-right tabular-nums">
+                      <SensitiveAmount amount={o.originalFine} size="sm" label="Original fine" />
+                    </td>
+                    <td className="px-4 py-3 text-right tabular-nums text-[#15966A]">
+                      <SensitiveAmount
+                        amount={o.approvedExemption}
+                        size="sm"
+                        label="Exempted fine"
+                        className="text-[#15966A]"
+                      />
+                    </td>
+                    <td className="px-4 py-3 text-right tabular-nums font-bold text-[#D94848]">
+                      <SensitiveAmount
+                        amount={o.finalFine}
+                        size="sm"
+                        label="Final fine"
+                        className="font-bold text-[#D94848]"
+                      />
+                    </td>
                     <td className="px-4 py-3"><StatusBadge status={o.applicationStatus} /></td>
                     <td className="px-4 py-3"><StatusBadge status={o.fineExemptionStatus} /></td>
                     <td className="px-4 py-3">
@@ -510,9 +563,25 @@ export function FineExemptionsPage() {
                     <td className="px-4 py-3">{ex.approvedDate}</td>
                     <td className="px-4 py-3 font-mono text-[#4263EB] font-semibold">{ex.studentId}</td>
                     <td className="px-4 py-3">{ex.exemptionType}</td>
-                    <td className="px-4 py-3 text-right tabular-nums">{formatBdt(ex.originalFineSnapshot)}</td>
-                    <td className="px-4 py-3 text-right tabular-nums text-[#15966A]">{formatBdt(ex.exemptionAmount)}</td>
-                    <td className="px-4 py-3 text-right tabular-nums font-semibold">{formatBdt(ex.finalFineAfterExemption)}</td>
+                    <td className="px-4 py-3 text-right tabular-nums">
+                      <SensitiveAmount amount={ex.originalFineSnapshot} size="sm" label="Original fine snapshot" />
+                    </td>
+                    <td className="px-4 py-3 text-right tabular-nums text-[#15966A]">
+                      <SensitiveAmount
+                        amount={ex.exemptionAmount}
+                        size="sm"
+                        label="Exemption amount"
+                        className="text-[#15966A]"
+                      />
+                    </td>
+                    <td className="px-4 py-3 text-right tabular-nums font-semibold">
+                      <SensitiveAmount
+                        amount={ex.finalFineAfterExemption}
+                        size="sm"
+                        label="Final fine after exemption"
+                        className="font-semibold text-[#172033]"
+                      />
+                    </td>
                     <td className="px-4 py-3">{ex.approvedBy}</td>
                     <td className="px-4 py-3"><StatusBadge status={ex.status} /></td>
                   </tr>

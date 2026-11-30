@@ -9,6 +9,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { AppShell } from './components/layout/AppShell';
 import { ToastHost, LoadingSkeleton } from './components/ui/primitives';
+import { PrivacyBlurProvider } from './components/ui/SensitiveAmount';
 import { AuthPage } from './features/auth/AuthPage';
 import { DashboardPage } from './features/dashboard/DashboardPage';
 import { StudentsPage } from './features/students/StudentsPage';
@@ -21,6 +22,9 @@ import {
   EnrollmentsPage,
   SubjectsPage,
 } from './features/academics/AcademicsPages';
+import { AcademicReportsGeneratorPage } from './features/academics/AcademicReportsGeneratorPage';
+import { ClassRoutinePage } from './features/academics/ClassRoutinePage';
+import { StudentPortalPage } from './features/student-portal/StudentPortalPage';
 import {
   FeeManagementPage,
   MonthlyObligationsPage,
@@ -86,6 +90,16 @@ function AuthenticatedRoutes() {
     return <AuthPage />;
   }
 
+  // Strictly isolate Student Portal accounts from the Admin AppShell & routes
+  if (user.role === 'STUDENT') {
+    return (
+      <Routes>
+        <Route path="/portal" element={<StudentPortalPage />} />
+        <Route path="*" element={<Navigate to="/portal" replace />} />
+      </Routes>
+    );
+  }
+
   const defaultRoute = user.role === 'ATTENDANCE_OPERATOR' ? '/attendance/scanner' : '/';
 
   return (
@@ -112,6 +126,8 @@ function AuthenticatedRoutes() {
         <Route path="/subjects" element={<SubjectsPage />} />
         <Route path="/batches" element={<BatchesPage />} />
         <Route path="/enrollments" element={<EnrollmentsPage />} />
+        <Route path="/academics/reports" element={<AcademicReportsGeneratorPage />} />
+        <Route path="/academics/routine" element={<ClassRoutinePage />} />
 
         {/* Finance */}
         <Route path="/fees" element={<FeeManagementPage />} />
@@ -156,10 +172,12 @@ export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <BrowserRouter>
-          <AuthenticatedRoutes />
-          <ToastHost />
-        </BrowserRouter>
+        <PrivacyBlurProvider>
+          <BrowserRouter>
+            <AuthenticatedRoutes />
+            <ToastHost />
+          </BrowserRouter>
+        </PrivacyBlurProvider>
       </AuthProvider>
     </QueryClientProvider>
   );

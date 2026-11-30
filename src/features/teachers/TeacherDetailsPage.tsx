@@ -59,9 +59,9 @@ import {
   type InstitutionalReceiptData,
 } from '../../lib/receiptBuilder';
 import { downloadReceiptPdf } from '../../lib/receiptPdf';
+import { SensitiveAmount } from '../../components/ui/SensitiveAmount';
 import {
   buildWhatsAppLink,
-  formatBdt,
   formatDateTimeDhaka,
   formatTimeDhaka,
 } from '../../lib/utils';
@@ -486,8 +486,15 @@ export function TeacherDetailsPage() {
                     Revenue-Sharing (66:33:1)
                   </span>
                 ) : (
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[#F1F5F9] text-[#243B64]">
-                    Fixed Salary ({formatBdt(teacher.fixedSalary)}/mo)
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[#F1F5F9] text-[#243B64]">
+                    <span>Fixed Salary</span>
+                    <SensitiveAmount
+                      amount={teacher.fixedSalary}
+                      suffix="/mo"
+                      size="sm"
+                      label="Monthly fixed salary"
+                      className="text-[12px] font-semibold text-[#243B64]"
+                    />
                   </span>
                 )}
               </div>
@@ -517,11 +524,18 @@ export function TeacherDetailsPage() {
               <div className="text-[11px] font-medium uppercase tracking-wider text-[#94A3B8]">
                 {teacher.compensationCategory === 'FIXED_SALARY' ? 'Total Paid' : 'Earned Share'}
               </div>
-              <div className="text-[18px] font-bold text-[#15966A] tabular-nums">
-                {formatBdt(
-                  teacher.compensationCategory === 'FIXED_SALARY' ? stats.totalSalaryPaid : stats.totalEarnedShare,
-                  true
-                )}
+              <div className="mt-0.5">
+                <SensitiveAmount
+                  amount={
+                    teacher.compensationCategory === 'FIXED_SALARY'
+                      ? stats.totalSalaryPaid
+                      : stats.totalEarnedShare
+                  }
+                  withDecimals
+                  size="lg"
+                  label={teacher.compensationCategory === 'FIXED_SALARY' ? 'Total salary paid' : 'Earned share'}
+                  className="text-[18px] font-bold text-[#15966A]"
+                />
               </div>
             </div>
           </div>
@@ -609,12 +623,32 @@ export function TeacherDetailsPage() {
               </dd>
               <dt className="text-[#64748B]">Monthly Fixed Salary</dt>
               <dd className="font-semibold text-[#172033] tabular-nums">
-                {teacher.compensationCategory === 'FIXED_SALARY' ? formatBdt(teacher.fixedSalary) : 'N/A'}
+                {teacher.compensationCategory === 'FIXED_SALARY' ? (
+                  <SensitiveAmount amount={teacher.fixedSalary} size="sm" label="Monthly fixed salary" />
+                ) : (
+                  'N/A'
+                )}
               </dd>
               <dt className="text-[#64748B]">Total Disbursed</dt>
-              <dd className="font-semibold text-[#15966A] tabular-nums">{formatBdt(stats.totalSalaryPaid, true)}</dd>
+              <dd className="font-semibold text-[#15966A] tabular-nums">
+                <SensitiveAmount
+                  amount={stats.totalSalaryPaid}
+                  withDecimals
+                  size="sm"
+                  label="Total disbursed"
+                  className="font-semibold text-[#15966A]"
+                />
+              </dd>
               <dt className="text-[#64748B]">Pending Payable</dt>
-              <dd className="font-semibold text-[#D99020] tabular-nums">{formatBdt(stats.pendingPayable, true)}</dd>
+              <dd className="font-semibold text-[#D99020] tabular-nums">
+                <SensitiveAmount
+                  amount={stats.pendingPayable}
+                  withDecimals
+                  size="sm"
+                  label="Pending payable"
+                  className="font-semibold text-[#D99020]"
+                />
+              </dd>
               <dt className="text-[#64748B]">Policy Effective Date</dt>
               <dd className="text-[#172033]">{teacher.effectiveDate}</dd>
               <dt className="text-[#64748B]">Attendance Sessions</dt>
@@ -679,8 +713,15 @@ export function TeacherDetailsPage() {
                         <StatusBadge status={c.status} />
                       </div>
                       <div className="font-semibold text-[#172033] mt-0.5">{c.name}</div>
-                      <div className="text-[12px] text-[#64748B] mt-0.5">
-                        {c.category} · {c.academicLevel} · {formatBdt(c.defaultFee)}/mo
+                      <div className="text-[12px] text-[#64748B] mt-0.5 flex flex-wrap items-center gap-1.5">
+                        <span>{c.category} · {c.academicLevel} ·</span>
+                        <SensitiveAmount
+                          amount={c.defaultFee}
+                          suffix="/mo"
+                          size="sm"
+                          label={`${c.name} default fee`}
+                          className="text-[12px] text-[#243B64]"
+                        />
                       </div>
                     </div>
                     {canWriteAcademics && (
@@ -813,11 +854,20 @@ export function TeacherDetailsPage() {
                           <tr key={sal.salaryId}>
                             <td className="px-4 py-3 font-medium">{sal.period}</td>
                             <td className="px-4 py-3">{sal.paymentDate || '—'}</td>
-                            <td className="px-4 py-3 text-right tabular-nums">{formatBdt(sal.baseSalary)}</td>
-                            <td className="px-4 py-3 text-right tabular-nums font-semibold text-[#15966A]">
-                              {formatBdt(sal.paidAmount)}
+                            <td className="px-4 py-3 text-right tabular-nums">
+                              <SensitiveAmount amount={sal.baseSalary} size="sm" label="Base salary" />
                             </td>
-                            <td className="px-4 py-3 text-right tabular-nums">{formatBdt(sal.outstandingAmount)}</td>
+                            <td className="px-4 py-3 text-right tabular-nums font-semibold text-[#15966A]">
+                              <SensitiveAmount
+                                amount={sal.paidAmount}
+                                size="sm"
+                                label="Paid salary"
+                                className="font-semibold text-[#15966A]"
+                              />
+                            </td>
+                            <td className="px-4 py-3 text-right tabular-nums">
+                              <SensitiveAmount amount={sal.outstandingAmount} size="sm" label="Outstanding salary" />
+                            </td>
                             <td className="px-4 py-3">
                               <StatusBadge status={sal.status} />
                             </td>
@@ -890,14 +940,33 @@ export function TeacherDetailsPage() {
                           <tr key={st.settlementId}>
                             <td className="px-4 py-3 font-medium">{st.period}</td>
                             <td className="px-4 py-3 text-right tabular-nums">
-                              {formatBdt(st.eligibleCollectedRevenue, true)}
+                              <SensitiveAmount
+                                amount={st.eligibleCollectedRevenue}
+                                withDecimals
+                                size="sm"
+                                label="Eligible collected revenue"
+                              />
                             </td>
                             <td className="px-4 py-3 text-right tabular-nums font-semibold text-[#15966A]">
-                              {formatBdt(st.teacherShare, true)}
+                              <SensitiveAmount
+                                amount={st.teacherShare}
+                                withDecimals
+                                size="sm"
+                                label="Teacher 66% share"
+                                className="font-semibold text-[#15966A]"
+                              />
                             </td>
-                            <td className="px-4 py-3 text-right tabular-nums">{formatBdt(st.paidAmount, true)}</td>
+                            <td className="px-4 py-3 text-right tabular-nums">
+                              <SensitiveAmount amount={st.paidAmount} withDecimals size="sm" label="Paid settlement" />
+                            </td>
                             <td className="px-4 py-3 text-right tabular-nums font-semibold text-[#D99020]">
-                              {formatBdt(st.currentPayable, true)}
+                              <SensitiveAmount
+                                amount={st.currentPayable}
+                                withDecimals
+                                size="sm"
+                                label="Current payable"
+                                className="font-semibold text-[#D99020]"
+                              />
                             </td>
                             <td className="px-4 py-3">
                               <StatusBadge status={st.status} />

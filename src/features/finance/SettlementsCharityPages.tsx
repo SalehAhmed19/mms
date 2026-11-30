@@ -19,6 +19,7 @@ import {
   textareaClass,
 } from '../../components/ui/primitives';
 import { ReceiptPreviewModal } from '../../components/ui/ReceiptPreviewModal';
+import { SensitiveAmount } from '../../components/ui/SensitiveAmount';
 import {
   buildTeacherSettlementReceipt,
   type InstitutionalReceiptData,
@@ -135,19 +136,51 @@ export function TeacherSettlementsPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Card className="p-4">
           <div className="text-[12px] text-[#64748B]">Eligible Collected Revenue (100%)</div>
-          <div className="text-[22px] font-bold text-[#243B64] tabular-nums mt-1">{formatBdt(totals.eligible, true)}</div>
+          <div className="mt-1.5">
+            <SensitiveAmount
+              amount={totals.eligible}
+              withDecimals
+              size="lg"
+              label="Eligible collected revenue"
+              className="text-[20px] font-bold text-[#243B64]"
+            />
+          </div>
         </Card>
         <Card className="p-4">
           <div className="text-[12px] text-[#64748B]">Teacher Share (66%)</div>
-          <div className="text-[22px] font-bold text-[#4263EB] tabular-nums mt-1">{formatBdt(totals.teacher, true)}</div>
+          <div className="mt-1.5">
+            <SensitiveAmount
+              amount={totals.teacher}
+              withDecimals
+              size="lg"
+              label="Teacher 66% share"
+              className="text-[20px] font-bold text-[#4263EB]"
+            />
+          </div>
         </Card>
         <Card className="p-4">
           <div className="text-[12px] text-[#64748B]">Mentorium Share (33%)</div>
-          <div className="text-[22px] font-bold text-[#243B64] tabular-nums mt-1">{formatBdt(totals.mentorium, true)}</div>
+          <div className="mt-1.5">
+            <SensitiveAmount
+              amount={totals.mentorium}
+              withDecimals
+              size="lg"
+              label="Mentorium 33% share"
+              className="text-[20px] font-bold text-[#243B64]"
+            />
+          </div>
         </Card>
         <Card className="p-4">
           <div className="text-[12px] text-[#64748B]">Charity Fund Share (1%)</div>
-          <div className="text-[22px] font-bold text-[#15966A] tabular-nums mt-1">{formatBdt(totals.charity, true)}</div>
+          <div className="mt-1.5">
+            <SensitiveAmount
+              amount={totals.charity}
+              withDecimals
+              size="lg"
+              label="Charity 1% share"
+              className="text-[20px] font-bold text-[#15966A]"
+            />
+          </div>
         </Card>
       </div>
 
@@ -183,13 +216,40 @@ export function TeacherSettlementsPage() {
                       <div className="font-semibold text-[#172033]">{teacherMap.get(st.teacherId) || st.teacherId}</div>
                       <div className="font-mono text-[11px] text-[#4263EB]">{st.teacherId}</div>
                     </td>
-                    <td className="px-4 py-3 text-right tabular-nums">{formatBdt(st.eligibleCollectedRevenue, true)}</td>
-                    <td className="px-4 py-3 text-right tabular-nums font-semibold text-[#4263EB]">
-                      {formatBdt(st.teacherShare, true)}
+                    <td className="px-4 py-3 text-right tabular-nums">
+                      <SensitiveAmount
+                        amount={st.eligibleCollectedRevenue}
+                        withDecimals
+                        size="sm"
+                        label="Eligible collected revenue"
+                      />
                     </td>
-                    <td className="px-4 py-3 text-right tabular-nums text-[#15966A]">{formatBdt(st.paidAmount, true)}</td>
+                    <td className="px-4 py-3 text-right tabular-nums font-semibold text-[#4263EB]">
+                      <SensitiveAmount
+                        amount={st.teacherShare}
+                        withDecimals
+                        size="sm"
+                        label="Teacher 66% share"
+                        className="font-semibold text-[#4263EB]"
+                      />
+                    </td>
+                    <td className="px-4 py-3 text-right tabular-nums text-[#15966A]">
+                      <SensitiveAmount
+                        amount={st.paidAmount}
+                        withDecimals
+                        size="sm"
+                        label="Paid settlement"
+                        className="text-[#15966A]"
+                      />
+                    </td>
                     <td className="px-4 py-3 text-right tabular-nums font-bold text-[#D99020]">
-                      {formatBdt(st.currentPayable, true)}
+                      <SensitiveAmount
+                        amount={st.currentPayable}
+                        withDecimals
+                        size="sm"
+                        label="Current payable"
+                        className="font-bold text-[#D99020]"
+                      />
                     </td>
                     <td className="px-4 py-3"><StatusBadge status={st.status} /></td>
                     <td className="px-4 py-3">
@@ -301,13 +361,39 @@ export function TeacherSettlementsPage() {
                       <td className="px-4 py-3 text-right tabular-nums font-medium text-[#172033]">
                         {row.studentCount} {row.studentCount === 1 ? 'student' : 'students'}
                       </td>
-                      <td className="px-4 py-3 text-right tabular-nums">{formatBdt(row.eligibleRevenue, true)}</td>
-                      <td className="px-4 py-3 text-right tabular-nums font-semibold text-[#4263EB]">
-                        {formatBdt(row.teacherShare, true)}
+                      <td className="px-4 py-3 text-right tabular-nums">
+                        <SensitiveAmount
+                          amount={row.eligibleRevenue}
+                          withDecimals
+                          size="sm"
+                          label="Subject collected revenue"
+                        />
                       </td>
-                      <td className="px-4 py-3 text-right tabular-nums">{formatBdt(row.mentoriumShare, true)}</td>
+                      <td className="px-4 py-3 text-right tabular-nums font-semibold text-[#4263EB]">
+                        <SensitiveAmount
+                          amount={row.teacherShare}
+                          withDecimals
+                          size="sm"
+                          label="Teacher subject 66% share"
+                          className="font-semibold text-[#4263EB]"
+                        />
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums">
+                        <SensitiveAmount
+                          amount={row.mentoriumShare}
+                          withDecimals
+                          size="sm"
+                          label="Mentorium 33% share"
+                        />
+                      </td>
                       <td className="px-4 py-3 text-right tabular-nums text-[#15966A]">
-                        {formatBdt(row.charityShare, true)}
+                        <SensitiveAmount
+                          amount={row.charityShare}
+                          withDecimals
+                          size="sm"
+                          label="Charity 1% share"
+                          className="text-[#15966A]"
+                        />
                       </td>
                     </tr>
                   );
@@ -358,10 +444,30 @@ export function TeacherSettlementsPage() {
                     </td>
                     <td className="px-4 py-3">{teacherMap.get(a.teacherId) || a.teacherId}</td>
                     <td className="px-4 py-3">{a.allocationPeriod}</td>
-                    <td className="px-4 py-3 text-right tabular-nums">{formatBdt(a.eligibleRevenue, true)}</td>
-                    <td className="px-4 py-3 text-right tabular-nums text-[#4263EB]">{formatBdt(a.teacherShare, true)}</td>
-                    <td className="px-4 py-3 text-right tabular-nums">{formatBdt(a.mentoriumShare, true)}</td>
-                    <td className="px-4 py-3 text-right tabular-nums text-[#15966A]">{formatBdt(a.charityShare, true)}</td>
+                    <td className="px-4 py-3 text-right tabular-nums">
+                      <SensitiveAmount amount={a.eligibleRevenue} withDecimals size="sm" label="Eligible revenue" />
+                    </td>
+                    <td className="px-4 py-3 text-right tabular-nums text-[#4263EB]">
+                      <SensitiveAmount
+                        amount={a.teacherShare}
+                        withDecimals
+                        size="sm"
+                        label="Teacher share"
+                        className="text-[#4263EB]"
+                      />
+                    </td>
+                    <td className="px-4 py-3 text-right tabular-nums">
+                      <SensitiveAmount amount={a.mentoriumShare} withDecimals size="sm" label="Mentorium share" />
+                    </td>
+                    <td className="px-4 py-3 text-right tabular-nums text-[#15966A]">
+                      <SensitiveAmount
+                        amount={a.charityShare}
+                        withDecimals
+                        size="sm"
+                        label="Charity share"
+                        className="text-[#15966A]"
+                      />
+                    </td>
                   </tr>
                 );
               })}
@@ -465,15 +571,39 @@ export function CharityLedgerPage() {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <Card className="p-4">
           <div className="text-[12px] text-[#64748B]">Total 1% Allocations</div>
-          <div className="text-[22px] font-bold text-[#15966A] tabular-nums mt-1">{formatBdt(totalInflow, true)}</div>
+          <div className="mt-1.5">
+            <SensitiveAmount
+              amount={totalInflow}
+              withDecimals
+              size="lg"
+              label="Total charity allocations"
+              className="text-[20px] font-bold text-[#15966A]"
+            />
+          </div>
         </Card>
         <Card className="p-4">
           <div className="text-[12px] text-[#64748B]">Total Disbursed / Reversed</div>
-          <div className="text-[22px] font-bold text-[#D94848] tabular-nums mt-1">{formatBdt(totalOutflow, true)}</div>
+          <div className="mt-1.5">
+            <SensitiveAmount
+              amount={totalOutflow}
+              withDecimals
+              size="lg"
+              label="Total charity disbursed"
+              className="text-[20px] font-bold text-[#D94848]"
+            />
+          </div>
         </Card>
         <Card className="p-4">
           <div className="text-[12px] text-[#64748B]">Available Charity Balance</div>
-          <div className="text-[22px] font-bold text-[#243B64] tabular-nums mt-1">{formatBdt(balance, true)}</div>
+          <div className="mt-1.5">
+            <SensitiveAmount
+              amount={balance}
+              withDecimals
+              size="lg"
+              label="Available charity balance"
+              className="text-[20px] font-bold text-[#243B64]"
+            />
+          </div>
         </Card>
       </div>
 
@@ -509,11 +639,23 @@ export function CharityLedgerPage() {
                         entry.amount >= 0 ? 'text-[#15966A]' : 'text-[#D94848]'
                       }`}
                     >
-                      {entry.amount >= 0 ? '+' : '-'}
-                      {formatBdt(Math.abs(entry.amount), true)}
+                      <SensitiveAmount
+                        amount={Math.abs(entry.amount)}
+                        withDecimals
+                        prefix={entry.amount >= 0 ? '+' : '-'}
+                        size="sm"
+                        label="Charity entry amount"
+                        className={`font-semibold ${entry.amount >= 0 ? 'text-[#15966A]' : 'text-[#D94848]'}`}
+                      />
                     </td>
                     <td className="px-4 py-3 text-right tabular-nums font-bold text-[#243B64]">
-                      {formatBdt(entry.balanceAfter, true)}
+                      <SensitiveAmount
+                        amount={entry.balanceAfter}
+                        withDecimals
+                        size="sm"
+                        label="Charity running balance"
+                        className="font-bold text-[#243B64]"
+                      />
                     </td>
                     <td className="px-4 py-3 text-[#64748B]">{entry.recordedBy}</td>
                   </tr>

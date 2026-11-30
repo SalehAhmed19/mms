@@ -73,7 +73,46 @@
 }
 
 @media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+  html,
+  body {
+    background: #ffffff !important;
+    color: #172033 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  aside,
+  header,
+  nav,
   .no-print {
+    display: none !important;
+  }
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+  }
+  .print-break-avoid {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .print-sheet {
+    box-shadow: none !important;
+    border-color: #cbd5e1 !important;
+  }
+  .sensitive-amount-shell {
+    background: transparent !important;
+    border-color: transparent !important;
+    padding: 0 !important;
+  }
+  .sensitive-amount-value {
+    filter: none !important;
+    opacity: 1 !important;
+  }
+  .sensitive-amount-icon {
     display: none !important;
   }
 }

@@ -4,6 +4,7 @@ import type { UserRole } from '../../src/types/mms';
 export interface SignedSessionPayload {
   uid: string;
   role: UserRole;
+  studentId?: string;
   iat: number;
   exp: number;
   jti: string;

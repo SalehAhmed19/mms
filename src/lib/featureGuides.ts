@@ -118,6 +118,30 @@ export const FEATURE_GUIDES: Record<string, BilingualGuide> = {
       how: 'স্টুডেন্ট ও নতুন ব্যাচ নির্বাচন করে এনরোল বা ট্রান্সফার করুন — পুরনো পেমেন্ট রেকর্ড নিরাপদ থাকবে।',
     },
   },
+  'academic-report-generator': {
+    en: {
+      title: 'Academic Report Generator & Leaderboards',
+      what: 'Record Weekly, Monthly, and Model Test marks, generate printable student report cards, view Class-Wise Leaderboards, and crown Student of the Month & Student of the Year across all classes.',
+      how: 'Create an exam, click "Enter Marks" to grade students, then open Class Leaderboard or Overall Coaching Leaderboard.',
+    },
+    bn: {
+      title: 'একাডেমিক রিপোর্ট জেনারেটর ও লিডারবোর্ড',
+      what: 'সাপ্তাহিক, মাসিক ও মডেল টেস্টের মার্ক এন্ট্রি করুন, রিপোর্ট কার্ড প্রিন্ট করুন এবং ক্লাসভিত্তিক ও ওভারওল কোচিং লিডারবোর্ড (Student of the Month ও Year) দেখুন।',
+      how: 'নতুন পরীক্ষা তৈরি করে "Enter Marks"-এ মার্ক বসান — র‍্যাঙ্ক ও লিডারবোর্ড স্বয়ংক্রিয়ভাবে আপডেট হবে।',
+    },
+  },
+  'class-routine': {
+    en: {
+      title: 'Class Routine Builder',
+      what: 'Schedule weekly classes (Saturday–Friday) by batch, subject, teacher, and room with automatic time-overlap conflict detection and clean print/PDF export.',
+      how: 'Click "+ Add Class Slot" to schedule classes, filter by batch or teacher, edit anytime, and click "Print / PDF Routine".',
+    },
+    bn: {
+      title: 'ক্লাস রুটিন বিল্ডার',
+      what: 'ব্যাচ, বিষয়, শিক্ষক ও রুম অনুযায়ী সাপ্তাহিক ক্লাস রুটিন তৈরি, এডিট এবং প্রিন্ট করুন — সময় কনফ্লিক্ট হলে স্বয়ংক্রিয় সতর্কতা দেখায়।',
+      how: '"+ Add Class Slot" দিয়ে সময়সূচী যোগ করুন এবং "Print / PDF Routine" বাটনে ক্লিক করে রুটিন প্রিন্ট করুন।',
+    },
+  },
   'fee-management': {
     en: {
       title: 'Fee Management',
@@ -603,6 +627,8 @@ const ROUTE_TO_GUIDE_ID: Array<{ prefix: string; id: string }> = [
   { prefix: '/subjects', id: 'subjects' },
   { prefix: '/batches', id: 'batches' },
   { prefix: '/enrollments', id: 'enrollments' },
+  { prefix: '/academics/reports', id: 'academic-report-generator' },
+  { prefix: '/academics/routine', id: 'class-routine' },
   { prefix: '/fees', id: 'fee-management' },
   { prefix: '/payments', id: 'payments' },
   { prefix: '/obligations', id: 'obligations' },

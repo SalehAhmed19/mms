@@ -525,6 +525,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     'attendance.read',
     'reports.attendance',
   ],
+  STUDENT: ['student.portal'],
 };
 
 export function hasPermission(role: UserRole, permission: Permission): boolean {

@@ -155,6 +155,17 @@ function requirePermission(permission: Permission) {
   };
 }
 
+function requireStudent(req: Request, res: Response, next: NextFunction) {
+  const areq = req as AuthenticatedRequest;
+  if (!areq.user) {
+    return sendErr(areq, res, 401, 'AUTH_REQUIRED', 'Authentication required.');
+  }
+  if (areq.user.role !== 'STUDENT' || !areq.user.studentId) {
+    return sendErr(areq, res, 403, 'ACCESS_DENIED', 'This endpoint is restricted to authenticated students.');
+  }
+  next();
+}
+
 export function createApiRouter() {
   const router = express.Router();
 
@@ -227,6 +238,28 @@ export function createApiRouter() {
       });
       setSessionCookie(req, res, result.token);
       sendOk(areq, res, 'Signed in successfully', result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  const studentLoginSchema = z.object({
+    studentId: z.string().trim().min(3, 'Student ID is required').max(32),
+    password: z.string().min(1, 'Password is required').max(128),
+  });
+
+  router.post('/auth/student-login', async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = studentLoginSchema.parse(req.body);
+      const result = await authService.loginStudent({
+        studentId: parsed.studentId,
+        password: parsed.password,
+        ip: req.ip || 'unknown',
+        requestId: areq.requestId,
+      });
+      setSessionCookie(req, res, result.token);
+      sendOk(areq, res, 'Signed in to Student Portal successfully', result);
     } catch (err) {
       handleError(areq, res, err);
     }
@@ -318,14 +351,61 @@ export function createApiRouter() {
     waiverAmount: z.coerce.number().min(0).default(0),
     scholarshipInfo: z.string().optional(),
     remarks: z.string().optional(),
+    portalPassword: z.string().trim().min(6).max(64).optional().or(z.literal('')),
   });
 
   router.post('/students', requireAuth, requirePermission('students.write'), async (req, res) => {
     const areq = req as AuthenticatedRequest;
     try {
       const parsed = createStudentSchema.parse(req.body);
-      const created = await mmsService.createStudent(areq.user!, parsed, areq.requestId);
+      const created = await mmsService.createStudent(
+        areq.user!,
+        {
+          ...parsed,
+          portalPassword: parsed.portalPassword || undefined,
+        },
+        areq.requestId
+      );
       sendOk(areq, res, `Student ${created.student.studentId} registered successfully.`, created, 201);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.get('/students/:id/portal-account', requireAuth, requirePermission('students.read'), (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    const summary = authService.getStudentPortalAccountSummary(String(req.params.id));
+    sendOk(areq, res, 'Student portal account status retrieved', { account: summary });
+  });
+
+  router.post('/students/:id/portal-password', requireAuth, requirePermission('students.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z
+        .object({
+          password: z.string().trim().min(6, 'Password must be at least 6 characters').max(64).optional().or(z.literal('')),
+          autoGenerate: z.boolean().optional().default(false),
+          status: z.enum(['Active', 'Disabled']).optional(),
+        })
+        .parse(req.body || {});
+      const result = await authService.setStudentPortalPassword(
+        areq.user!,
+        String(req.params.id),
+        {
+          password: parsed.password || undefined,
+          autoGenerate: parsed.autoGenerate,
+          status: parsed.status,
+        },
+        areq.requestId
+      );
+      sendOk(
+        areq,
+        res,
+        result.issuedPassword
+          ? `Portal password updated for ${req.params.id}.`
+          : `Portal access status updated for ${req.params.id}.`,
+        result
+      );
     } catch (err) {
       handleError(areq, res, err);
     }
@@ -1373,6 +1453,251 @@ export function createApiRouter() {
     } catch (err) {
       handleError(areq, res, err);
     }
+  });
+
+  // ======================= ACADEMIC REPORT GENERATOR & EXAMS =======================
+  router.get('/academics/exams', requireAuth, requirePermission('academics.read'), (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    sendOk(areq, res, 'Academic exam reports data retrieved', mmsService.getAcademicReportsData(areq.user!));
+  });
+
+  const examSchema = z.object({
+    title: z.string().trim().min(2, 'Exam title is required').max(140),
+    examType: z.enum(['WEEKLY', 'MONTHLY', 'MODEL_TEST']),
+    className: z.string().trim().min(1, 'Class is required').max(60),
+    batchId: z.string().optional().or(z.literal('')),
+    subjectId: z.string().optional().or(z.literal('')),
+    examDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD date format'),
+    totalMarks: z.coerce.number().positive('Total marks must be positive').max(1000),
+    passMarks: z.coerce.number().min(0).max(1000).optional(),
+    remarks: z.string().max(400).optional(),
+  });
+
+  router.post('/academics/exams', requireAuth, requirePermission('academics.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = examSchema.parse(req.body);
+      const exam = await mmsService.createExam(
+        areq.user!,
+        {
+          ...parsed,
+          batchId: parsed.batchId || undefined,
+          subjectId: parsed.subjectId || undefined,
+        },
+        areq.requestId
+      );
+      sendOk(areq, res, `Exam "${exam.title}" created.`, { exam }, 201);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.patch('/academics/exams/:id', requireAuth, requirePermission('academics.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = examSchema.partial().parse(req.body);
+      const exam = await mmsService.updateExam(areq.user!, String(req.params.id), parsed, areq.requestId);
+      sendOk(areq, res, 'Exam updated.', { exam });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.delete('/academics/exams/:id', requireAuth, requirePermission('academics.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const result = await mmsService.deleteExam(areq.user!, String(req.params.id), areq.requestId);
+      sendOk(areq, res, 'Exam deleted.', result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.put('/academics/exams/:id/scores', requireAuth, requirePermission('academics.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z
+        .object({
+          entries: z
+            .array(
+              z.object({
+                studentId: z.string().min(1),
+                obtainedMarks: z.coerce.number().min(0).default(0),
+                absent: z.boolean().optional().default(false),
+                remarks: z.string().max(240).optional(),
+              })
+            )
+            .min(1)
+            .max(500),
+        })
+        .parse(req.body);
+      const result = await mmsService.saveExamScores(
+        areq.user!,
+        String(req.params.id),
+        parsed.entries,
+        areq.requestId
+      );
+      sendOk(areq, res, `Saved marks for ${parsed.entries.length} student(s).`, result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  // ======================= CLASS ROUTINE BUILDER =======================
+  router.get('/academics/routines', requireAuth, requirePermission('academics.read'), (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    sendOk(areq, res, 'Class routines retrieved', mmsService.getClassRoutines(areq.user!));
+  });
+
+  const routineSlotSchema = z.object({
+    batchId: z.string().min(1, 'Batch is required'),
+    className: z.string().trim().max(60).optional(),
+    subjectId: z.string().min(1, 'Subject is required'),
+    teacherId: z.string().optional().or(z.literal('')),
+    dayOfWeek: z.enum(['Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']),
+    startTime: z.string().regex(/^\d{2}:\d{2}$/, 'Use HH:MM 24-hour format'),
+    endTime: z.string().regex(/^\d{2}:\d{2}$/, 'Use HH:MM 24-hour format'),
+    room: z.string().max(60).optional(),
+    notes: z.string().max(240).optional(),
+  });
+
+  router.post('/academics/routines', requireAuth, requirePermission('academics.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = routineSlotSchema.parse(req.body);
+      const result = await mmsService.createRoutineSlot(
+        areq.user!,
+        { ...parsed, teacherId: parsed.teacherId || undefined },
+        areq.requestId
+      );
+      sendOk(areq, res, 'Class routine slot added.', result, 201);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.patch('/academics/routines/:id', requireAuth, requirePermission('academics.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = routineSlotSchema.partial().parse(req.body);
+      const result = await mmsService.updateRoutineSlot(
+        areq.user!,
+        String(req.params.id),
+        parsed,
+        areq.requestId
+      );
+      sendOk(areq, res, 'Class routine slot updated.', result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.delete('/academics/routines/:id', requireAuth, requirePermission('academics.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const result = await mmsService.deleteRoutineSlot(areq.user!, String(req.params.id), areq.requestId);
+      sendOk(areq, res, 'Class routine slot deleted.', result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  // ======================= ADMIN REVIEW OF STUDENT PAYMENT REQUESTS =======================
+  router.patch(
+    '/finance/student-payment-requests/:id',
+    requireAuth,
+    requirePermission('payments.collect'),
+    async (req, res) => {
+      const areq = req as AuthenticatedRequest;
+      try {
+        const parsed = z
+          .object({
+            decision: z.enum(['APPROVE', 'REJECT']),
+            reviewNote: z.string().max(300).optional(),
+          })
+          .parse(req.body);
+        const updated = await mmsService.reviewStudentPaymentRequest(
+          areq.user!,
+          String(req.params.id),
+          parsed,
+          areq.requestId
+        );
+        sendOk(
+          areq,
+          res,
+          parsed.decision === 'APPROVE'
+            ? `Payment request approved and official receipt ${updated.paymentId} issued.`
+            : 'Payment request rejected.',
+          { request: updated }
+        );
+      } catch (err) {
+        handleError(areq, res, err);
+      }
+    }
+  );
+
+  // ======================= STUDENT PORTAL (STRICTLY SELF-SCOPED) =======================
+  router.get('/student-portal/me', requireAuth, requireStudent, (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const payload = mmsService.getStudentPortalDashboard(areq.user!);
+      sendOk(areq, res, 'Student portal data retrieved', payload);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/student-portal/payments', requireAuth, requireStudent, async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z
+        .object({
+          obligationId: z.string().min(1),
+          amount: z.coerce.number().positive(),
+          paymentMethod: z.enum(['Mobile Financial Services', 'Bank Transfer', 'Cash', 'Other']),
+          providerName: z.string().max(40).optional(),
+          senderAccount: z.string().max(40).optional(),
+          transactionId: z.string().trim().min(4, 'Transaction ID must be at least 4 characters').max(80),
+          note: z.string().max(240).optional(),
+        })
+        .parse(req.body);
+      const record = await mmsService.submitStudentPaymentRequest(areq.user!, parsed, areq.requestId);
+      sendOk(
+        areq,
+        res,
+        `Payment submission ${record.requestId} sent for verification.`,
+        { request: record },
+        201
+      );
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/student-portal/change-password', requireAuth, requireStudent, async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z
+        .object({
+          currentPassword: z.string().min(1, 'Current password is required'),
+          newPassword: z.string().trim().min(6, 'New password must be at least 6 characters').max(64),
+        })
+        .parse(req.body);
+      const result = await authService.changeOwnStudentPassword(
+        areq.user!,
+        parsed.currentPassword,
+        parsed.newPassword,
+        areq.requestId
+      );
+      sendOk(areq, res, 'Password updated successfully.', result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.use((req, res) => {
+    const areq = req as AuthenticatedRequest;
+    sendErr(areq, res, 404, 'RECORD_NOT_FOUND', `API endpoint not found: ${req.method} ${req.originalUrl}`);
   });
 
   return router;

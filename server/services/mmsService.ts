@@ -9,11 +9,16 @@ import type {
   AuditLog,
   Batch,
   CharityLedgerEntry,
+  ClassRoutineSlot,
   Course,
   DashboardSummary,
+  DayOfWeek,
   DiscountRecord,
   Enrollment,
   EnrollmentMode,
+  ExamRecord,
+  ExamScore,
+  ExamType,
   FeeObligation,
   FeeStructure,
   FineExemption,
@@ -28,6 +33,7 @@ import type {
   StaffMember,
   StaffStatus,
   Student,
+  StudentPaymentRequest,
   StudentStatus,
   Subject,
   SystemSettings,
@@ -81,6 +87,22 @@ import {
   type AppsScriptPingData,
   type AppsScriptSnapshotData,
 } from './googleAppsScriptClient';
+import {
+  buildStudentReportCard,
+  computeClassLeaderboard,
+  computeStudentOfTheMonth,
+  computeStudentOfTheYear,
+} from '../../src/lib/academicReports';
+import {
+  detectRoutineConflicts,
+  sortRoutineSlots,
+  validateRoutineTimeRange,
+} from '../../src/lib/classRoutine';
+import {
+  authService,
+  generateReadableTempPassword,
+  hashPassword,
+} from './authService';
 import {
   isServerlessRuntime,
   mmsRepository,
@@ -458,13 +480,16 @@ export const mmsService = {
       applications: db.paymentApplications.filter((a) => a.studentId === studentId),
       attendance: db.attendanceSessions.filter((a) => a.personId === studentId),
       qrToken: db.qrTokens.find((q) => q.personId === studentId && q.status === 'Active') ?? null,
+      portalAccount: authService.getStudentPortalAccountSummary(studentId),
       auditLogs: db.auditLogs.filter((l) => l.affectedRecordId === studentId).slice(0, 20),
     };
   },
 
   async createStudent(
     actor: PublicUser,
-    input: Omit<Student, 'internalId' | 'studentId' | 'qrTokenId' | 'createdAt' | 'updatedAt'>,
+    input: Omit<Student, 'internalId' | 'studentId' | 'qrTokenId' | 'createdAt' | 'updatedAt'> & {
+      portalPassword?: string;
+    },
     requestId: string
   ) {
     return mmsRepository.withWriteLock((db) => {
@@ -477,8 +502,9 @@ export const mmsService = {
       const qr = generateOpaqueQrToken(studentId, 'STUDENT', actor.userId);
       db.qrTokens.push(qr);
 
+      const { portalPassword, ...studentFields } = input;
       const student: Student = {
-        ...input,
+        ...studentFields,
         internalId: crypto.randomUUID(),
         studentId,
         qrTokenId: qr.qrTokenId,
@@ -486,6 +512,23 @@ export const mmsService = {
         updatedAt: nowIso,
       };
       db.students.unshift(student);
+
+      // Automatically provision a Student Portal Account with salted scrypt password
+      const trimmedPortalPwd = portalPassword?.trim();
+      const issuedPortalPassword =
+        trimmedPortalPwd && trimmedPortalPwd.length >= 6
+          ? trimmedPortalPwd
+          : generateReadableTempPassword();
+      const { hash, salt } = hashPassword(issuedPortalPassword);
+      db.studentAccounts.push({
+        studentId,
+        passwordHash: hash,
+        passwordSalt: salt,
+        status: 'Active',
+        mustChangePassword: true,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
 
       // Record batch enrollments
       student.batchIds.forEach((batchId) => {
@@ -503,9 +546,10 @@ export const mmsService = {
         fullName: student.fullName,
         currentClass: student.currentClass,
         batchIds: student.batchIds,
+        portalAccountCreated: true,
       });
 
-      return { student, qrToken: qr };
+      return { student, qrToken: qr, issuedPortalPassword };
     });
   },
 
@@ -1576,6 +1620,7 @@ export const mmsService = {
         category: sub.category,
         defaultSubjectFee: sub.defaultSubjectFee,
       })),
+      studentPaymentRequests: db.studentPaymentRequests,
     };
   },
 
@@ -3356,6 +3401,762 @@ export const mmsService = {
         count: orderedIds.length,
       });
       return { entity, count: orderedIds.length };
+    });
+  },
+
+  // ======================= ACADEMIC REPORT GENERATOR & EXAMS =======================
+  getAcademicReportsData(actor: PublicUser) {
+    const db = mmsRepository.load();
+    const allowPrivate = canAccessPrivateBatch(actor.role);
+    const visibleBatches = db.batches.filter((b) => allowPrivate || b.visibility !== 'PRIVATE');
+    const visibleBatchIds = new Set(visibleBatches.map((b) => b.batchId));
+    const exams = db.exams
+      .filter((e) => !e.batchId || visibleBatchIds.has(e.batchId))
+      .sort((a, b) => b.examDate.localeCompare(a.examDate));
+    const visibleExamIds = new Set(exams.map((e) => e.examId));
+
+    return {
+      exams,
+      examScores: db.examScores.filter((sc) => visibleExamIds.has(sc.examId)),
+      students: db.students.map((s) => ({
+        studentId: s.studentId,
+        fullName: s.fullName,
+        currentClass: s.currentClass,
+        academicGroup: s.academicGroup,
+        institution: s.institution,
+        status: s.status,
+        batchIds: allowPrivate
+          ? s.batchIds
+          : s.batchIds.filter((bid) => visibleBatchIds.has(bid)),
+        subjectIds: s.subjectIds,
+      })),
+      batches: visibleBatches.map((b) => ({
+        batchId: b.batchId,
+        name: b.name,
+        className: b.className,
+        subjectIds: b.subjectIds,
+      })),
+      subjects: db.subjects.map((sub) => ({
+        subjectId: sub.subjectId,
+        code: sub.code,
+        name: sub.name,
+        className: sub.className,
+      })),
+      attendanceSessions: db.attendanceSessions
+        .filter((a) => a.personType === 'STUDENT')
+        .map((a) => ({
+          personId: a.personId,
+          personType: a.personType,
+          date: a.date,
+          status: a.status,
+        })),
+      institution: {
+        nameEn: db.systemSettings.institutionNameEn,
+        nameBn: db.systemSettings.institutionNameBn,
+      },
+    };
+  },
+
+  async createExam(
+    actor: PublicUser,
+    input: {
+      title: string;
+      examType: ExamType;
+      className: string;
+      batchId?: string;
+      subjectId?: string;
+      examDate: string;
+      totalMarks: number;
+      passMarks?: number;
+      remarks?: string;
+    },
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      const maxNum = db.exams.reduce((m, e) => {
+        const n = Number(e.examId.replace(/\D/g, ''));
+        return Number.isFinite(n) ? Math.max(m, n) : m;
+      }, 0);
+      const totalMarks = Math.max(1, Number(input.totalMarks));
+      const passMarks =
+        input.passMarks !== undefined
+          ? Math.max(0, Math.min(totalMarks, Number(input.passMarks)))
+          : Math.ceil(totalMarks * 0.33);
+      const nowIso = new Date().toISOString();
+      const exam: ExamRecord = {
+        examId: `EXM-${String(maxNum + 1).padStart(3, '0')}`,
+        title: input.title.trim(),
+        examType: input.examType,
+        className: input.className.trim(),
+        batchId: input.batchId || undefined,
+        subjectId: input.subjectId || undefined,
+        examDate: input.examDate,
+        totalMarks,
+        passMarks,
+        remarks: input.remarks?.trim() || undefined,
+        createdBy: actor.userId,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      db.exams.unshift(exam);
+      addAudit(db, actor, 'EXAM_CREATED', 'ExamRecord', exam.examId, requestId, undefined, exam);
+      return exam;
+    });
+  },
+
+  async updateExam(
+    actor: PublicUser,
+    examId: string,
+    patch: Partial<{
+      title: string;
+      examType: ExamType;
+      className: string;
+      batchId?: string;
+      subjectId?: string;
+      examDate: string;
+      totalMarks: number;
+      passMarks: number;
+      remarks?: string;
+    }>,
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      const target = db.exams.find((e) => e.examId === examId);
+      if (!target) throw appError('Exam record not found.', 'RECORD_NOT_FOUND', 404);
+      const prev = { ...target };
+      if (patch.title !== undefined) target.title = patch.title.trim();
+      if (patch.examType !== undefined) target.examType = patch.examType;
+      if (patch.className !== undefined) target.className = patch.className.trim();
+      if (patch.batchId !== undefined) target.batchId = patch.batchId || undefined;
+      if (patch.subjectId !== undefined) target.subjectId = patch.subjectId || undefined;
+      if (patch.examDate !== undefined) target.examDate = patch.examDate;
+      if (patch.totalMarks !== undefined) target.totalMarks = Math.max(1, Number(patch.totalMarks));
+      if (patch.passMarks !== undefined) {
+        target.passMarks = Math.max(0, Math.min(target.totalMarks, Number(patch.passMarks)));
+      }
+      if (patch.remarks !== undefined) target.remarks = patch.remarks.trim() || undefined;
+      target.updatedAt = new Date().toISOString();
+      addAudit(db, actor, 'EXAM_UPDATED', 'ExamRecord', examId, requestId, prev, target);
+      return target;
+    });
+  },
+
+  async deleteExam(actor: PublicUser, examId: string, requestId: string) {
+    return mmsRepository.withWriteLock((db) => {
+      const idx = db.exams.findIndex((e) => e.examId === examId);
+      if (idx === -1) throw appError('Exam record not found.', 'RECORD_NOT_FOUND', 404);
+      const [removed] = db.exams.splice(idx, 1);
+      const beforeScores = db.examScores.length;
+      db.examScores = db.examScores.filter((sc) => sc.examId !== examId);
+      addAudit(db, actor, 'EXAM_DELETED', 'ExamRecord', examId, requestId, removed, {
+        removedScores: beforeScores - db.examScores.length,
+      });
+      return { deletedExamId: examId, removedScores: beforeScores - db.examScores.length };
+    });
+  },
+
+  async saveExamScores(
+    actor: PublicUser,
+    examId: string,
+    entries: Array<{
+      studentId: string;
+      obtainedMarks: number;
+      absent?: boolean;
+      remarks?: string;
+    }>,
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      const exam = db.exams.find((e) => e.examId === examId);
+      if (!exam) throw appError('Exam record not found.', 'RECORD_NOT_FOUND', 404);
+
+      const validStudentIds = new Set(db.students.map((s) => s.studentId));
+      const nowIso = new Date().toISOString();
+      let maxNum = db.examScores.reduce((m, sc) => {
+        const n = Number(sc.scoreId.replace(/\D/g, ''));
+        return Number.isFinite(n) ? Math.max(m, n) : m;
+      }, 0);
+
+      const saved: ExamScore[] = [];
+      for (const entry of entries) {
+        if (!validStudentIds.has(entry.studentId)) {
+          throw appError(`Unknown student ID: ${entry.studentId}`, 'VALIDATION_ERROR', 400);
+        }
+        const absent = Boolean(entry.absent);
+        const marks = absent ? 0 : Number(entry.obtainedMarks);
+        if (!absent && (!Number.isFinite(marks) || marks < 0 || marks > exam.totalMarks)) {
+          throw appError(
+            `Marks for ${entry.studentId} must be between 0 and ${exam.totalMarks}.`,
+            'VALIDATION_ERROR',
+            400
+          );
+        }
+
+        const existing = db.examScores.find(
+          (sc) => sc.examId === examId && sc.studentId === entry.studentId
+        );
+        if (existing) {
+          existing.obtainedMarks = marks;
+          existing.absent = absent;
+          existing.remarks = entry.remarks?.trim() || undefined;
+          existing.recordedBy = actor.fullName;
+          existing.recordedAt = nowIso;
+          saved.push(existing);
+        } else {
+          maxNum += 1;
+          const score: ExamScore = {
+            scoreId: `SCR-${String(maxNum).padStart(3, '0')}`,
+            examId,
+            studentId: entry.studentId,
+            obtainedMarks: marks,
+            absent,
+            remarks: entry.remarks?.trim() || undefined,
+            recordedBy: actor.fullName,
+            recordedAt: nowIso,
+          };
+          db.examScores.push(score);
+          saved.push(score);
+        }
+      }
+
+      exam.updatedAt = nowIso;
+      addAudit(db, actor, 'EXAM_SCORES_SAVED', 'ExamRecord', examId, requestId, undefined, {
+        examTitle: exam.title,
+        studentCount: saved.length,
+      });
+
+      return { exam, scores: db.examScores.filter((sc) => sc.examId === examId) };
+    });
+  },
+
+  // ======================= CLASS ROUTINE BUILDER =======================
+  getClassRoutines(actor: PublicUser) {
+    const db = mmsRepository.load();
+    const allowPrivate = canAccessPrivateBatch(actor.role);
+    const visibleBatches = db.batches.filter((b) => allowPrivate || b.visibility !== 'PRIVATE');
+    const visibleBatchIds = new Set(visibleBatches.map((b) => b.batchId));
+    const routines = sortRoutineSlots(
+      db.classRoutines.filter((slot) => visibleBatchIds.has(slot.batchId))
+    );
+    return {
+      routines,
+      batches: visibleBatches.map((b) => ({
+        batchId: b.batchId,
+        name: b.name,
+        className: b.className,
+        schedule: b.schedule,
+        subjectIds: b.subjectIds,
+        subjectConfigs: b.subjectConfigs,
+        teacherIds: b.teacherIds,
+      })),
+      subjects: db.subjects.map((s) => ({
+        subjectId: s.subjectId,
+        code: s.code,
+        name: s.name,
+        className: s.className,
+      })),
+      teachers: db.teachers.map((t) => ({
+        teacherId: t.teacherId,
+        fullName: t.fullName,
+        specialization: t.specialization,
+      })),
+      institution: {
+        nameEn: db.systemSettings.institutionNameEn,
+        nameBn: db.systemSettings.institutionNameBn,
+      },
+    };
+  },
+
+  async createRoutineSlot(
+    actor: PublicUser,
+    input: {
+      batchId: string;
+      className?: string;
+      subjectId: string;
+      teacherId?: string;
+      dayOfWeek: DayOfWeek;
+      startTime: string;
+      endTime: string;
+      room?: string;
+      notes?: string;
+    },
+    requestId: string
+  ) {
+    const rangeCheck = validateRoutineTimeRange(input.startTime, input.endTime);
+    if (!rangeCheck.valid) {
+      throw appError(rangeCheck.error || 'Invalid class time range.', 'VALIDATION_ERROR', 400);
+    }
+    return mmsRepository.withWriteLock((db) => {
+      const batch = db.batches.find((b) => b.batchId === input.batchId);
+      if (!batch) throw appError('Selected batch not found.', 'RECORD_NOT_FOUND', 404);
+      if (batch.visibility === 'PRIVATE' && !canAccessPrivateBatch(actor.role)) {
+        throw appError('Access denied for private batch.', 'ACCESS_DENIED', 403);
+      }
+      const subject = db.subjects.find((s) => s.subjectId === input.subjectId);
+      if (!subject) throw appError('Selected subject not found.', 'RECORD_NOT_FOUND', 404);
+
+      const maxNum = db.classRoutines.reduce((m, r) => {
+        const n = Number(r.slotId.replace(/\D/g, ''));
+        return Number.isFinite(n) ? Math.max(m, n) : m;
+      }, 0);
+      const nowIso = new Date().toISOString();
+      const slot: ClassRoutineSlot = {
+        slotId: `RTN-${String(maxNum + 1).padStart(3, '0')}`,
+        batchId: batch.batchId,
+        className: (input.className || batch.className).trim(),
+        subjectId: subject.subjectId,
+        teacherId: input.teacherId?.trim() || undefined,
+        dayOfWeek: input.dayOfWeek,
+        startTime: input.startTime.trim(),
+        endTime: input.endTime.trim(),
+        room: input.room?.trim() || undefined,
+        notes: input.notes?.trim() || undefined,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      const conflicts = detectRoutineConflicts(slot, db.classRoutines);
+      db.classRoutines.push(slot);
+      addAudit(db, actor, 'CLASS_ROUTINE_CREATED', 'ClassRoutineSlot', slot.slotId, requestId, undefined, slot);
+      return { slot, conflicts };
+    });
+  },
+
+  async updateRoutineSlot(
+    actor: PublicUser,
+    slotId: string,
+    patch: Partial<{
+      batchId: string;
+      className: string;
+      subjectId: string;
+      teacherId?: string;
+      dayOfWeek: DayOfWeek;
+      startTime: string;
+      endTime: string;
+      room?: string;
+      notes?: string;
+    }>,
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      const target = db.classRoutines.find((r) => r.slotId === slotId);
+      if (!target) throw appError('Routine slot not found.', 'RECORD_NOT_FOUND', 404);
+      const nextStart = patch.startTime !== undefined ? patch.startTime.trim() : target.startTime;
+      const nextEnd = patch.endTime !== undefined ? patch.endTime.trim() : target.endTime;
+      const rangeCheck = validateRoutineTimeRange(nextStart, nextEnd);
+      if (!rangeCheck.valid) {
+        throw appError(rangeCheck.error || 'Invalid class time range.', 'VALIDATION_ERROR', 400);
+      }
+
+      const prev = { ...target };
+      if (patch.batchId !== undefined) {
+        const batch = db.batches.find((b) => b.batchId === patch.batchId);
+        if (!batch) throw appError('Selected batch not found.', 'RECORD_NOT_FOUND', 404);
+        target.batchId = batch.batchId;
+        if (!patch.className) target.className = batch.className;
+      }
+      if (patch.className !== undefined) target.className = patch.className.trim();
+      if (patch.subjectId !== undefined) target.subjectId = patch.subjectId;
+      if (patch.teacherId !== undefined) target.teacherId = patch.teacherId.trim() || undefined;
+      if (patch.dayOfWeek !== undefined) target.dayOfWeek = patch.dayOfWeek;
+      target.startTime = nextStart;
+      target.endTime = nextEnd;
+      if (patch.room !== undefined) target.room = patch.room.trim() || undefined;
+      if (patch.notes !== undefined) target.notes = patch.notes.trim() || undefined;
+      target.updatedAt = new Date().toISOString();
+
+      const conflicts = detectRoutineConflicts(target, db.classRoutines);
+      addAudit(db, actor, 'CLASS_ROUTINE_UPDATED', 'ClassRoutineSlot', slotId, requestId, prev, target);
+      return { slot: target, conflicts };
+    });
+  },
+
+  async deleteRoutineSlot(actor: PublicUser, slotId: string, requestId: string) {
+    return mmsRepository.withWriteLock((db) => {
+      const idx = db.classRoutines.findIndex((r) => r.slotId === slotId);
+      if (idx === -1) throw appError('Routine slot not found.', 'RECORD_NOT_FOUND', 404);
+      const [removed] = db.classRoutines.splice(idx, 1);
+      addAudit(db, actor, 'CLASS_ROUTINE_DELETED', 'ClassRoutineSlot', slotId, requestId, removed);
+      return { deletedSlotId: slotId };
+    });
+  },
+
+  // ======================= STUDENT PORTAL (STRICTLY SELF-SCOPED) =======================
+  getStudentPortalDashboard(studentUser: PublicUser) {
+    if (studentUser.role !== 'STUDENT' || !studentUser.studentId) {
+      throw appError('Student portal access required.', 'ACCESS_DENIED', 403);
+    }
+    const db = mmsRepository.load();
+    const studentId = studentUser.studentId;
+    const student = db.students.find((s) => s.studentId === studentId);
+    if (!student) throw appError('Student profile not found.', 'RECORD_NOT_FOUND', 404);
+
+    const todayDhaka = getDhakaDateString();
+    const [yStr, mStr] = todayDhaka.split('-');
+    const currentYear = Number(yStr);
+    const currentMonth = Number(mStr);
+
+    const enrolledBatches = db.batches.filter((b) => student.batchIds.includes(b.batchId));
+    const enrolledCourseIds = new Set<string>([
+      ...student.courseIds,
+      ...enrolledBatches.map((b) => b.courseId).filter(Boolean),
+    ]);
+    const enrolledCourses = db.courses
+      .filter((c) => enrolledCourseIds.has(c.courseId))
+      .map((c) => ({
+        courseId: c.courseId,
+        name: c.name,
+        category: c.category,
+        academicLevel: c.academicLevel,
+        defaultFee: c.defaultFee,
+        description: c.description,
+      }));
+
+    const subjectMap = new Map(db.subjects.map((s) => [s.subjectId, s]));
+    const teacherNameMap = new Map(db.teachers.map((t) => [t.teacherId, t.fullName]));
+
+    const enrolledSubjects = student.subjectIds
+      .map((sid) => subjectMap.get(sid))
+      .filter((s): s is Subject => Boolean(s))
+      .map((s) => ({
+        subjectId: s.subjectId,
+        code: s.code,
+        name: s.name,
+        className: s.className,
+        defaultSubjectFee: s.defaultSubjectFee,
+      }));
+
+    // Enrich batches with subject-wise vs package fee comparison (no private teacher financial info!)
+    const batches = enrolledBatches.map((b) => {
+      const normalizedConfigs = normalizeBatchSubjectConfigs(b.subjectConfigs, b.subjectIds);
+      const subjectWiseTotal = normalizedConfigs.reduce((sum, cfg) => {
+        const sub = subjectMap.get(cfg.subjectId);
+        return sum + (cfg.monthlyFee ?? sub?.defaultSubjectFee ?? 0);
+      }, 0);
+      const packageSavings = Math.max(0, subjectWiseTotal - b.monthlyFee);
+      const packageDiscountPct =
+        subjectWiseTotal > 0 && packageSavings > 0
+          ? Math.round((packageSavings / subjectWiseTotal) * 100)
+          : 0;
+
+      return {
+        batchId: b.batchId,
+        name: b.name,
+        category: b.category,
+        className: b.className,
+        schedule: b.schedule,
+        monthlyFee: b.monthlyFee,
+        subjectWiseTotal,
+        packageSavings,
+        packageDiscountPct,
+        subjects: normalizedConfigs.map((cfg) => {
+          const sub = subjectMap.get(cfg.subjectId);
+          const fallbackAssignment = !cfg.teacherId
+            ? db.teacherAssignments.find(
+                (ta) => ta.status === 'Active' && ta.batchId === b.batchId && ta.subjectId === cfg.subjectId
+              )
+            : undefined;
+          const resolvedTeacherId = cfg.teacherId || fallbackAssignment?.teacherId;
+          return {
+            subjectId: cfg.subjectId,
+            code: sub?.code || cfg.subjectId,
+            name: sub?.name || cfg.subjectId,
+            teacherName: resolvedTeacherId
+              ? teacherNameMap.get(resolvedTeacherId) || 'Assigned Faculty'
+              : 'Faculty',
+            monthlyFee: cfg.monthlyFee ?? sub?.defaultSubjectFee ?? 0,
+          };
+        }),
+      };
+    });
+
+    const personalRoutines = sortRoutineSlots(
+      db.classRoutines.filter((r) => student.batchIds.includes(r.batchId))
+    ).map((r) => {
+      const batch = enrolledBatches.find((b) => b.batchId === r.batchId);
+      const sub = subjectMap.get(r.subjectId);
+      return {
+        ...r,
+        batchName: batch?.name || r.batchId,
+        subjectName: sub ? `${sub.name} (${sub.code})` : r.subjectId,
+        teacherName: r.teacherId ? teacherNameMap.get(r.teacherId) || 'Faculty' : 'Faculty',
+      };
+    });
+
+    const obligations = db.feeObligations
+      .filter((o) => o.studentId === studentId)
+      .sort((a, b) =>
+        `${b.billingYear}-${String(b.billingMonth).padStart(2, '0')}`.localeCompare(
+          `${a.billingYear}-${String(a.billingMonth).padStart(2, '0')}`
+        )
+      );
+    const payments = db.payments
+      .filter((p) => p.studentId === studentId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const paymentRequests = db.studentPaymentRequests
+      .filter((r) => r.studentId === studentId)
+      .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt));
+    const fines = db.lateFines.filter((f) => f.studentId === studentId);
+    const discounts = db.discounts.filter((d) => d.studentId === studentId);
+    const attendance = db.attendanceSessions
+      .filter((a) => a.personType === 'STUDENT' && a.personId === studentId)
+      .sort((a, b) => b.date.localeCompare(a.date));
+    const qrToken = db.qrTokens.find((q) => q.personId === studentId && q.status === 'Active') ?? null;
+
+    // Minimal public student directory for leaderboard computation (ZERO PII!)
+    const publicStudentsForRanks = db.students.map((s) => ({
+      studentId: s.studentId,
+      fullName: s.fullName,
+      currentClass: s.currentClass,
+      status: s.status,
+    }));
+
+    const reportCard = buildStudentReportCard({
+      student,
+      exams: db.exams,
+      scores: db.examScores,
+      subjects: db.subjects,
+      attendanceSessions: db.attendanceSessions,
+      allStudents: publicStudentsForRanks,
+    });
+
+    const classLeaderboard = computeClassLeaderboard({
+      exams: db.exams,
+      scores: db.examScores,
+      students: publicStudentsForRanks,
+      className: student.currentClass,
+    });
+
+    const studentOfTheMonth = computeStudentOfTheMonth(
+      db.exams,
+      db.examScores,
+      publicStudentsForRanks,
+      currentYear,
+      currentMonth
+    );
+
+    const studentOfTheYear = computeStudentOfTheYear(
+      db.exams,
+      db.examScores,
+      publicStudentsForRanks,
+      currentYear
+    );
+
+    const primaryBatch = enrolledBatches[0];
+    const grossResolution = resolveStudentMonthlyGrossFee({
+      monthlyFeeOverride: student.monthlyFeeOverride,
+      enrollmentMode: student.enrollmentMode,
+      studentSubjectIds: student.subjectIds,
+      batch: primaryBatch,
+      subjects: db.subjects,
+      teacherAssignments: db.teacherAssignments,
+    });
+    const feeBreakdown = calculateNetMonthlyFee({
+      originalFee: grossResolution.grossFee,
+      discountType: student.discountType,
+      discountValue: student.discountValue,
+      waiverAmount: student.waiverAmount,
+    });
+
+    return {
+      student: {
+        studentId: student.studentId,
+        fullName: student.fullName,
+        dateOfBirth: student.dateOfBirth,
+        gender: student.gender,
+        bloodGroup: student.bloodGroup,
+        presentAddress: student.presentAddress,
+        institution: student.institution,
+        academicLevel: student.academicLevel,
+        currentClass: student.currentClass,
+        sessionId: student.sessionId,
+        academicGroup: student.academicGroup,
+        guardianName: student.guardianName,
+        guardianRelationship: student.guardianRelationship,
+        guardianPhone: student.guardianPhone,
+        admissionDate: student.admissionDate,
+        status: student.status,
+        enrollmentMode: student.enrollmentMode ?? 'COMPLETE_BATCH',
+        discountType: student.discountType ?? 'NONE',
+        discountValue: student.discountValue ?? 0,
+        waiverAmount: student.waiverAmount ?? 0,
+        scholarshipInfo: student.scholarshipInfo,
+      },
+      feeSummary: {
+        grossMonthlyFee: grossResolution.grossFee,
+        discountAmount: feeBreakdown.discountAmount,
+        waiverAmount: feeBreakdown.waiverAmount,
+        netMonthlyFee: feeBreakdown.netPrincipal,
+        totalOutstandingPrincipal: obligations.reduce((s, o) => s + o.outstandingPrincipal, 0),
+        totalOutstandingFine: obligations.reduce((s, o) => s + Math.max(0, o.finalFine - o.paidFine), 0),
+        totalOutstanding: obligations.reduce((s, o) => s + o.totalOutstanding, 0),
+        totalPaidLifetime: payments
+          .filter((p) => p.status === 'Completed')
+          .reduce((s, p) => s + p.totalAmount, 0),
+      },
+      qrToken: qrToken
+        ? { tokenValue: qrToken.tokenValue, issuedAt: qrToken.issuedAt, status: qrToken.status }
+        : null,
+      courses: enrolledCourses,
+      batches,
+      subjects: enrolledSubjects,
+      discounts,
+      obligations,
+      payments,
+      paymentRequests,
+      fines,
+      attendance,
+      routines: personalRoutines,
+      reportCard,
+      classLeaderboard,
+      studentOfTheMonth,
+      studentOfTheYear,
+      institution: {
+        nameEn: db.systemSettings.institutionNameEn,
+        nameBn: db.systemSettings.institutionNameBn,
+        dailyLateFineBdt: db.systemSettings.dailyLateFineBdt,
+        paymentWindowStartDay: db.systemSettings.paymentWindowStartDay,
+        paymentWindowEndDay: db.systemSettings.paymentWindowEndDay,
+      },
+    };
+  },
+
+  async submitStudentPaymentRequest(
+    studentUser: PublicUser,
+    input: {
+      obligationId: string;
+      amount: number;
+      paymentMethod: PaymentMethod;
+      providerName?: string;
+      senderAccount?: string;
+      transactionId: string;
+      note?: string;
+    },
+    requestId: string
+  ) {
+    if (studentUser.role !== 'STUDENT' || !studentUser.studentId) {
+      throw appError('Student authentication required.', 'ACCESS_DENIED', 403);
+    }
+    const studentId = studentUser.studentId;
+    return mmsRepository.withWriteLock((db) => {
+      const obl = db.feeObligations.find((o) => o.obligationId === input.obligationId);
+      if (!obl) throw appError('Fee obligation not found.', 'RECORD_NOT_FOUND', 404);
+      if (obl.studentId !== studentId) {
+        throw appError('You can only submit payments for your own fee obligations.', 'ACCESS_DENIED', 403);
+      }
+
+      const amount = Math.round(Number(input.amount));
+      if (!Number.isFinite(amount) || amount <= 0) {
+        throw appError('Payment amount must be greater than zero.', 'VALIDATION_ERROR', 400);
+      }
+      if (amount > obl.totalOutstanding) {
+        throw appError(
+          `Submitted amount (৳${amount}) exceeds total outstanding balance (৳${obl.totalOutstanding}).`,
+          'VALIDATION_ERROR',
+          400
+        );
+      }
+
+      const trxId = input.transactionId.trim();
+      if (trxId.length < 4) {
+        throw appError('Please enter a valid Transaction / Reference ID.', 'VALIDATION_ERROR', 400);
+      }
+
+      const principalPortion = Math.min(amount, obl.outstandingPrincipal);
+      const remainingFine = Math.max(0, obl.finalFine - obl.paidFine);
+      const finePortion = Math.min(Math.max(0, amount - principalPortion), remainingFine);
+
+      const maxNum = db.studentPaymentRequests.reduce((m, r) => {
+        const n = Number(r.requestId.replace(/\D/g, ''));
+        return Number.isFinite(n) ? Math.max(m, n) : m;
+      }, 0);
+      const nowIso = new Date().toISOString();
+      const record: StudentPaymentRequest = {
+        requestId: `SPR-${String(maxNum + 1).padStart(3, '0')}`,
+        studentId,
+        obligationId: obl.obligationId,
+        billingMonth: obl.billingMonth,
+        billingYear: obl.billingYear,
+        amount: principalPortion + finePortion,
+        principalPortion,
+        finePortion,
+        paymentMethod: input.paymentMethod,
+        providerName: input.providerName?.trim() || undefined,
+        senderAccount: input.senderAccount?.trim() || undefined,
+        transactionId: trxId,
+        note: input.note?.trim() || undefined,
+        status: 'Pending',
+        submittedAt: nowIso,
+      };
+      db.studentPaymentRequests.unshift(record);
+      addAudit(
+        db,
+        studentUser,
+        'STUDENT_PAYMENT_REQUEST_SUBMITTED',
+        'StudentPaymentRequest',
+        record.requestId,
+        requestId,
+        undefined,
+        record
+      );
+      return record;
+    });
+  },
+
+  async reviewStudentPaymentRequest(
+    actor: PublicUser,
+    paymentRequestId: string,
+    input: { decision: 'APPROVE' | 'REJECT'; reviewNote?: string },
+    requestId: string
+  ) {
+    const dbSnapshot = mmsRepository.load();
+    const existing = dbSnapshot.studentPaymentRequests.find((r) => r.requestId === paymentRequestId);
+    if (!existing) throw appError('Student payment request not found.', 'RECORD_NOT_FOUND', 404);
+    if (existing.status !== 'Pending') {
+      throw appError(`Payment request ${paymentRequestId} has already been ${existing.status}.`, 'CONFLICT_ERROR', 409);
+    }
+
+    let createdPaymentId: string | undefined;
+    if (input.decision === 'APPROVE') {
+      const paymentResult = await this.recordPayment(
+        actor,
+        {
+          obligationId: existing.obligationId,
+          principalPaid: existing.principalPortion,
+          finePaid: existing.finePortion,
+          paymentDate: getDhakaDateString(),
+          paymentMethod: existing.paymentMethod,
+          referenceNo: existing.providerName
+            ? `${existing.providerName}:${existing.transactionId}`
+            : existing.transactionId,
+          remarks: `Verified student portal payment (${existing.requestId})${input.reviewNote ? ` — ${input.reviewNote}` : ''}`,
+          idempotencyKey: `SPR-APPROVE-${existing.requestId}`,
+        },
+        requestId
+      );
+      createdPaymentId = paymentResult.payment.paymentId;
+    }
+
+    return mmsRepository.withWriteLock((db) => {
+      const target = db.studentPaymentRequests.find((r) => r.requestId === paymentRequestId);
+      if (!target) throw appError('Student payment request not found.', 'RECORD_NOT_FOUND', 404);
+      target.status = input.decision === 'APPROVE' ? 'Approved' : 'Rejected';
+      target.reviewedBy = actor.fullName;
+      target.reviewedAt = new Date().toISOString();
+      target.reviewNote = input.reviewNote?.trim() || undefined;
+      if (createdPaymentId) target.paymentId = createdPaymentId;
+
+      addAudit(
+        db,
+        actor,
+        input.decision === 'APPROVE' ? 'STUDENT_PAYMENT_REQUEST_APPROVED' : 'STUDENT_PAYMENT_REQUEST_REJECTED',
+        'StudentPaymentRequest',
+        paymentRequestId,
+        requestId,
+        { status: 'Pending' },
+        { status: target.status, paymentId: createdPaymentId, reviewNote: target.reviewNote }
+      );
+      return target;
     });
   },
 };

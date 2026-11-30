@@ -59,6 +59,20 @@ import {
   summarizeTeacherSubjectEarnings,
 } from '../src/lib/subjectRevenue';
 import {
+  buildStudentReportCard,
+  calculateLetterGrade,
+  computeClassLeaderboard,
+  computeOverallCoachingLeaderboard,
+  computeStudentOfTheMonth,
+  computeStudentOfTheYear,
+} from '../src/lib/academicReports';
+import {
+  detectRoutineConflicts,
+  formatTimeRange12h,
+  sortRoutineSlots,
+  validateRoutineTimeRange,
+} from '../src/lib/classRoutine';
+import {
   canRoleTakeAttendanceForPerson,
   computeDailyAbsentList,
 } from '../src/lib/attendanceHelpers';
@@ -2248,6 +2262,191 @@ test('29. Daily Absent List: computes absent active students/teachers/staff with
     ['MIE-T001']
   );
 });
+
+test('Academic Reports: Grading scale, Student Report Card, and Class-Wise Leaderboard', () => {
+  assert.equal(calculateLetterGrade(85).letter, 'A+');
+  assert.equal(calculateLetterGrade(85).gpa, 5.0);
+  assert.equal(calculateLetterGrade(72).letter, 'A');
+  assert.equal(calculateLetterGrade(32).letter, 'F');
+  assert.equal(calculateLetterGrade(32).passed, false);
+
+  const students = [
+    { studentId: 'MIE-S001', fullName: 'Arafat', currentClass: 'Class 10', academicGroup: 'Science', institution: 'Demo High', status: 'Active' as const },
+    { studentId: 'MIE-S002', fullName: 'Nusrat', currentClass: 'Class 10', academicGroup: 'Science', institution: 'Demo High', status: 'Active' as const },
+    { studentId: 'MIE-S003', fullName: 'Tanvir', currentClass: 'Class 12', academicGroup: 'Science', institution: 'Demo College', status: 'Active' as const },
+  ];
+  const subjects = [
+    { subjectId: 'SUB-1', code: 'PHY-10', name: 'Physics' },
+    { subjectId: 'SUB-2', code: 'MTH-10', name: 'Math' },
+  ];
+  const exams = [
+    { examId: 'E1', title: 'Weekly 1', examType: 'WEEKLY' as const, className: 'Class 10', subjectId: 'SUB-1', examDate: '2026-11-05', totalMarks: 50, passMarks: 17, createdBy: 'U1', createdAt: '', updatedAt: '' },
+    { examId: 'E2', title: 'Monthly 1', examType: 'MONTHLY' as const, className: 'Class 10', subjectId: 'SUB-2', examDate: '2026-11-18', totalMarks: 100, passMarks: 33, createdBy: 'U1', createdAt: '', updatedAt: '' },
+    { examId: 'E3', title: 'Model Test 1', examType: 'MODEL_TEST' as const, className: 'Class 10', subjectId: 'SUB-1', examDate: '2026-10-20', totalMarks: 100, passMarks: 33, createdBy: 'U1', createdAt: '', updatedAt: '' },
+  ];
+  const scores = [
+    { scoreId: 'S1', examId: 'E1', studentId: 'MIE-S001', obtainedMarks: 46, recordedBy: 'Admin', recordedAt: '' },
+    { scoreId: 'S2', examId: 'E1', studentId: 'MIE-S002', obtainedMarks: 42, recordedBy: 'Admin', recordedAt: '' },
+    { scoreId: 'S3', examId: 'E2', studentId: 'MIE-S001', obtainedMarks: 85, recordedBy: 'Admin', recordedAt: '' },
+    { scoreId: 'S4', examId: 'E2', studentId: 'MIE-S002', obtainedMarks: 94, recordedBy: 'Admin', recordedAt: '' },
+    { scoreId: 'S5', examId: 'E3', studentId: 'MIE-S001', obtainedMarks: 90, recordedBy: 'Admin', recordedAt: '' },
+    { scoreId: 'S6', examId: 'E3', studentId: 'MIE-S002', obtainedMarks: 80, recordedBy: 'Admin', recordedAt: '' },
+  ];
+
+  const class10Board = computeClassLeaderboard({
+    exams,
+    scores,
+    students,
+    className: 'Class 10',
+  });
+  assert.equal(class10Board.length, 2);
+  assert.equal(class10Board[0].studentId, 'MIE-S001'); // (46+85+90)/250 = 88.4%
+  assert.equal(class10Board[0].firstPlaceCount, 2);
+  assert.equal(class10Board[1].studentId, 'MIE-S002'); // (42+94+80)/250 = 86.4%
+  assert.equal(class10Board[1].firstPlaceCount, 1);
+
+  const report = buildStudentReportCard({
+    student: { ...students[0], academicGroup: 'Science' as const },
+    exams,
+    scores,
+    subjects,
+    attendanceSessions: [
+      { personId: 'MIE-S001', personType: 'STUDENT', date: '2026-11-05', status: 'Present' },
+      { personId: 'MIE-S001', personType: 'STUDENT', date: '2026-11-06', status: 'Absent' },
+    ],
+    allStudents: students,
+  });
+  assert.equal(report.summary.examsTaken, 3);
+  assert.equal(report.summary.firstPlaceCount, 2);
+  assert.equal(report.summary.classRank, 1);
+  assert.equal(report.summary.overallGrade.letter, 'A+');
+  assert.equal(report.summary.attendanceRate, 50);
+  assert.equal(report.byExamType.WEEKLY.count, 1);
+  assert.equal(report.byExamType.MONTHLY.count, 1);
+  assert.equal(report.byExamType.MODEL_TEST.count, 1);
+});
+
+test('Overall Coaching Leaderboard: Ranks across ALL classes by most 1st-place finishes (Student of the Month & Year)', () => {
+  const students = [
+    { studentId: 'MIE-S001', fullName: 'Class 10 Topper', currentClass: 'Class 10', status: 'Active' as const },
+    { studentId: 'MIE-S002', fullName: 'Class 10 Runner', currentClass: 'Class 10', status: 'Active' as const },
+    { studentId: 'MIE-S003', fullName: 'Class 8 Champion', currentClass: 'Class 8', status: 'Active' as const },
+    { studentId: 'MIE-S004', fullName: 'Class 8 Second', currentClass: 'Class 8', status: 'Active' as const },
+  ];
+  const exams = [
+    // Nov 2026: Class 8 Champion wins 2 exams; Class 10 Topper wins 1 exam
+    { examId: 'E1', title: 'C10 W1', examType: 'WEEKLY' as const, className: 'Class 10', examDate: '2026-11-05', totalMarks: 50, passMarks: 17, createdBy: 'U1', createdAt: '', updatedAt: '' },
+    { examId: 'E2', title: 'C8 W1', examType: 'WEEKLY' as const, className: 'Class 8', examDate: '2026-11-06', totalMarks: 50, passMarks: 17, createdBy: 'U1', createdAt: '', updatedAt: '' },
+    { examId: 'E3', title: 'C8 M1', examType: 'MONTHLY' as const, className: 'Class 8', examDate: '2026-11-15', totalMarks: 100, passMarks: 33, createdBy: 'U1', createdAt: '', updatedAt: '' },
+    // Oct 2026: Class 10 Topper wins 2 more exams -> Year total = 3 firsts vs Class 8 Champion = 2 firsts!
+    { examId: 'E4', title: 'C10 Oct W1', examType: 'WEEKLY' as const, className: 'Class 10', examDate: '2026-10-10', totalMarks: 50, passMarks: 17, createdBy: 'U1', createdAt: '', updatedAt: '' },
+    { examId: 'E5', title: 'C10 Oct MT1', examType: 'MODEL_TEST' as const, className: 'Class 10', examDate: '2026-10-25', totalMarks: 100, passMarks: 33, createdBy: 'U1', createdAt: '', updatedAt: '' },
+  ];
+  const scores = [
+    { scoreId: '1', examId: 'E1', studentId: 'MIE-S001', obtainedMarks: 49, recordedBy: 'A', recordedAt: '' },
+    { scoreId: '2', examId: 'E1', studentId: 'MIE-S002', obtainedMarks: 40, recordedBy: 'A', recordedAt: '' },
+    { scoreId: '3', examId: 'E2', studentId: 'MIE-S003', obtainedMarks: 45, recordedBy: 'A', recordedAt: '' },
+    { scoreId: '4', examId: 'E2', studentId: 'MIE-S004', obtainedMarks: 40, recordedBy: 'A', recordedAt: '' },
+    { scoreId: '5', examId: 'E3', studentId: 'MIE-S003', obtainedMarks: 88, recordedBy: 'A', recordedAt: '' },
+    { scoreId: '6', examId: 'E3', studentId: 'MIE-S004', obtainedMarks: 81, recordedBy: 'A', recordedAt: '' },
+    { scoreId: '7', examId: 'E4', studentId: 'MIE-S001', obtainedMarks: 48, recordedBy: 'A', recordedAt: '' },
+    { scoreId: '8', examId: 'E4', studentId: 'MIE-S002', obtainedMarks: 42, recordedBy: 'A', recordedAt: '' },
+    { scoreId: '9', examId: 'E5', studentId: 'MIE-S001', obtainedMarks: 95, recordedBy: 'A', recordedAt: '' },
+    { scoreId: '10', examId: 'E5', studentId: 'MIE-S002', obtainedMarks: 82, recordedBy: 'A', recordedAt: '' },
+  ];
+
+  // Student of the Month (Nov 2026) -> MIE-S003 (2 firsts beats MIE-S001's 1 first even though S001 had higher %)
+  const sotm = computeStudentOfTheMonth(exams, scores, students, 2026, 11);
+  assert.equal(sotm.winner?.studentId, 'MIE-S003');
+  assert.equal(sotm.winner?.firstPlaceCount, 2);
+
+  // Student of the Year (2026) -> MIE-S001 (3 firsts beats MIE-S003's 2 firsts)
+  const soty = computeStudentOfTheYear(exams, scores, students, 2026);
+  assert.equal(soty.winner?.studentId, 'MIE-S001');
+  assert.equal(soty.winner?.firstPlaceCount, 3);
+
+  const overall = computeOverallCoachingLeaderboard({ exams, scores, students });
+  assert.deepEqual(
+    overall.leaderboard.map((e) => ({ id: e.studentId, firsts: e.firstPlaceCount })),
+    [
+      { id: 'MIE-S001', firsts: 3 },
+      { id: 'MIE-S003', firsts: 2 },
+      { id: 'MIE-S002', firsts: 0 },
+      { id: 'MIE-S004', firsts: 0 },
+    ]
+  );
+});
+
+test('Class Routine: Time validation, Bangladesh week sorting, and overlap conflict detection', () => {
+  assert.equal(validateRoutineTimeRange('16:00', '17:15').valid, true);
+  assert.equal(validateRoutineTimeRange('17:00', '16:00').valid, false);
+  assert.equal(validateRoutineTimeRange('16:00', '16:10').valid, false);
+  assert.equal(formatTimeRange12h('16:00', '17:15'), '4:00 PM – 5:15 PM');
+
+  const existing = [
+    {
+      slotId: 'RTN-1',
+      batchId: 'BAT-001',
+      className: 'Class 10',
+      subjectId: 'SUB-1',
+      teacherId: 'MIE-T001',
+      dayOfWeek: 'Saturday' as const,
+      startTime: '16:00',
+      endTime: '17:00',
+      room: 'Room 201',
+      createdAt: '',
+      updatedAt: '',
+    },
+  ];
+
+  // Back-to-back (17:00 - 18:00) has ZERO conflicts
+  const backToBack = detectRoutineConflicts(
+    { batchId: 'BAT-001', teacherId: 'MIE-T001', dayOfWeek: 'Saturday', startTime: '17:00', endTime: '18:00', room: 'Room 201' },
+    existing
+  );
+  assert.equal(backToBack.length, 0);
+
+  // Overlapping slot flags batch, teacher, and room conflicts
+  const overlap = detectRoutineConflicts(
+    { batchId: 'BAT-001', teacherId: 'MIE-T001', dayOfWeek: 'Saturday', startTime: '16:30', endTime: '17:30', room: 'Room 201' },
+    existing
+  );
+  assert.equal(overlap.length, 3);
+  assert.deepEqual(
+    overlap.map((c) => c.type).sort(),
+    ['BATCH_OVERLAP', 'ROOM_OVERLAP', 'TEACHER_OVERLAP']
+  );
+
+  // Editing same slot does not conflict with itself
+  const selfEdit = detectRoutineConflicts(
+    { slotId: 'RTN-1', batchId: 'BAT-001', teacherId: 'MIE-T001', dayOfWeek: 'Saturday', startTime: '16:00', endTime: '17:15', room: 'Room 201' },
+    existing
+  );
+  assert.equal(selfEdit.length, 0);
+
+  // Canonical Bangladesh week order (Saturday before Monday)
+  const sorted = sortRoutineSlots([
+    { dayOfWeek: 'Monday' as const, startTime: '16:00', endTime: '17:00' },
+    { dayOfWeek: 'Saturday' as const, startTime: '18:00', endTime: '19:00' },
+    { dayOfWeek: 'Saturday' as const, startTime: '14:00', endTime: '15:00' },
+  ]);
+  assert.deepEqual(
+    sorted.map((s) => `${s.dayOfWeek}-${s.startTime}`),
+    ['Saturday-14:00', 'Saturday-18:00', 'Monday-16:00']
+  );
+});
+
+test('Student Portal Security Boundary: STUDENT role is strictly isolated from admin permissions', () => {
+  assert.equal(hasPermission('STUDENT', 'student.portal'), true);
+  assert.equal(hasPermission('STUDENT', 'dashboard.view'), false);
+  assert.equal(hasPermission('STUDENT', 'students.read'), false);
+  assert.equal(hasPermission('STUDENT', 'students.write'), false);
+  assert.equal(hasPermission('STUDENT', 'finance.read'), false);
+  assert.equal(hasPermission('STUDENT', 'academics.write'), false);
+  assert.equal(hasPermission('STUDENT', 'users.manage'), false);
+  assert.equal(canAccessPrivateBatch('STUDENT'), false);
+});
+
 
 
 

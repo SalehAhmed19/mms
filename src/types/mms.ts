@@ -1,4 +1,4 @@
-export type UserRole = 'SUPER_ADMIN' | 'ADMIN' | 'ATTENDANCE_OPERATOR';
+export type UserRole = 'SUPER_ADMIN' | 'ADMIN' | 'ATTENDANCE_OPERATOR' | 'STUDENT';
 
 export type Permission =
   | 'dashboard.view'
@@ -33,7 +33,8 @@ export type Permission =
   | 'audit.read'
   | 'sheets.manage'
   | 'settings.manage'
-  | 'backups.manage';
+  | 'backups.manage'
+  | 'student.portal';
 
 export interface ApiMeta {
   requestId: string;
@@ -83,6 +84,7 @@ export interface UserRecord {
 
 export type PublicUser = Omit<UserRecord, 'passwordHash' | 'passwordSalt'> & {
   permissions: Permission[];
+  studentId?: string;
 };
 
 export type StudentStatus = 'Active' | 'Inactive' | 'Suspended' | 'Completed' | 'Withdrawn';
@@ -721,3 +723,107 @@ export interface DashboardSummary {
     severity: 'warning' | 'danger' | 'info';
   }>;
 }
+
+// ======================= ACADEMIC EXAMS & LEADERBOARDS =======================
+
+export type ExamType = 'WEEKLY' | 'MONTHLY' | 'MODEL_TEST';
+
+export interface ExamRecord {
+  examId: string;
+  title: string;
+  examType: ExamType;
+  className: string;
+  batchId?: string;
+  subjectId?: string;
+  examDate: string; // YYYY-MM-DD (Asia/Dhaka)
+  totalMarks: number;
+  passMarks: number;
+  remarks?: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ExamScore {
+  scoreId: string;
+  examId: string;
+  studentId: string;
+  obtainedMarks: number;
+  absent?: boolean;
+  remarks?: string;
+  recordedBy: string;
+  recordedAt: string;
+}
+
+// ======================= CLASS ROUTINE =======================
+
+export type DayOfWeek =
+  | 'Saturday'
+  | 'Sunday'
+  | 'Monday'
+  | 'Tuesday'
+  | 'Wednesday'
+  | 'Thursday'
+  | 'Friday';
+
+export interface ClassRoutineSlot {
+  slotId: string;
+  batchId: string;
+  className: string;
+  subjectId: string;
+  teacherId?: string;
+  dayOfWeek: DayOfWeek;
+  startTime: string; // HH:mm 24-hour
+  endTime: string; // HH:mm 24-hour
+  room?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ======================= STUDENT PORTAL ACCOUNTS & PAYMENTS =======================
+
+export interface StudentPortalAccount {
+  studentId: string;
+  passwordHash: string;
+  passwordSalt: string;
+  status: 'Active' | 'Disabled';
+  mustChangePassword?: boolean;
+  lastLoginAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StudentPortalAccountSummary {
+  studentId: string;
+  hasAccount: boolean;
+  status: 'Active' | 'Disabled';
+  mustChangePassword?: boolean;
+  lastLoginAt?: string;
+  updatedAt?: string;
+}
+
+export type StudentPaymentRequestStatus = 'Pending' | 'Approved' | 'Rejected';
+
+export interface StudentPaymentRequest {
+  requestId: string;
+  studentId: string;
+  obligationId: string;
+  billingMonth: number;
+  billingYear: number;
+  amount: number;
+  principalPortion: number;
+  finePortion: number;
+  paymentMethod: PaymentMethod;
+  providerName?: string; // e.g. bKash, Nagad, Rocket, Bank
+  senderAccount?: string;
+  transactionId: string;
+  note?: string;
+  status: StudentPaymentRequestStatus;
+  submittedAt: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  reviewNote?: string;
+  paymentId?: string;
+}
+

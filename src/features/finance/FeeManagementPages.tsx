@@ -33,6 +33,7 @@ import {
   textareaClass,
 } from '../../components/ui/primitives';
 import { ReceiptPreviewModal } from '../../components/ui/ReceiptPreviewModal';
+import { SensitiveAmount } from '../../components/ui/SensitiveAmount';
 import {
   buildStudentPaymentReceipt,
   type InstitutionalReceiptData,
@@ -337,7 +338,14 @@ export function FeeManagementPage() {
                       </td>
                       <td className="px-4 py-3">{fs.feeType.replace(/_/g, ' ')}</td>
                       <td className="px-4 py-3">{fs.scope}</td>
-                      <td className="px-4 py-3 text-right tabular-nums font-semibold">{formatBdt(fs.amount)}</td>
+                      <td className="px-4 py-3 text-right tabular-nums font-semibold">
+                        <SensitiveAmount
+                          amount={fs.amount}
+                          size="sm"
+                          label={`${fs.name} fee amount`}
+                          className="font-semibold text-[#172033]"
+                        />
+                      </td>
                       <td className="px-4 py-3">
                         <StatusBadge status={fs.status} />
                       </td>
@@ -425,25 +433,46 @@ export function FeeManagementPage() {
                               {primaryBatch ? ` · ${primaryBatch.name}` : ''}
                             </div>
                           </td>
-                          <td className="px-4 py-3 tabular-nums text-[#64748B]">{formatBdt(batchDefault)}</td>
+                          <td className="px-4 py-3 tabular-nums text-[#64748B]">
+                            <SensitiveAmount
+                              amount={batchDefault}
+                              size="sm"
+                              label={`${st.fullName} batch default fee`}
+                              className="text-[#64748B]"
+                            />
+                          </td>
                           <td className="px-4 py-3 text-right tabular-nums">
                             {st.monthlyFeeOverride != null ? (
-                              <span className="font-semibold text-[#4263EB]">{formatBdt(st.monthlyFeeOverride)}</span>
+                              <SensitiveAmount
+                                amount={st.monthlyFeeOverride}
+                                size="sm"
+                                label={`${st.fullName} custom monthly fee`}
+                                className="font-semibold text-[#4263EB]"
+                              />
                             ) : (
                               <span className="text-[12px] text-[#94A3B8]">Batch Default</span>
                             )}
                           </td>
                           <td className="px-4 py-3 text-right tabular-nums text-[#64748B]">
                             {calc.discountAmount > 0 || calc.waiverAmount > 0 ? (
-                              <span>
-                                -{formatBdt(calc.discountAmount + calc.waiverAmount)}
-                              </span>
+                              <SensitiveAmount
+                                amount={calc.discountAmount + calc.waiverAmount}
+                                prefix="-"
+                                size="sm"
+                                label={`${st.fullName} discount and waiver`}
+                                className="text-[#64748B]"
+                              />
                             ) : (
                               '—'
                             )}
                           </td>
                           <td className="px-4 py-3 text-right tabular-nums font-bold text-[#15966A]">
-                            {formatBdt(calc.netPrincipal)}
+                            <SensitiveAmount
+                              amount={calc.netPrincipal}
+                              size="sm"
+                              label={`${st.fullName} net monthly fee`}
+                              className="font-bold text-[#15966A]"
+                            />
                           </td>
                           <td className="px-4 py-3">
                             <StatusBadge status={st.status} />
@@ -493,7 +522,16 @@ export function FeeManagementPage() {
                       </td>
                       <td className="px-4 py-3">{d.discountType.replace(/_/g, ' ')}</td>
                       <td className="px-4 py-3 text-right tabular-nums font-semibold">
-                        {d.discountType === 'PERCENTAGE' ? `${d.discountValue}%` : formatBdt(d.discountValue)}
+                        {d.discountType === 'PERCENTAGE' ? (
+                          `${d.discountValue}%`
+                        ) : (
+                          <SensitiveAmount
+                            amount={d.discountValue}
+                            size="sm"
+                            label="Discount amount"
+                            className="font-semibold text-[#172033]"
+                          />
+                        )}
                       </td>
                       <td className="px-4 py-3 text-[#64748B]">{d.reason}</td>
                       <td className="px-4 py-3">{d.approvedBy}</td>
@@ -529,13 +567,36 @@ export function FeeManagementPage() {
                     <td className="px-4 py-3"><StatusBadge status={entry.entryType.replace(/_/g, ' ')} /></td>
                     <td className="px-4 py-3 text-[#172033]">{entry.description}</td>
                     <td className="px-4 py-3 text-right tabular-nums text-[#D94848]">
-                      {entry.debit > 0 ? formatBdt(entry.debit) : '—'}
+                      {entry.debit > 0 ? (
+                        <SensitiveAmount
+                          amount={entry.debit}
+                          size="sm"
+                          label="Ledger debit"
+                          className="text-[#D94848]"
+                        />
+                      ) : (
+                        '—'
+                      )}
                     </td>
                     <td className="px-4 py-3 text-right tabular-nums text-[#15966A]">
-                      {entry.credit > 0 ? formatBdt(entry.credit) : '—'}
+                      {entry.credit > 0 ? (
+                        <SensitiveAmount
+                          amount={entry.credit}
+                          size="sm"
+                          label="Ledger credit"
+                          className="text-[#15966A]"
+                        />
+                      ) : (
+                        '—'
+                      )}
                     </td>
                     <td className="px-4 py-3 text-right tabular-nums font-semibold">
-                      {formatBdt(entry.closingBalance)}
+                      <SensitiveAmount
+                        amount={entry.closingBalance}
+                        size="sm"
+                        label="Closing balance"
+                        className="font-semibold text-[#172033]"
+                      />
                     </td>
                   </tr>
                 ))}
@@ -985,15 +1046,43 @@ export function MonthlyObligationsPage() {
                         <div className="font-medium text-[#172033]">{formatMonthYear(o.billingMonth, o.billingYear)}</div>
                         <div className="text-[11px] text-[#64748B]">Due: {o.dueDate}</div>
                       </td>
-                      <td className="px-4 py-3 text-right tabular-nums">{formatBdt(o.netPrincipal)}</td>
-                      <td className="px-4 py-3 text-right tabular-nums text-[#15966A]">{formatBdt(o.paidPrincipal)}</td>
-                      <td className="px-4 py-3 text-right tabular-nums font-medium">{formatBdt(o.outstandingPrincipal)}</td>
+                      <td className="px-4 py-3 text-right tabular-nums">
+                        <SensitiveAmount amount={o.netPrincipal} size="sm" label="Net principal" />
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums text-[#15966A]">
+                        <SensitiveAmount
+                          amount={o.paidPrincipal}
+                          size="sm"
+                          label="Paid principal"
+                          className="text-[#15966A]"
+                        />
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums font-medium">
+                        <SensitiveAmount
+                          amount={o.outstandingPrincipal}
+                          size="sm"
+                          label="Principal due"
+                          className="font-medium text-[#172033]"
+                        />
+                      </td>
                       <td className="px-4 py-3 text-right tabular-nums text-[#D99020]">
-                        {formatBdt(o.finalFine)}
-                        {o.fineProvisional && <span className="block text-[10px]">Provisional</span>}
+                        <div className="inline-flex flex-col items-end">
+                          <SensitiveAmount
+                            amount={o.finalFine}
+                            size="sm"
+                            label="Final fine"
+                            className="text-[#D99020]"
+                          />
+                          {o.fineProvisional && <span className="block text-[10px] mt-0.5">Provisional</span>}
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums font-bold text-[#D94848]">
-                        {formatBdt(o.totalOutstanding)}
+                        <SensitiveAmount
+                          amount={o.totalOutstanding}
+                          size="sm"
+                          label="Total due"
+                          className="font-bold text-[#D94848]"
+                        />
                       </td>
                       <td className="px-4 py-3"><StatusBadge status={o.paymentStatus} /></td>
                       <td className="px-4 py-3">
@@ -1274,8 +1363,24 @@ export function PaymentsPage() {
   const [selectedReceipt, setSelectedReceipt] = useState<InstitutionalReceiptData | null>(null);
 
   const canRead = can('finance.read');
+  const canCollect = can('payments.collect');
   const canReverse = can('payments.reverse');
   const query = useFinanceData(canRead);
+
+  const reviewStudentPaymentMutation = useMutation({
+    mutationFn: ({ requestId, decision }: { requestId: string; decision: 'APPROVE' | 'REJECT' }) =>
+      apiRequest(`/finance/student-payment-requests/${requestId}`, {
+        method: 'PATCH',
+        body: { decision },
+      }),
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message || 'Student payment request reviewed' });
+      queryClient.invalidateQueries({ queryKey: ['finance-overview'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    },
+    onError: (err: Error) =>
+      notify({ variant: 'error', title: 'Review failed', description: err.message }),
+  });
 
   const reverseMutation = useMutation({
     mutationFn: () =>
@@ -1300,6 +1405,9 @@ export function PaymentsPage() {
       ),
     [query.data, methodFilter]
   );
+
+  const studentPaymentRequests = query.data?.studentPaymentRequests || [];
+  const pendingStudentRequests = studentPaymentRequests.filter((r) => r.status === 'Pending');
 
   if (!canRead) return <AccessRestrictedPanel />;
 
@@ -1349,6 +1457,110 @@ export function PaymentsPage() {
         }
       />
 
+      {studentPaymentRequests.length > 0 && (
+        <Card className="overflow-hidden mb-5">
+          <div className="px-5 py-3.5 bg-[#F8FAFC] border-b border-[#E7EBF2] flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-[14px] font-semibold text-[#243B64]">
+                Student Portal Online Payment Submissions
+              </h2>
+              <p className="text-[12px] text-[#64748B]">
+                Verify bKash / Nagad / Rocket / Bank TrxIDs submitted by students. Approving automatically records the payment, splits 66:33:1 revenue, and issues a receipt.
+              </p>
+            </div>
+            <span className="text-[12px] font-semibold text-[#D99020] tabular-nums">
+              {pendingStudentRequests.length} Pending Review
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-[13px]">
+              <thead>
+                <tr className="bg-white border-b border-[#E7EBF2] text-[12px] uppercase text-[#64748B]">
+                  <th className="px-4 py-2.5">Request</th>
+                  <th className="px-4 py-2.5">Student &amp; Month</th>
+                  <th className="px-4 py-2.5">Channel &amp; TrxID</th>
+                  <th className="px-4 py-2.5 text-right">Amount</th>
+                  <th className="px-4 py-2.5">Status</th>
+                  {canCollect && <th className="px-4 py-2.5">Action</th>}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E7EBF2]">
+                {studentPaymentRequests.map((req) => (
+                  <tr key={req.requestId} className="hover:bg-[#F8FAFC]">
+                    <td className="px-4 py-3 font-mono font-semibold text-[#4263EB]">{req.requestId}</td>
+                    <td className="px-4 py-3">
+                      <div className="font-semibold text-[#172033]">
+                        {studentMap.get(req.studentId)?.fullName || req.studentId}
+                      </div>
+                      <div className="text-[11px] text-[#64748B]">
+                        <span className="font-mono">{req.studentId}</span> ·{' '}
+                        {formatMonthYear(req.billingMonth, req.billingYear)}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="font-medium text-[#172033]">
+                        {req.providerName || req.paymentMethod} ·{' '}
+                        <span className="font-mono text-[#243B64]">{req.transactionId}</span>
+                      </div>
+                      {req.senderAccount && (
+                        <div className="text-[11px] text-[#64748B]">From: {req.senderAccount}</div>
+                      )}
+                      {req.note && <div className="text-[11px] text-[#64748B]">{req.note}</div>}
+                    </td>
+                    <td className="px-4 py-3 text-right tabular-nums font-semibold">
+                      <SensitiveAmount amount={req.amount} size="sm" label={`Payment request ${req.requestId}`} />
+                      {req.finePortion > 0 && (
+                        <div className="text-[11px] text-[#D99020]">Incl. fine ৳{req.finePortion}</div>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      <StatusBadge status={req.status} />
+                    </td>
+                    {canCollect && (
+                      <td className="px-4 py-3">
+                        {req.status === 'Pending' ? (
+                          <div className="flex items-center gap-1.5">
+                            <Button
+                              size="sm"
+                              loading={reviewStudentPaymentMutation.isPending}
+                              onClick={() =>
+                                reviewStudentPaymentMutation.mutate({
+                                  requestId: req.requestId,
+                                  decision: 'APPROVE',
+                                })
+                              }
+                            >
+                              Approve
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              loading={reviewStudentPaymentMutation.isPending}
+                              onClick={() =>
+                                reviewStudentPaymentMutation.mutate({
+                                  requestId: req.requestId,
+                                  decision: 'REJECT',
+                                })
+                              }
+                            >
+                              Reject
+                            </Button>
+                          </div>
+                        ) : (
+                          <span className="text-[12px] text-[#64748B]">
+                            {req.paymentId ? `Receipt ${req.paymentId}` : req.reviewedBy || 'Reviewed'}
+                          </span>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
+
       <Card className="p-4 mb-5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           {['ALL', 'Cash', 'Mobile Financial Services', 'Bank Transfer', 'Other'].map((m) => (
@@ -1364,9 +1576,14 @@ export function PaymentsPage() {
             </button>
           ))}
         </div>
-        <div className="text-[13px] font-semibold text-[#15966A] tabular-nums">
-          Total Completed:{' '}
-          {formatBdt(payments.filter((p) => p.status === 'Completed').reduce((s, p) => s + p.totalAmount, 0))}
+        <div className="text-[13px] font-semibold text-[#15966A] tabular-nums inline-flex items-center gap-1.5">
+          <span>Total Completed:</span>
+          <SensitiveAmount
+            amount={payments.filter((p) => p.status === 'Completed').reduce((s, p) => s + p.totalAmount, 0)}
+            size="sm"
+            label="Total completed payments"
+            className="font-semibold text-[#15966A]"
+          />
         </div>
       </Card>
 
@@ -1406,9 +1623,25 @@ export function PaymentsPage() {
                       <div>{p.paymentMethod}</div>
                       {p.referenceNo && <div className="font-mono text-[11px] text-[#64748B]">{p.referenceNo}</div>}
                     </td>
-                    <td className="px-4 py-3 text-right tabular-nums">{formatBdt(p.principalPaid)}</td>
-                    <td className="px-4 py-3 text-right tabular-nums text-[#D99020]">{formatBdt(p.finePaid)}</td>
-                    <td className="px-4 py-3 text-right tabular-nums font-bold">{formatBdt(p.totalAmount)}</td>
+                    <td className="px-4 py-3 text-right tabular-nums">
+                      <SensitiveAmount amount={p.principalPaid} size="sm" label="Principal paid" />
+                    </td>
+                    <td className="px-4 py-3 text-right tabular-nums text-[#D99020]">
+                      <SensitiveAmount
+                        amount={p.finePaid}
+                        size="sm"
+                        label="Fine paid"
+                        className="text-[#D99020]"
+                      />
+                    </td>
+                    <td className="px-4 py-3 text-right tabular-nums font-bold">
+                      <SensitiveAmount
+                        amount={p.totalAmount}
+                        size="sm"
+                        label="Total payment amount"
+                        className="font-bold text-[#172033]"
+                      />
+                    </td>
                     <td className="px-4 py-3"><StatusBadge status={p.status} /></td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-1.5">

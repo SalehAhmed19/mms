@@ -40,6 +40,7 @@ import {
 } from '../../lib/subjectRevenue';
 import { FEATURE_GUIDES } from '../../lib/featureGuides';
 import { HelpTooltip } from '../../components/ui/HelpTooltip';
+import { SensitiveAmount } from '../../components/ui/SensitiveAmount';
 import {
   COMMON_CLASS_OPTIONS,
   COMMON_SUBJECT_PRESETS,
@@ -312,7 +313,14 @@ export function CoursesPage() {
                         <div className="text-[#172033]">{c.category}</div>
                         <div className="text-[12px] text-[#64748B]">{c.academicLevel}</div>
                       </td>
-                      <td className="px-4 py-3.5 text-right tabular-nums font-semibold">{formatBdt(c.defaultFee)}</td>
+                      <td className="px-4 py-3.5 text-right tabular-nums font-semibold">
+                        <SensitiveAmount
+                          amount={c.defaultFee}
+                          size="sm"
+                          label={`${c.name} default fee`}
+                          className="font-semibold text-[#172033]"
+                        />
+                      </td>
                       <td className="px-4 py-3.5"><StatusBadge status={c.status} /></td>
                       {canWrite && (
                         <td className="px-4 py-3.5">
@@ -858,7 +866,12 @@ export function SubjectsPage() {
                       <td className="px-4 py-3.5 font-semibold text-[#172033]">{sub.name}</td>
                       <td className="px-4 py-3.5 text-[#64748B]">{sub.category}</td>
                       <td className="px-4 py-3.5 text-right tabular-nums font-medium">
-                        {formatBdt(sub.defaultSubjectFee)}
+                        <SensitiveAmount
+                          amount={sub.defaultSubjectFee}
+                          size="sm"
+                          label={`${sub.name} subject fee`}
+                          className="font-medium text-[#172033]"
+                        />
                       </td>
                       <td className="px-4 py-3.5"><StatusBadge status={sub.status} /></td>
                       {canWrite && (
@@ -1428,7 +1441,12 @@ export function BatchesPage() {
                               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-[#F8FAFC] border border-[#E7EBF2] text-[11px] text-[#172033]"
                             >
                               <span className="font-semibold">{sub.subjectName}</span>
-                              <span className="text-[#64748B] tabular-nums">{formatBdt(sub.monthlyFee)}</span>
+                              <SensitiveAmount
+                                amount={sub.monthlyFee}
+                                size="sm"
+                                label={`${sub.subjectName} monthly fee`}
+                                className="text-[11px] text-[#64748B]"
+                              />
                               {tc && (
                                 <span className="text-[#475569]">
                                   ·{' '}
@@ -1495,20 +1513,22 @@ export function BatchesPage() {
                   return (
                     <div className="pt-3 border-t border-[#E7EBF2] space-y-1.5 text-[13px]">
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-baseline gap-2 min-w-0">
-                          <span className="inline-flex items-baseline whitespace-nowrap">
-                            <span className="text-[16px] font-bold text-[#172033] tabular-nums">
-                              {formatBdt(pricing.packageFee)}
-                            </span>
-                            <span className="text-[12px] text-[#64748B]">/mo</span>
-                          </span>
+                        <div className="flex flex-wrap items-center gap-2 min-w-0">
+                          <SensitiveAmount
+                            amount={pricing.packageFee}
+                            suffix="/mo"
+                            size="md"
+                            label={`${b.name} monthly package fee`}
+                            className="text-[15px] font-bold text-[#172033]"
+                          />
                           {pricing.hasPackageDiscount && (
-                            <span
-                              className="text-[12.5px] font-medium text-[#94A3B8] line-through tabular-nums whitespace-nowrap"
-                              title={`Subject-wise total (${pricing.subjectCount} subjects): ${formatBdt(pricing.subjectWiseTotal)}`}
+                            <SensitiveAmount
+                              size="sm"
+                              label={`${b.name} subject-wise total fee`}
+                              className="text-[12px] font-medium text-[#94A3B8]"
                             >
-                              {formatBdt(pricing.subjectWiseTotal)}
-                            </span>
+                              <span className="line-through">{formatBdt(pricing.subjectWiseTotal)}</span>
+                            </SensitiveAmount>
                           )}
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
@@ -1529,9 +1549,14 @@ export function BatchesPage() {
                             <span>{pricing.discountPercentLabel} OFF</span>
                             <span className="font-medium text-[#065F46]/80">· Full Batch Package</span>
                           </span>
-                          <span className="text-[11px] font-semibold text-[#047857] tabular-nums whitespace-nowrap">
-                            Save {formatBdt(pricing.savingsAmount)}/mo
-                          </span>
+                          <SensitiveAmount
+                            amount={pricing.savingsAmount}
+                            prefix="Save "
+                            suffix="/mo"
+                            size="sm"
+                            label={`${b.name} monthly package savings`}
+                            className="text-[11px] font-semibold text-[#047857]"
+                          />
                         </div>
                       )}
                     </div>
@@ -2381,8 +2406,14 @@ export function EnrollmentsPage() {
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums">
                         {displayFee !== undefined ? (
-                          <div>
-                            <span className="font-semibold text-[#172033]">{formatBdt(displayFee)}/mo</span>
+                          <div className="flex flex-col items-end gap-0.5">
+                            <SensitiveAmount
+                              amount={displayFee}
+                              suffix="/mo"
+                              size="sm"
+                              label="Student enrollment monthly fee"
+                              className="font-semibold text-[#172033]"
+                            />
                             {enr.customFeeAmount !== undefined && (
                               <div className="text-[10px] font-semibold text-[#4263EB]">Custom 3+ Package</div>
                             )}

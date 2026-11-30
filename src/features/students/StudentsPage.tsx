@@ -24,6 +24,8 @@ import {
   UserCheck,
   Pencil,
   GripVertical,
+  KeyRound,
+  Copy,
 } from 'lucide-react';
 import { useDragReorder } from '../../hooks/useDragReorder';
 import { apiRequest } from '../../services/api/apiClient';
@@ -44,6 +46,7 @@ import {
 } from '../../components/ui/primitives';
 import { QrIdCardModal } from '../../components/ui/QrIdCardModal';
 import { HelpTooltip } from '../../components/ui/HelpTooltip';
+import { SensitiveAmount } from '../../components/ui/SensitiveAmount';
 import { FEATURE_GUIDES } from '../../lib/featureGuides';
 import { buildWhatsAppLink, exportToCsv, exportToXlsx, formatBdt } from '../../lib/utils';
 import { getDhakaDateString } from '../../lib/businessRules';
@@ -81,6 +84,7 @@ const addStudentSchema = z.object({
   waiverAmount: z.coerce.number().min(0),
   scholarshipInfo: z.string().optional(),
   remarks: z.string().optional(),
+  portalPassword: z.string().optional(),
 });
 
 type AddStudentForm = z.infer<typeof addStudentSchema>;
@@ -101,6 +105,11 @@ export function StudentsPage() {
   const [addOpen, setAddOpen] = useState(searchParams.get('action') === 'add');
   const [qrTarget, setQrTarget] = useState<StudentRow | null>(null);
   const [selectedSubjectIds, setSelectedSubjectIds] = useState<string[]>([]);
+  const [issuedCredentials, setIssuedCredentials] = useState<{
+    studentId: string;
+    fullName: string;
+    password: string;
+  } | null>(null);
 
   const canRead = can('students.read');
   const canWrite = can('students.write');
@@ -209,6 +218,7 @@ export function StudentsPage() {
       waiverAmount: 0,
       scholarshipInfo: '',
       remarks: '',
+      portalPassword: '',
     },
   });
 
@@ -279,7 +289,11 @@ export function StudentsPage() {
   const createMutation = useMutation({
     mutationFn: async (values: AddStudentForm) => {
       const batch = values.batchId ? batchMap.get(values.batchId) : undefined;
-      const res = await apiRequest<{ student: Student; qrToken: { tokenValue: string } }>('/students', {
+      const res = await apiRequest<{
+        student: Student;
+        qrToken: { tokenValue: string };
+        issuedPortalPassword?: string;
+      }>('/students', {
         method: 'POST',
         body: {
           fullName: values.fullName,
@@ -306,6 +320,7 @@ export function StudentsPage() {
           waiverAmount: values.waiverAmount,
           scholarshipInfo: values.scholarshipInfo || undefined,
           remarks: values.remarks || undefined,
+          portalPassword: values.portalPassword?.trim() || undefined,
         },
       });
       return res;
@@ -317,6 +332,13 @@ export function StudentsPage() {
       setAddOpen(false);
       setSelectedSubjectIds([]);
       form.reset();
+      if (res.data?.student && res.data.issuedPortalPassword) {
+        setIssuedCredentials({
+          studentId: res.data.student.studentId,
+          fullName: res.data.student.fullName,
+          password: res.data.issuedPortalPassword,
+        });
+      }
     },
     onError: (err: Error) => {
       notify({ variant: 'error', title: 'Registration failed', description: err.message });
@@ -444,8 +466,14 @@ export function StudentsPage() {
           <div className="space-y-0.5">
             <StatusBadge status={info.getValue()} />
             {info.row.original.totalOutstanding > 0 && (
-              <div className="text-[11px] font-medium text-[#D94848] tabular-nums">
-                Due: {formatBdt(info.row.original.totalOutstanding)}
+              <div className="pt-0.5">
+                <SensitiveAmount
+                  amount={info.row.original.totalOutstanding}
+                  prefix="Due: "
+                  size="sm"
+                  label={`${info.row.original.fullName} outstanding due`}
+                  className="text-[11px] font-medium text-[#D94848]"
+                />
               </div>
             )}
           </div>
@@ -793,9 +821,12 @@ export function StudentsPage() {
                     <div className="flex items-center gap-2">
                       <StatusBadge status={s.latestPaymentStatus} />
                       {s.totalOutstanding > 0 && (
-                        <span className="text-[12px] font-semibold text-[#D94848] tabular-nums">
-                          {formatBdt(s.totalOutstanding)}
-                        </span>
+                        <SensitiveAmount
+                          amount={s.totalOutstanding}
+                          size="sm"
+                          label={`${s.fullName} outstanding due`}
+                          className="text-[12px] font-semibold text-[#D94848]"
+                        />
                       )}
                     </div>
                     <div className="flex items-center gap-1.5">
@@ -1039,6 +1070,20 @@ export function StudentsPage() {
             )}
           </div>
 
+          <div className="pt-2 border-t border-[#E7EBF2]">
+            <Field
+              label="Student Portal Initial Password (Optional)"
+              helperText="A Student Portal profile is created automatically. Leave blank to auto-generate a secure password."
+            >
+              <input
+                type="text"
+                {...form.register('portalPassword')}
+                className={`${inputClass} font-mono`}
+                placeholder="Auto-generate (e.g. MIE-XXXXXX)"
+              />
+            </Field>
+          </div>
+
           <div className="flex justify-end gap-2 pt-3 border-t border-[#E7EBF2]">
             <Button variant="outline" onClick={() => setAddOpen(false)}>
               Cancel
@@ -1049,6 +1094,62 @@ export function StudentsPage() {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Auto-Created Student Portal Credentials Modal */}
+      <Modal
+        open={Boolean(issuedCredentials)}
+        onClose={() => setIssuedCredentials(null)}
+        title="Student Portal Account Ready"
+        description="Share these login credentials with the student. For security, this password is shown once."
+        size="sm"
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                if (!issuedCredentials) return;
+                navigator.clipboard?.writeText(
+                  `Mentorium Student Portal\nStudent ID: ${issuedCredentials.studentId}\nPassword: ${issuedCredentials.password}`
+                );
+                notify({ variant: 'success', title: 'Student credentials copied to clipboard' });
+              }}
+            >
+              <Copy className="h-3.5 w-3.5" />
+              Copy Credentials
+            </Button>
+            <Button size="sm" onClick={() => setIssuedCredentials(null)}>
+              Done
+            </Button>
+          </div>
+        }
+      >
+        {issuedCredentials && (
+          <div className="space-y-3">
+            <div className="flex items-center gap-2 text-[13px] font-semibold text-[#243B64]">
+              <KeyRound className="h-4 w-4 text-[#4263EB]" />
+              <span>{issuedCredentials.fullName}</span>
+            </div>
+            <div className="p-4 rounded-[10px] bg-[#F8FAFC] border border-[#E7EBF2] space-y-2.5 text-[13px]">
+              <div className="flex items-center justify-between">
+                <span className="text-[#64748B]">Student ID</span>
+                <span className="font-mono font-bold text-[#4263EB] text-[14px]">
+                  {issuedCredentials.studentId}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-[#64748B]">Portal Password</span>
+                <span className="font-mono font-bold text-[#172033] text-[15px]">
+                  {issuedCredentials.password}
+                </span>
+              </div>
+            </div>
+            <p className="text-[12px] text-[#64748B]">
+              The student can sign in via the <strong>Student Portal</strong> tab on the login screen and change their password anytime.
+            </p>
+          </div>
+        )}
       </Modal>
 
       {/* QR Identity Card Modal */}

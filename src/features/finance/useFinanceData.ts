@@ -12,6 +12,7 @@ import type {
   Payment,
   PaymentApplication,
   RevenueAllocation,
+  StudentPaymentRequest,
   Subject,
   TeacherSettlement,
 } from '../../types/mms';
@@ -62,6 +63,7 @@ export interface FinanceOverviewPayload {
     subjectConfigs?: BatchSubjectConfig[];
   }>;
   subjects: Array<Pick<Subject, 'subjectId' | 'code' | 'name' | 'category' | 'defaultSubjectFee'>>;
+  studentPaymentRequests?: StudentPaymentRequest[];
 }
 
 export function useFinanceData(enabled: boolean) {

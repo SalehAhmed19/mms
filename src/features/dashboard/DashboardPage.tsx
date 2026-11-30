@@ -34,6 +34,7 @@ import { apiRequest } from '../../services/api/apiClient';
 import type { DashboardSummary } from '../../types/mms';
 import { Button, Card, EmptyState, LoadingSkeleton, selectClass } from '../../components/ui/primitives';
 import { HelpTooltip, PageGuideBadge } from '../../components/ui/HelpTooltip';
+import { SensitiveAmount } from '../../components/ui/SensitiveAmount';
 import { FEATURE_GUIDES } from '../../lib/featureGuides';
 import { exportToCsv, formatBdt, formatDateTimeDhaka } from '../../lib/utils';
 
@@ -198,9 +199,14 @@ export function DashboardPage() {
             </p>
             <TrendingUp className="h-4 w-4 text-[#15966A]" />
           </div>
-          <p className="text-[28px] font-bold text-[#172033] tabular-nums mt-2 leading-none">
-            {formatBdt(k.monthlyCollection)}
-          </p>
+          <div className="mt-2">
+            <SensitiveAmount
+              amount={k.monthlyCollection}
+              size="kpi"
+              label="Monthly collection"
+              className="text-[26px] font-bold text-[#172033] leading-none"
+            />
+          </div>
           <div className="flex items-center justify-between text-[12px] text-[#64748B] mt-3 pt-2.5 border-t border-[#E7EBF2]">
             <span
               className={
@@ -210,7 +216,12 @@ export function DashboardPage() {
               {collectionDiff >= 0 ? '+' : ''}
               {collectionPct}% {t('dashboard.kpis.vsLastMonth')}
             </span>
-            <span className="tabular-nums">{formatBdt(k.previousMonthCollection)}</span>
+            <SensitiveAmount
+              amount={k.previousMonthCollection}
+              size="sm"
+              label="Previous month collection"
+              className="text-[12px] text-[#64748B]"
+            />
           </div>
         </Card>
 
@@ -221,9 +232,14 @@ export function DashboardPage() {
             </p>
             <AlertCircle className="h-4 w-4 text-[#D94848]" />
           </div>
-          <p className="text-[28px] font-bold text-[#172033] tabular-nums mt-2 leading-none">
-            {formatBdt(k.outstandingPrincipal)}
-          </p>
+          <div className="mt-2">
+            <SensitiveAmount
+              amount={k.outstandingPrincipal}
+              size="kpi"
+              label="Outstanding principal"
+              className="text-[26px] font-bold text-[#172033] leading-none"
+            />
+          </div>
           <div className="flex items-center justify-between text-[12px] text-[#64748B] mt-3 pt-2.5 border-t border-[#E7EBF2]">
             <span className="tabular-nums">
               {k.studentsWithOutstanding} {t('dashboard.kpis.studentsWithDues')}
@@ -285,24 +301,40 @@ export function DashboardPage() {
         </Link>
         <Link to="/late-fines" className="p-4 hover:bg-[#F8FAFC] transition-colors">
           <p className="text-[12px] text-[#64748B]">{t('dashboard.kpis.totalLateFines')}</p>
-          <p className="text-[19px] font-bold text-[#D94848] tabular-nums mt-1">
-            {formatBdt(k.totalLateFines)}
-          </p>
-          <p className="text-[11px] text-[#94A3B8] mt-0.5">৳50/day after 15th</p>
+          <div className="mt-1">
+            <SensitiveAmount
+              amount={k.totalLateFines}
+              size="md"
+              label="Total late fines"
+              className="text-[18px] font-bold text-[#D94848]"
+            />
+          </div>
+          <p className="text-[11px] text-[#94A3B8] mt-1">৳50/day after 15th</p>
         </Link>
         <Link to="/charity-ledger" className="p-4 hover:bg-[#F8FAFC] transition-colors">
           <p className="text-[12px] text-[#64748B]">{t('dashboard.kpis.charityBalance')}</p>
-          <p className="text-[19px] font-bold text-[#15966A] tabular-nums mt-1">
-            {formatBdt(k.charityBalance, true)}
-          </p>
-          <p className="text-[11px] text-[#94A3B8] mt-0.5">1% eligible fund</p>
+          <div className="mt-1">
+            <SensitiveAmount
+              amount={k.charityBalance}
+              withDecimals
+              size="md"
+              label="Charity balance"
+              className="text-[18px] font-bold text-[#15966A]"
+            />
+          </div>
+          <p className="text-[11px] text-[#94A3B8] mt-1">1% eligible fund</p>
         </Link>
         <Link to="/teacher-settlements" className="p-4 hover:bg-[#F8FAFC] transition-colors">
           <p className="text-[12px] text-[#64748B]">{t('dashboard.kpis.settlementDue')}</p>
-          <p className="text-[19px] font-bold text-[#4263EB] tabular-nums mt-1">
-            {formatBdt(k.teacherSettlementDue)}
-          </p>
-          <p className="text-[11px] text-[#94A3B8] mt-0.5">66% teacher share</p>
+          <div className="mt-1">
+            <SensitiveAmount
+              amount={k.teacherSettlementDue}
+              size="md"
+              label="Teacher settlement due"
+              className="text-[18px] font-bold text-[#4263EB]"
+            />
+          </div>
+          <p className="text-[11px] text-[#94A3B8] mt-1">66% teacher share</p>
         </Link>
       </Card>
 
@@ -405,29 +437,45 @@ export function DashboardPage() {
             )}
           </div>
           <div className="mt-2 pt-3 border-t border-[#E7EBF2] space-y-2 text-[13px]">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-[#64748B]">{t('dashboard.charts.teacherShare')}</span>
-              <span className="font-semibold text-[#172033] tabular-nums">
-                {formatBdt(summary.revenueDistribution.teacherShare, true)}
-              </span>
+              <SensitiveAmount
+                amount={summary.revenueDistribution.teacherShare}
+                withDecimals
+                size="sm"
+                label="Teacher 66% share"
+                className="font-semibold text-[#172033]"
+              />
             </div>
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-[#64748B]">{t('dashboard.charts.mentoriumShare')}</span>
-              <span className="font-semibold text-[#172033] tabular-nums">
-                {formatBdt(summary.revenueDistribution.mentoriumShare, true)}
-              </span>
+              <SensitiveAmount
+                amount={summary.revenueDistribution.mentoriumShare}
+                withDecimals
+                size="sm"
+                label="Mentorium 33% share"
+                className="font-semibold text-[#172033]"
+              />
             </div>
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-[#64748B]">{t('dashboard.charts.charityShare')}</span>
-              <span className="font-semibold text-[#15966A] tabular-nums">
-                {formatBdt(summary.revenueDistribution.charityShare, true)}
-              </span>
+              <SensitiveAmount
+                amount={summary.revenueDistribution.charityShare}
+                withDecimals
+                size="sm"
+                label="Charity 1% share"
+                className="font-semibold text-[#15966A]"
+              />
             </div>
-            <div className="flex items-center justify-between pt-1.5 border-t border-[#E7EBF2] font-semibold text-[#243B64]">
+            <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#E7EBF2] font-semibold text-[#243B64]">
               <span>Total Reconciled (100%)</span>
-              <span className="tabular-nums">
-                {formatBdt(summary.revenueDistribution.eligibleRevenue, true)}
-              </span>
+              <SensitiveAmount
+                amount={summary.revenueDistribution.eligibleRevenue}
+                withDecimals
+                size="sm"
+                label="Total reconciled revenue"
+                className="font-semibold text-[#243B64]"
+              />
             </div>
           </div>
         </Card>

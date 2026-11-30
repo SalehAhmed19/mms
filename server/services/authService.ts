@@ -1,5 +1,12 @@
 import crypto from 'node:crypto';
-import type { PublicUser, UserRecord, UserRole } from '../../src/types/mms';
+import type {
+  PublicUser,
+  Student,
+  StudentPortalAccount,
+  StudentPortalAccountSummary,
+  UserRecord,
+  UserRole,
+} from '../../src/types/mms';
 import { ROLE_PERMISSIONS } from '../../src/lib/businessRules';
 import { mmsRepository } from '../repositories/mmsRepository';
 import { signSessionToken, verifySessionToken } from './sessionToken';
@@ -52,6 +59,39 @@ export function toPublicUser(u: UserRecord): PublicUser {
   };
 }
 
+const TEMP_PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+/**
+ * Generates a readable, cryptographically random temporary student portal password (e.g. MIE-7K4Q9P).
+ */
+export function generateReadableTempPassword(): string {
+  const bytes = crypto.randomBytes(6);
+  let suffix = '';
+  for (let i = 0; i < 6; i++) {
+    suffix += TEMP_PASSWORD_ALPHABET[bytes[i] % TEMP_PASSWORD_ALPHABET.length];
+  }
+  return `MIE-${suffix}`;
+}
+
+export function toPublicStudentUser(
+  student: Student,
+  account: StudentPortalAccount,
+  preferredLanguage: 'en' | 'bn' = 'en'
+): PublicUser {
+  return {
+    userId: `STU-${student.studentId}`,
+    studentId: student.studentId,
+    email: `${student.studentId.toLowerCase()}@student.mentorium.local`,
+    fullName: student.fullName,
+    role: 'STUDENT',
+    status: account.status === 'Active' ? 'Active' : 'Inactive',
+    preferredLanguage,
+    createdAt: account.createdAt,
+    lastLoginAt: account.lastLoginAt,
+    permissions: ROLE_PERMISSIONS.STUDENT,
+  };
+}
+
 function issueSession(user: UserRecord): { token: string; expiresAt: string } {
   const now = Date.now();
   const expiresAt = now + SESSION_TTL_MS;
@@ -59,6 +99,23 @@ function issueSession(user: UserRecord): { token: string; expiresAt: string } {
     {
       uid: user.userId,
       role: user.role,
+      iat: now,
+      exp: expiresAt,
+      jti: crypto.randomBytes(12).toString('hex'),
+    },
+    getSessionSecret()
+  );
+  return { token, expiresAt: new Date(expiresAt).toISOString() };
+}
+
+function issueStudentSession(student: Student): { token: string; expiresAt: string } {
+  const now = Date.now();
+  const expiresAt = now + SESSION_TTL_MS;
+  const token = signSessionToken(
+    {
+      uid: `STU-${student.studentId}`,
+      role: 'STUDENT',
+      studentId: student.studentId,
       iat: now,
       exp: expiresAt,
       jti: crypto.randomBytes(12).toString('hex'),
@@ -243,6 +300,77 @@ export const authService = {
     };
   },
 
+  async loginStudent(params: {
+    studentId: string;
+    password: string;
+    ip: string;
+    requestId: string;
+  }): Promise<{ user: PublicUser; token: string; expiresAt: string }> {
+    const normalizedId = params.studentId.trim().toUpperCase();
+    const rateKey = `student:${params.ip}:${normalizedId}`;
+    const now = Date.now();
+    const attempt = loginAttempts.get(rateKey);
+
+    if (attempt && attempt.resetAt > now && attempt.count >= RATE_LIMIT_MAX_ATTEMPTS) {
+      throw Object.assign(
+        new Error('Too many login attempts. Please try again in 15 minutes.'),
+        { code: 'RATE_LIMITED', status: 429 }
+      );
+    }
+
+    const db = mmsRepository.load();
+    const student = db.students.find((s) => s.studentId.toUpperCase() === normalizedId);
+    const account = db.studentAccounts.find((a) => a.studentId.toUpperCase() === normalizedId);
+
+    const eligibleStatus = student && (student.status === 'Active' || student.status === 'Completed');
+    const isValid =
+      Boolean(eligibleStatus) &&
+      Boolean(account) &&
+      account!.status === 'Active' &&
+      verifyPassword(params.password, account!.passwordHash, account!.passwordSalt);
+
+    if (!isValid || !student || !account) {
+      const nextCount = attempt && attempt.resetAt > now ? attempt.count + 1 : 1;
+      loginAttempts.set(rateKey, { count: nextCount, resetAt: now + RATE_LIMIT_WINDOW_MS });
+      throw Object.assign(new Error('Invalid Student ID or password.'), {
+        code: 'AUTH_REQUIRED',
+        status: 401,
+      });
+    }
+
+    loginAttempts.delete(rateKey);
+
+    const nowIso = new Date().toISOString();
+    await mmsRepository.withWriteLock(
+      (store) => {
+        const target = store.studentAccounts.find((a) => a.studentId === student.studentId);
+        if (target) {
+          target.lastLoginAt = nowIso;
+        }
+        store.auditLogs.unshift({
+          auditId: `AUD-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+          userId: `STU-${student.studentId}`,
+          userName: student.fullName,
+          userRole: 'STUDENT',
+          actionType: 'STUDENT_PORTAL_LOGIN',
+          affectedEntity: 'StudentPortalAccount',
+          affectedRecordId: student.studentId,
+          timestamp: nowIso,
+          requestId: params.requestId,
+        });
+      },
+      { skipSheetTables: true }
+    );
+
+    const session = issueStudentSession(student);
+    const refreshedAccount: StudentPortalAccount = { ...account, lastLoginAt: nowIso };
+    return {
+      user: toPublicStudentUser(student, refreshedAccount, db.systemSettings.defaultLanguage),
+      token: session.token,
+      expiresAt: session.expiresAt,
+    };
+  },
+
   verifySession(token: string | undefined): PublicUser | null {
     if (!token) return null;
     pruneRevokedTokens();
@@ -250,11 +378,181 @@ export const authService = {
     if (!payload) return null;
     if (revokedTokenIds.has(payload.jti)) return null;
     const db = mmsRepository.load();
+
+    if (payload.role === 'STUDENT') {
+      const sid = payload.studentId || payload.uid.replace(/^STU-/, '');
+      const student = db.students.find((s) => s.studentId === sid);
+      const account = db.studentAccounts.find((a) => a.studentId === sid);
+      if (
+        !student ||
+        !account ||
+        account.status !== 'Active' ||
+        (student.status !== 'Active' && student.status !== 'Completed')
+      ) {
+        return null;
+      }
+      return toPublicStudentUser(student, account, db.systemSettings.defaultLanguage);
+    }
+
     const user = db.users.find((u) => u.userId === payload.uid);
     if (!user || user.status !== 'Active') {
       return null;
     }
     return toPublicUser(user);
+  },
+
+  getStudentPortalAccountSummary(studentId: string): StudentPortalAccountSummary {
+    const db = mmsRepository.load();
+    const account = db.studentAccounts.find((a) => a.studentId === studentId);
+    if (!account) {
+      return { studentId, hasAccount: false, status: 'Disabled' };
+    }
+    return {
+      studentId: account.studentId,
+      hasAccount: true,
+      status: account.status,
+      mustChangePassword: account.mustChangePassword,
+      lastLoginAt: account.lastLoginAt,
+      updatedAt: account.updatedAt,
+    };
+  },
+
+  async setStudentPortalPassword(
+    actor: PublicUser,
+    studentId: string,
+    input: { password?: string; autoGenerate?: boolean; status?: 'Active' | 'Disabled' },
+    requestId: string
+  ): Promise<{ account: StudentPortalAccountSummary; issuedPassword?: string }> {
+    return mmsRepository.withWriteLock((db) => {
+      const student = db.students.find((s) => s.studentId === studentId);
+      if (!student) {
+        throw Object.assign(new Error('Student record not found.'), { code: 'RECORD_NOT_FOUND', status: 404 });
+      }
+      const nowIso = new Date().toISOString();
+      let account = db.studentAccounts.find((a) => a.studentId === studentId);
+
+      let issuedPassword: string | undefined;
+      if (input.autoGenerate) {
+        issuedPassword = generateReadableTempPassword();
+      } else if (input.password && input.password.trim().length > 0) {
+        const trimmed = input.password.trim();
+        if (trimmed.length < 6) {
+          throw Object.assign(new Error('Student portal password must be at least 6 characters.'), {
+            code: 'VALIDATION_ERROR',
+            status: 400,
+          });
+        }
+        issuedPassword = trimmed;
+      }
+
+      if (!account) {
+        const finalPwd = issuedPassword ?? generateReadableTempPassword();
+        issuedPassword = finalPwd;
+        const { hash, salt } = hashPassword(finalPwd);
+        account = {
+          studentId,
+          passwordHash: hash,
+          passwordSalt: salt,
+          status: input.status ?? 'Active',
+          mustChangePassword: true,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        db.studentAccounts.push(account);
+      } else {
+        if (issuedPassword) {
+          const { hash, salt } = hashPassword(issuedPassword);
+          account.passwordHash = hash;
+          account.passwordSalt = salt;
+          account.mustChangePassword = true;
+        }
+        if (input.status) {
+          account.status = input.status;
+        }
+        account.updatedAt = nowIso;
+      }
+
+      db.auditLogs.unshift({
+        auditId: `AUD-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+        userId: actor.userId,
+        userName: actor.fullName,
+        userRole: actor.role,
+        actionType: issuedPassword ? 'STUDENT_PORTAL_PASSWORD_RESET' : 'STUDENT_PORTAL_STATUS_UPDATED',
+        affectedEntity: 'StudentPortalAccount',
+        affectedRecordId: studentId,
+        updatedValue: { status: account.status, passwordReset: Boolean(issuedPassword) },
+        timestamp: nowIso,
+        requestId,
+      });
+
+      return {
+        account: {
+          studentId: account.studentId,
+          hasAccount: true,
+          status: account.status,
+          mustChangePassword: account.mustChangePassword,
+          lastLoginAt: account.lastLoginAt,
+          updatedAt: account.updatedAt,
+        },
+        issuedPassword,
+      };
+    });
+  },
+
+  async changeOwnStudentPassword(
+    studentUser: PublicUser,
+    currentPassword: string,
+    newPassword: string,
+    requestId: string
+  ): Promise<{ changed: boolean }> {
+    const sid = studentUser.studentId;
+    if (!sid || studentUser.role !== 'STUDENT') {
+      throw Object.assign(new Error('Only authenticated students can change their portal password here.'), {
+        code: 'ACCESS_DENIED',
+        status: 403,
+      });
+    }
+    if (newPassword.trim().length < 6) {
+      throw Object.assign(new Error('New password must be at least 6 characters long.'), {
+        code: 'VALIDATION_ERROR',
+        status: 400,
+      });
+    }
+    return mmsRepository.withWriteLock((db) => {
+      const account = db.studentAccounts.find((a) => a.studentId === sid);
+      if (!account || account.status !== 'Active') {
+        throw Object.assign(new Error('Student portal account is not active.'), {
+          code: 'ACCESS_DENIED',
+          status: 403,
+        });
+      }
+      if (!verifyPassword(currentPassword, account.passwordHash, account.passwordSalt)) {
+        throw Object.assign(new Error('Current password is incorrect.'), {
+          code: 'AUTH_REQUIRED',
+          status: 401,
+        });
+      }
+      const { hash, salt } = hashPassword(newPassword.trim());
+      const nowIso = new Date().toISOString();
+      account.passwordHash = hash;
+      account.passwordSalt = salt;
+      account.mustChangePassword = false;
+      account.updatedAt = nowIso;
+
+      db.auditLogs.unshift({
+        auditId: `AUD-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+        userId: studentUser.userId,
+        userName: studentUser.fullName,
+        userRole: 'STUDENT',
+        actionType: 'STUDENT_PASSWORD_CHANGED',
+        affectedEntity: 'StudentPortalAccount',
+        affectedRecordId: sid,
+        timestamp: nowIso,
+        requestId,
+      });
+
+      return { changed: true };
+    });
   },
 
   logout(token: string | undefined): void {
@@ -352,6 +650,13 @@ export const authService = {
   async updateLanguage(userId: string, language: 'en' | 'bn'): Promise<PublicUser | null> {
     return mmsRepository.withWriteLock(
       (db) => {
+        if (userId.startsWith('STU-')) {
+          const sid = userId.slice(4);
+          const student = db.students.find((s) => s.studentId === sid);
+          const account = db.studentAccounts.find((a) => a.studentId === sid);
+          if (!student || !account) return null;
+          return toPublicStudentUser(student, account, language);
+        }
         const target = db.users.find((u) => u.userId === userId);
         if (!target) return null;
         target.preferredLanguage = language;

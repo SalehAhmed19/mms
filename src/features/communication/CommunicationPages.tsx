@@ -15,6 +15,7 @@ import {
   selectClass,
 } from '../../components/ui/primitives';
 import { useFinanceData } from '../finance/useFinanceData';
+import { SensitiveAmount } from '../../components/ui/SensitiveAmount';
 import {
   buildWhatsAppLink,
   exportToCsv,
@@ -264,9 +265,13 @@ export function PaymentRemindersPage() {
                       <span className="font-semibold text-[#172033]">{st?.fullName || o.studentId}</span>
                       <span className="font-mono text-[12px] text-[#4263EB]">{o.studentId}</span>
                       <StatusBadge status={o.paymentStatus} />
-                      <span className="text-[12px] font-bold text-[#D94848] tabular-nums">
-                        Due: {formatBdt(o.totalOutstanding)}
-                      </span>
+                      <SensitiveAmount
+                        amount={o.totalOutstanding}
+                        prefix="Due: "
+                        size="sm"
+                        label={`${st?.fullName || o.studentId} outstanding due`}
+                        className="text-[12px] font-bold text-[#D94848]"
+                      />
                     </div>
                     <p className="text-[12px] text-[#64748B] leading-relaxed">{msg}</p>
                   </div>

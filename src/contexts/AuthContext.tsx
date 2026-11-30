@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useQueryClient } from '@tanstack/react-query';
 import type { Permission, PublicUser } from '../types/mms';
 import { apiRequest, setAuthToken } from '../services/api/apiClient';
 
@@ -18,6 +19,7 @@ interface AuthContextValue {
   toasts: ToastItem[];
   bootstrapSuperAdmin: (input: { fullName: string; email: string; password: string }) => Promise<void>;
   login: (input: { email: string; password: string }) => Promise<void>;
+  loginStudent: (input: { studentId: string; password: string }) => Promise<void>;
   logout: () => Promise<void>;
   setLanguage: (lang: 'en' | 'bn') => void;
   can: (permission: Permission) => boolean;
@@ -29,6 +31,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const { i18n } = useTranslation();
+  const queryClient = useQueryClient();
   const [user, setUser] = useState<PublicUser | null>(null);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -118,13 +121,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         body: input,
       });
       if (res.data) {
+        queryClient.clear();
         setAuthToken(res.data.token);
         setUser(res.data.user);
         applyLanguage(res.data.user.preferredLanguage || 'en');
         notify({ variant: 'success', title: res.message });
       }
     },
-    [applyLanguage, notify]
+    [applyLanguage, notify, queryClient]
+  );
+
+  const loginStudent = useCallback(
+    async (input: { studentId: string; password: string }) => {
+      const res = await apiRequest<{ user: PublicUser; token: string }>('/auth/student-login', {
+        method: 'POST',
+        body: {
+          studentId: input.studentId.trim().toUpperCase(),
+          password: input.password,
+        },
+      });
+      if (res.data) {
+        queryClient.clear();
+        setAuthToken(res.data.token);
+        setUser(res.data.user);
+        applyLanguage(res.data.user.preferredLanguage || 'en');
+        notify({ variant: 'success', title: res.message });
+      }
+    },
+    [applyLanguage, notify, queryClient]
   );
 
   const logout = useCallback(async () => {
@@ -135,8 +159,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     setAuthToken(null);
     setUser(null);
+    queryClient.clear();
     notify({ variant: 'info', title: 'Signed out successfully' });
-  }, [notify]);
+  }, [notify, queryClient]);
 
   const can = useCallback(
     (permission: Permission) => {
@@ -155,6 +180,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         toasts,
         bootstrapSuperAdmin,
         login,
+        loginStudent,
         logout,
         setLanguage,
         can,

@@ -31,7 +31,7 @@ import {
   type InstitutionalReceiptData,
 } from '../../lib/receiptBuilder';
 import { downloadReceiptPdf } from '../../lib/receiptPdf';
-import { formatBdt } from '../../lib/utils';
+import { SensitiveAmount } from '../../components/ui/SensitiveAmount';
 import { getDhakaDateString } from '../../lib/businessRules';
 import { STAFF_STATUSES, TEACHER_STATUSES, filterTeachers } from '../../lib/academicHelpers';
 
@@ -491,16 +491,32 @@ export function TeachersStaffPage({ defaultTab = 'teachers' }: { defaultTab?: 't
                         </td>
                         <td className="px-4 py-3.5 text-right tabular-nums">
                           {tc.compensationCategory === 'FIXED_SALARY' ? (
-                            <span className="font-semibold text-[#172033]">{formatBdt(tc.fixedSalary)}/mo</span>
+                            <SensitiveAmount
+                              amount={tc.fixedSalary}
+                              suffix="/mo"
+                              size="sm"
+                              label={`${tc.fullName} monthly salary`}
+                              className="font-semibold text-[#172033]"
+                            />
                           ) : (
-                            <div>
-                              <div className="font-semibold text-[#15966A]">
-                                Earned: {formatBdt(tc.totalEarnedShare, true)}
-                              </div>
+                            <div className="flex flex-col items-end gap-1">
+                              <SensitiveAmount
+                                amount={tc.totalEarnedShare}
+                                withDecimals
+                                prefix="Earned: "
+                                size="sm"
+                                label={`${tc.fullName} earned share`}
+                                className="font-semibold text-[#15966A]"
+                              />
                               {tc.pendingSettlement > 0 && (
-                                <div className="text-[11px] text-[#D99020]">
-                                  Payable: {formatBdt(tc.pendingSettlement, true)}
-                                </div>
+                                <SensitiveAmount
+                                  amount={tc.pendingSettlement}
+                                  withDecimals
+                                  prefix="Payable: "
+                                  size="sm"
+                                  label={`${tc.fullName} payable settlement`}
+                                  className="text-[11px] font-medium text-[#D99020]"
+                                />
                               )}
                             </div>
                           )}
@@ -617,9 +633,20 @@ export function TeachersStaffPage({ defaultTab = 'teachers' }: { defaultTab?: 't
                             <div className="font-semibold text-[#172033]">{tcInfo?.fullName || sal.teacherId}</div>
                             <div className="font-mono text-[11px] text-[#4263EB]">{sal.teacherId}</div>
                           </td>
-                          <td className="px-4 py-3 text-right tabular-nums">{formatBdt(sal.baseSalary)}</td>
-                          <td className="px-4 py-3 text-right tabular-nums text-[#15966A]">{formatBdt(sal.paidAmount)}</td>
-                          <td className="px-4 py-3 text-right tabular-nums">{formatBdt(sal.outstandingAmount)}</td>
+                          <td className="px-4 py-3 text-right tabular-nums">
+                            <SensitiveAmount amount={sal.baseSalary} size="sm" label="Base salary" />
+                          </td>
+                          <td className="px-4 py-3 text-right tabular-nums text-[#15966A]">
+                            <SensitiveAmount
+                              amount={sal.paidAmount}
+                              size="sm"
+                              label="Paid salary"
+                              className="text-[#15966A]"
+                            />
+                          </td>
+                          <td className="px-4 py-3 text-right tabular-nums">
+                            <SensitiveAmount amount={sal.outstandingAmount} size="sm" label="Outstanding salary" />
+                          </td>
                           <td className="px-4 py-3">
                             <StatusBadge status={sal.status} />
                           </td>
@@ -708,7 +735,12 @@ export function TeachersStaffPage({ defaultTab = 'teachers' }: { defaultTab?: 't
                         <td className="px-4 py-3.5 text-[#64748B]">{st.designation}</td>
                         <td className="px-4 py-3.5 tabular-nums">{st.phone}</td>
                         <td className="px-4 py-3.5 text-right tabular-nums font-medium">
-                          {formatBdt(st.monthlySalary)}
+                          <SensitiveAmount
+                            amount={st.monthlySalary}
+                            size="sm"
+                            label={`${st.fullName} monthly salary`}
+                            className="font-medium text-[#172033]"
+                          />
                         </td>
                         <td className="px-4 py-3.5">
                           <StatusBadge status={st.status} />

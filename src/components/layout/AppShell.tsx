@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Compass,
+  EyeOff,
   Globe,
   LogOut,
   Menu,
@@ -22,12 +23,18 @@ import { cn } from '../../lib/utils';
 import { FEATURE_GUIDES } from '../../lib/featureGuides';
 import { HelpTooltip } from '../ui/HelpTooltip';
 import { GuidedTour, TOUR_STORAGE_KEY } from '../onboarding/GuidedTour';
+import { usePrivacyBlur } from '../ui/SensitiveAmount';
 
 export function AppShell() {
   const { t } = useTranslation();
   const { user, language, setLanguage, logout, can } = useAuth();
+  const { revealedCount, hideAllAmounts } = usePrivacyBlur();
   const location = useLocation();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    hideAllAmounts();
+  }, [location.pathname, hideAllAmounts]);
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -406,6 +413,18 @@ export function AppShell() {
                 </button>
               </div>
             </HelpTooltip>
+
+            {revealedCount > 0 && (
+              <button
+                type="button"
+                onClick={hideAllAmounts}
+                title="Re-blur all revealed salaries and fees"
+                className="h-9 px-2.5 rounded-[8px] border border-[#C7D2FE] bg-[#EEF2FF] hover:bg-[#E0E7FF] text-[#4263EB] text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <EyeOff className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Hide ({revealedCount})</span>
+              </button>
+            )}
 
             {/* Notification Bell */}
             <div className="relative">

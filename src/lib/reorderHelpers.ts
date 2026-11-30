@@ -2,9 +2,11 @@ import type {
   AttendanceEvent,
   AttendanceSession,
   Batch,
+  ClassRoutineSlot,
   Course,
   DiscountRecord,
   Enrollment,
+  ExamScore,
   FeeObligation,
   FeeStructure,
   FinancialLedgerEntry,
@@ -16,6 +18,8 @@ import type {
   RevenueAllocation,
   StaffMember,
   Student,
+  StudentPaymentRequest,
+  StudentPortalAccount,
   Teacher,
   TeacherAssignment,
   TeacherSalaryRecord,
@@ -94,6 +98,9 @@ export interface StudentReorderDbSlice {
   attendanceSessions: AttendanceSession[];
   attendanceEvents: AttendanceEvent[];
   qrTokens: QRToken[];
+  examScores?: ExamScore[];
+  studentAccounts?: StudentPortalAccount[];
+  studentPaymentRequests?: StudentPaymentRequest[];
   idCounters: { student: number; teacher: number; staff: number; payment: number; obligation: number };
 }
 
@@ -108,6 +115,7 @@ export interface TeacherReorderDbSlice {
   attendanceSessions: AttendanceSession[];
   attendanceEvents: AttendanceEvent[];
   qrTokens: QRToken[];
+  classRoutines?: ClassRoutineSlot[];
   idCounters: { student: number; teacher: number; staff: number; payment: number; obligation: number };
 }
 
@@ -209,6 +217,15 @@ export function applyStudentReorderAndRenumberInPlace(
     if (e.personType === 'STUDENT') {
       e.personId = remap(e.personId);
     }
+  });
+  db.examScores?.forEach((sc) => {
+    sc.studentId = remap(sc.studentId);
+  });
+  db.studentAccounts?.forEach((acc) => {
+    acc.studentId = remap(acc.studentId);
+  });
+  db.studentPaymentRequests?.forEach((req) => {
+    req.studentId = remap(req.studentId);
   });
 
   // 3. Remap QR tokens & automatically regenerate active QR tokens for changed student IDs
@@ -325,6 +342,11 @@ export function applyTeacherReorderAndRenumberInPlace(
   db.attendanceEvents.forEach((e) => {
     if (e.personType === 'TEACHER') {
       e.personId = remap(e.personId);
+    }
+  });
+  db.classRoutines?.forEach((slot) => {
+    if (slot.teacherId) {
+      slot.teacherId = remap(slot.teacherId);
     }
   });
 

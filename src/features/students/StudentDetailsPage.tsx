@@ -15,6 +15,8 @@ import {
   Receipt,
   Download,
   Pencil,
+  KeyRound,
+  Copy,
 } from 'lucide-react';
 import { apiRequest } from '../../services/api/apiClient';
 import { useAuth } from '../../contexts/AuthContext';
@@ -29,6 +31,7 @@ import type {
   PaymentApplication,
   QRToken,
   Student,
+  StudentPortalAccountSummary,
   StudentStatus,
   Subject,
 } from '../../types/mms';
@@ -47,6 +50,7 @@ import {
 import { QrIdCardModal } from '../../components/ui/QrIdCardModal';
 import { ReceiptPreviewModal } from '../../components/ui/ReceiptPreviewModal';
 import { HelpTooltip } from '../../components/ui/HelpTooltip';
+import { SensitiveAmount } from '../../components/ui/SensitiveAmount';
 import { FEATURE_GUIDES } from '../../lib/featureGuides';
 import {
   buildStudentPaymentReceipt,
@@ -77,6 +81,7 @@ interface StudentDetailResponse {
   applications: PaymentApplication[];
   attendance: AttendanceSession[];
   qrToken: QRToken | null;
+  portalAccount?: StudentPortalAccountSummary | null;
   auditLogs: AuditLog[];
 }
 
@@ -125,6 +130,9 @@ export function StudentDetailsPage() {
   const [qrOpen, setQrOpen] = useState(false);
   const [selectedReceipt, setSelectedReceipt] = useState<InstitutionalReceiptData | null>(null);
   const [editProfileOpen, setEditProfileOpen] = useState(false);
+  const [portalModalOpen, setPortalModalOpen] = useState(false);
+  const [customPortalPassword, setCustomPortalPassword] = useState('');
+  const [issuedPortalPassword, setIssuedPortalPassword] = useState<string | null>(null);
   const [profileForm, setProfileForm] = useState({
     fullName: '',
     status: 'Active' as StudentStatus,
@@ -280,6 +288,33 @@ export function StudentDetailsPage() {
     },
   });
 
+  const portalPasswordMutation = useMutation({
+    mutationFn: async (opts: {
+      password?: string;
+      autoGenerate?: boolean;
+      status?: 'Active' | 'Disabled';
+    }) => {
+      return apiRequest<{ account: StudentPortalAccountSummary; issuedPassword?: string }>(
+        `/students/${id}/portal-password`,
+        {
+          method: 'POST',
+          body: opts,
+        }
+      );
+    },
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message || 'Student portal credentials updated' });
+      if (res.data?.issuedPassword) {
+        setIssuedPortalPassword(res.data.issuedPassword);
+        setCustomPortalPassword('');
+      }
+      queryClient.invalidateQueries({ queryKey: ['student-detail', id] });
+    },
+    onError: (err: Error) => {
+      notify({ variant: 'error', title: 'Portal update failed', description: err.message });
+    },
+  });
+
   const populateProfileForm = (st: Student) => {
     setProfileForm({
       fullName: st.fullName || '',
@@ -380,6 +415,20 @@ export function StudentDetailsPage() {
               </Button>
             </HelpTooltip>
           )}
+          {canWrite && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setIssuedPortalPassword(null);
+                setCustomPortalPassword('');
+                setPortalModalOpen(true);
+              }}
+            >
+              <KeyRound className="h-4 w-4" />
+              Portal Access
+            </Button>
+          )}
           <Button size="sm" onClick={() => setQrOpen(true)}>
             <QrCode className="h-4 w-4" />
             QR ID Card
@@ -411,11 +460,25 @@ export function StudentDetailsPage() {
           <div className="grid grid-cols-3 gap-4 sm:gap-6 pt-3 md:pt-0 border-t md:border-t-0 border-[#E7EBF2]">
             <div>
               <div className="text-[11px] font-medium uppercase tracking-wider text-[#94A3B8]">Total Paid</div>
-              <div className="text-[18px] font-bold text-[#15966A] tabular-nums">{formatBdt(totalPaid)}</div>
+              <div className="mt-0.5">
+                <SensitiveAmount
+                  amount={totalPaid}
+                  size="lg"
+                  label="Total paid"
+                  className="text-[18px] font-bold text-[#15966A]"
+                />
+              </div>
             </div>
             <div>
               <div className="text-[11px] font-medium uppercase tracking-wider text-[#94A3B8]">Outstanding</div>
-              <div className="text-[18px] font-bold text-[#D94848] tabular-nums">{formatBdt(totalOutstanding)}</div>
+              <div className="mt-0.5">
+                <SensitiveAmount
+                  amount={totalOutstanding}
+                  size="lg"
+                  label="Total outstanding"
+                  className="text-[18px] font-bold text-[#D94848]"
+                />
+              </div>
             </div>
             <div>
               <div className="text-[11px] font-medium uppercase tracking-wider text-[#94A3B8]">Sessions</div>
@@ -491,18 +554,26 @@ export function StudentDetailsPage() {
             <dl className="grid grid-cols-2 gap-y-3 text-[13px]">
               <dt className="text-[#64748B]">Monthly Fee Override</dt>
               <dd className="font-semibold text-[#172033] tabular-nums">
-                {student.monthlyFeeOverride ? formatBdt(student.monthlyFeeOverride) : 'Batch Default'}
+                {student.monthlyFeeOverride ? (
+                  <SensitiveAmount amount={student.monthlyFeeOverride} size="sm" label="Monthly fee override" />
+                ) : (
+                  'Batch Default'
+                )}
               </dd>
               <dt className="text-[#64748B]">Discount Policy</dt>
               <dd className="text-[#172033]">
-                {student.discountType === 'PERCENTAGE'
-                  ? `${student.discountValue || 0}%`
-                  : student.discountType === 'FIXED'
-                    ? formatBdt(student.discountValue || 0)
-                    : 'None'}
+                {student.discountType === 'PERCENTAGE' ? (
+                  `${student.discountValue || 0}%`
+                ) : student.discountType === 'FIXED' ? (
+                  <SensitiveAmount amount={student.discountValue || 0} size="sm" label="Fixed discount" />
+                ) : (
+                  'None'
+                )}
               </dd>
               <dt className="text-[#64748B]">Waiver Amount</dt>
-              <dd className="text-[#172033] tabular-nums">{formatBdt(student.waiverAmount || 0)}</dd>
+              <dd className="text-[#172033] tabular-nums">
+                <SensitiveAmount amount={student.waiverAmount || 0} size="sm" label="Waiver amount" />
+              </dd>
               <dt className="text-[#64748B]">Scholarship Info</dt>
               <dd className="text-[#172033]">{student.scholarshipInfo || '—'}</dd>
               <dt className="text-[#64748B]">Active QR Token</dt>
@@ -601,15 +672,29 @@ export function StudentDetailsPage() {
                           <span className="font-semibold text-[#172033]">{b.name}</span>
                           <StatusBadge status={b.visibility === 'PRIVATE' ? 'Private' : b.status} />
                         </div>
-                        <div className="text-[12px] text-[#64748B] mt-1">
-                          {b.category} · {b.schedule} · Batch Fee {formatBdt(b.monthlyFee)}/mo
+                        <div className="text-[12px] text-[#64748B] mt-1 flex flex-wrap items-center gap-1.5">
+                          <span>{b.category} · {b.schedule} · Batch Fee</span>
+                          <SensitiveAmount
+                            amount={b.monthlyFee}
+                            suffix="/mo"
+                            size="sm"
+                            label={`${b.name} monthly fee`}
+                            className="text-[12px] text-[#243B64]"
+                          />
                         </div>
                         <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11.5px]">
                           <span className="inline-flex items-center px-2 py-0.5 rounded-[5px] font-medium bg-[#EEF2FF] text-[#3550C4] border border-[#C7D2FE]">
                             {student.enrollmentMode === 'SUBJECT_WISE' ? 'Subject-Wise Plan' : 'Complete Batch Plan'}
                           </span>
-                          <span className="text-[#243B64] font-semibold tabular-nums">
-                            Effective Gross: {formatBdt(resolvedFee.grossFee)}/mo
+                          <span className="text-[#243B64] font-semibold tabular-nums inline-flex items-center gap-1">
+                            <span>Effective Gross:</span>
+                            <SensitiveAmount
+                              amount={resolvedFee.grossFee}
+                              suffix="/mo"
+                              size="sm"
+                              label="Effective monthly gross fee"
+                              className="text-[11.5px] font-semibold text-[#243B64]"
+                            />
                           </span>
                         </div>
                       </div>
@@ -651,15 +736,34 @@ export function StudentDetailsPage() {
                             <span className="font-mono text-[11px] font-semibold text-[#4263EB]">
                               {item.subjectCode}
                             </span>
-                            <span className="text-[12px] font-semibold text-[#15966A] tabular-nums">
-                              {formatBdt(item.allocatedNet, item.allocatedNet % 1 !== 0)}/mo
-                            </span>
+                            <SensitiveAmount
+                              amount={item.allocatedNet}
+                              withDecimals={item.allocatedNet % 1 !== 0}
+                              suffix="/mo"
+                              size="sm"
+                              label={`${item.subjectName} monthly fee`}
+                              className="text-[12px] font-semibold text-[#15966A]"
+                            />
                           </div>
                           <div className="text-[13px] font-semibold text-[#172033] mt-0.5">{item.subjectName}</div>
                           {item.allocatedDiscount > 0 && (
-                            <div className="text-[11px] text-[#D99020] tabular-nums mt-0.5">
-                              Gross {formatBdt(item.allocatedGross, item.allocatedGross % 1 !== 0)} − Discount{' '}
-                              {formatBdt(item.allocatedDiscount, item.allocatedDiscount % 1 !== 0)}
+                            <div className="text-[11px] text-[#D99020] tabular-nums mt-1 flex flex-wrap items-center gap-1">
+                              <span>Gross</span>
+                              <SensitiveAmount
+                                amount={item.allocatedGross}
+                                withDecimals={item.allocatedGross % 1 !== 0}
+                                size="sm"
+                                label={`${item.subjectName} gross fee`}
+                                className="text-[11px] text-[#D99020]"
+                              />
+                              <span>− Discount</span>
+                              <SensitiveAmount
+                                amount={item.allocatedDiscount}
+                                withDecimals={item.allocatedDiscount % 1 !== 0}
+                                size="sm"
+                                label={`${item.subjectName} discount`}
+                                className="text-[11px] text-[#D99020]"
+                              />
                             </div>
                           )}
                         </div>
@@ -671,11 +775,24 @@ export function StudentDetailsPage() {
                           Total Monthly Payable ({breakdown.items.length} subject
                           {breakdown.items.length === 1 ? '' : 's'})
                         </span>
-                        <span className="font-semibold text-[#243B64] tabular-nums">
-                          {formatBdt(breakdown.netPrincipal)}/mo
+                        <span className="font-semibold text-[#243B64] tabular-nums inline-flex flex-wrap items-center gap-1.5">
+                          <SensitiveAmount
+                            amount={breakdown.netPrincipal}
+                            suffix="/mo"
+                            size="sm"
+                            label="Total monthly payable"
+                            className="font-semibold text-[#243B64]"
+                          />
                           {breakdown.discountAmount + breakdown.waiverAmount > 0 && (
-                            <span className="text-[#D99020] ml-1.5">
-                              (saved {formatBdt(breakdown.discountAmount + breakdown.waiverAmount)} proportionally)
+                            <span className="text-[#D99020] inline-flex items-center gap-1">
+                              <span>(saved</span>
+                              <SensitiveAmount
+                                amount={breakdown.discountAmount + breakdown.waiverAmount}
+                                size="sm"
+                                label="Total monthly savings"
+                                className="text-[11.5px] font-semibold text-[#D99020]"
+                              />
+                              <span>proportionally)</span>
                             </span>
                           )}
                         </span>
@@ -714,14 +831,35 @@ export function StudentDetailsPage() {
                         {formatMonthYear(o.billingMonth, o.billingYear)}
                         <div className="text-[11px] text-[#64748B]">Due: {o.dueDate}</div>
                       </td>
-                      <td className="px-4 py-3 text-right tabular-nums">{formatBdt(o.netPrincipal)}</td>
-                      <td className="px-4 py-3 text-right tabular-nums text-[#15966A]">{formatBdt(o.paidPrincipal)}</td>
+                      <td className="px-4 py-3 text-right tabular-nums">
+                        <SensitiveAmount amount={o.netPrincipal} size="sm" label="Net principal" />
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums text-[#15966A]">
+                        <SensitiveAmount
+                          amount={o.paidPrincipal}
+                          size="sm"
+                          label="Paid principal"
+                          className="text-[#15966A]"
+                        />
+                      </td>
                       <td className="px-4 py-3 text-right tabular-nums text-[#D99020]">
-                        {formatBdt(o.finalFine)}
-                        {o.fineProvisional && <span className="block text-[10px]">Provisional</span>}
+                        <div className="inline-flex flex-col items-end">
+                          <SensitiveAmount
+                            amount={o.finalFine}
+                            size="sm"
+                            label="Late fine"
+                            className="text-[#D99020]"
+                          />
+                          {o.fineProvisional && <span className="block text-[10px] mt-0.5">Provisional</span>}
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums font-semibold text-[#D94848]">
-                        {formatBdt(o.totalOutstanding)}
+                        <SensitiveAmount
+                          amount={o.totalOutstanding}
+                          size="sm"
+                          label="Total due"
+                          className="font-semibold text-[#D94848]"
+                        />
                       </td>
                       <td className="px-4 py-3">
                         <StatusBadge status={o.paymentStatus} />
@@ -769,9 +907,20 @@ export function StudentDetailsPage() {
                           <td className="px-4 py-3 font-mono font-semibold text-[#4263EB]">{p.paymentId}</td>
                           <td className="px-4 py-3">{p.paymentDate}</td>
                           <td className="px-4 py-3">{p.paymentMethod}</td>
-                          <td className="px-4 py-3 text-right tabular-nums">{formatBdt(p.principalPaid)}</td>
-                          <td className="px-4 py-3 text-right tabular-nums">{formatBdt(p.finePaid)}</td>
-                          <td className="px-4 py-3 text-right tabular-nums font-semibold">{formatBdt(p.totalAmount)}</td>
+                          <td className="px-4 py-3 text-right tabular-nums">
+                            <SensitiveAmount amount={p.principalPaid} size="sm" label="Principal paid" />
+                          </td>
+                          <td className="px-4 py-3 text-right tabular-nums">
+                            <SensitiveAmount amount={p.finePaid} size="sm" label="Fine paid" />
+                          </td>
+                          <td className="px-4 py-3 text-right tabular-nums font-semibold">
+                            <SensitiveAmount
+                              amount={p.totalAmount}
+                              size="sm"
+                              label="Total payment"
+                              className="font-semibold text-[#172033]"
+                            />
+                          </td>
                           <td className="px-4 py-3">
                             <StatusBadge status={p.status} />
                           </td>
@@ -1371,6 +1520,112 @@ export function StudentDetailsPage() {
                 placeholder="Optional administrative notes"
               />
             </Field>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Student Portal Access & Password Reset Modal */}
+      <Modal
+        open={portalModalOpen}
+        onClose={() => setPortalModalOpen(false)}
+        title={`Student Portal Access — ${student.studentId}`}
+        description="Manage student login access, issue a fresh one-time password, or temporarily disable portal sign-in."
+        size="md"
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={() => setPortalModalOpen(false)}>
+              Close
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <div className="p-3.5 rounded-[10px] bg-[#F8FAFC] border border-[#E7EBF2] flex items-center justify-between gap-3 text-[13px]">
+            <div>
+              <div className="text-[12px] text-[#64748B]">Portal Login ID</div>
+              <div className="font-mono font-bold text-[#4263EB] text-[15px]">{student.studentId}</div>
+              <div className="text-[11px] text-[#64748B] mt-0.5">
+                {data.portalAccount?.lastLoginAt
+                  ? `Last login: ${formatDateTimeDhaka(data.portalAccount.lastLoginAt)}`
+                  : 'Student has not logged in yet'}
+              </div>
+            </div>
+            <div className="flex flex-col items-end gap-1.5">
+              <StatusBadge status={data.portalAccount?.status || 'Active'} />
+              <button
+                type="button"
+                onClick={() =>
+                  portalPasswordMutation.mutate({
+                    status: data.portalAccount?.status === 'Disabled' ? 'Active' : 'Disabled',
+                  })
+                }
+                className="text-[11px] font-semibold text-[#4263EB] hover:underline cursor-pointer"
+              >
+                {data.portalAccount?.status === 'Disabled' ? 'Enable Login' : 'Disable Login'}
+              </button>
+            </div>
+          </div>
+
+          {issuedPortalPassword && (
+            <div className="p-4 rounded-[10px] bg-[#EAF8F1] border border-[#A7E3C7] space-y-2">
+              <div className="text-[12px] font-semibold text-[#0E6245]">
+                New Student Portal Password Issued (shown once):
+              </div>
+              <div className="flex items-center justify-between gap-2 bg-white px-3 py-2 rounded-[8px] border border-[#A7E3C7]">
+                <span className="font-mono font-bold text-[15px] text-[#172033]">
+                  {issuedPortalPassword}
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(
+                      `Mentorium Student Portal\nStudent ID: ${student.studentId}\nPassword: ${issuedPortalPassword}`
+                    );
+                    notify({ variant: 'success', title: 'Copied Student ID & Password' });
+                  }}
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  Copy
+                </Button>
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-3 pt-2 border-t border-[#E7EBF2]">
+            <Field
+              label="Set Custom Password (Min 6 characters)"
+              helperText="Enter a password to assign manually, or use Auto-Generate below."
+            >
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={customPortalPassword}
+                  onChange={(e) => setCustomPortalPassword(e.target.value)}
+                  placeholder="Enter custom password"
+                  className={`${inputClass} font-mono`}
+                />
+                <Button
+                  size="sm"
+                  disabled={customPortalPassword.trim().length < 6}
+                  loading={portalPasswordMutation.isPending}
+                  onClick={() => portalPasswordMutation.mutate({ password: customPortalPassword.trim() })}
+                >
+                  Set Password
+                </Button>
+              </div>
+            </Field>
+
+            <Button
+              variant="secondary"
+              size="sm"
+              className="w-full"
+              loading={portalPasswordMutation.isPending}
+              onClick={() => portalPasswordMutation.mutate({ autoGenerate: true })}
+            >
+              <KeyRound className="h-4 w-4" />
+              Auto-Generate New Password
+            </Button>
           </div>
         </div>
       </Modal>

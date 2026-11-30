@@ -26,6 +26,11 @@ export interface ResettableStoreSlice {
   attendanceSessions: unknown[];
   attendanceEvents: unknown[];
   googleSyncLogs: unknown[];
+  exams?: unknown[];
+  examScores?: unknown[];
+  classRoutines?: unknown[];
+  studentAccounts?: unknown[];
+  studentPaymentRequests?: unknown[];
   idCounters: {
     student: number;
     teacher: number;
@@ -81,6 +86,11 @@ export function clearDemoRecordsInPlace(
   db.attendanceSessions = [];
   db.attendanceEvents = [];
   db.googleSyncLogs = [];
+  if (db.exams) db.exams = [];
+  if (db.examScores) db.examScores = [];
+  if (db.classRoutines) db.classRoutines = [];
+  if (db.studentAccounts) db.studentAccounts = [];
+  if (db.studentPaymentRequests) db.studentPaymentRequests = [];
 
   const existingCurrent = db.academicSessions.find((s) => s.isCurrent && s.status === 'Active');
   const activeSession: AcademicSession = existingCurrent

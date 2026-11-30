@@ -10,9 +10,12 @@ import type {
   BackupRecord,
   Batch,
   CharityLedgerEntry,
+  ClassRoutineSlot,
   Course,
   DiscountRecord,
   Enrollment,
+  ExamRecord,
+  ExamScore,
   FeeObligation,
   FeeStructure,
   FinancialLedgerEntry,
@@ -25,6 +28,8 @@ import type {
   RevenueAllocation,
   StaffMember,
   Student,
+  StudentPaymentRequest,
+  StudentPortalAccount,
   Subject,
   SystemSettings,
   Teacher,
@@ -103,6 +108,11 @@ export interface MmsDatabaseSchema {
   attendanceSessions: AttendanceSession[];
   attendanceEvents: AttendanceEvent[];
   googleSyncLogs: GoogleSyncLog[];
+  exams: ExamRecord[];
+  examScores: ExamScore[];
+  classRoutines: ClassRoutineSlot[];
+  studentAccounts: StudentPortalAccount[];
+  studentPaymentRequests: StudentPaymentRequest[];
   idCounters: {
     student: number;
     teacher: number;
@@ -1700,6 +1710,304 @@ function buildDemoSeed(): MmsDatabaseSchema {
     },
   ];
 
+  // Academic Exams (Weekly, Monthly, Model Tests) for Leaderboards & Report Cards
+  const exams: ExamRecord[] = [
+    {
+      examId: 'EXM-001',
+      title: 'Weekly Quiz 01 — Physics & Motion',
+      examType: 'WEEKLY',
+      className: 'Class 10',
+      batchId: 'BAT-001',
+      subjectId: 'SUB-001',
+      examDate: `${currentYear}-${currentMonthStr}-06`,
+      totalMarks: 50,
+      passMarks: 17,
+      createdBy: 'USR-SUPER-001',
+      createdAt: `${currentYear}-${currentMonthStr}-06T10:00:00.000Z`,
+      updatedAt: `${currentYear}-${currentMonthStr}-06T10:00:00.000Z`,
+    },
+    {
+      examId: 'EXM-002',
+      title: 'Weekly Quiz 02 — General Mathematics',
+      examType: 'WEEKLY',
+      className: 'Class 10',
+      batchId: 'BAT-001',
+      subjectId: 'SUB-003',
+      examDate: `${currentYear}-${currentMonthStr}-13`,
+      totalMarks: 50,
+      passMarks: 17,
+      createdBy: 'USR-SUPER-001',
+      createdAt: `${currentYear}-${currentMonthStr}-13T10:00:00.000Z`,
+      updatedAt: `${currentYear}-${currentMonthStr}-13T10:00:00.000Z`,
+    },
+    {
+      examId: 'EXM-003',
+      title: 'Monthly Evaluation — Chemistry',
+      examType: 'MONTHLY',
+      className: 'Class 10',
+      batchId: 'BAT-001',
+      subjectId: 'SUB-002',
+      examDate: `${currentYear}-${currentMonthStr}-18`,
+      totalMarks: 100,
+      passMarks: 33,
+      createdBy: 'USR-SUPER-001',
+      createdAt: `${currentYear}-${currentMonthStr}-18T10:00:00.000Z`,
+      updatedAt: `${currentYear}-${currentMonthStr}-18T10:00:00.000Z`,
+    },
+    {
+      examId: 'EXM-004',
+      title: 'SSC Full Model Test 01',
+      examType: 'MODEL_TEST',
+      className: 'Class 10',
+      batchId: 'BAT-001',
+      subjectId: 'SUB-001',
+      examDate: `${prevYear}-${prevMonthStr}-24`,
+      totalMarks: 100,
+      passMarks: 33,
+      createdBy: 'USR-SUPER-001',
+      createdAt: `${prevYear}-${prevMonthStr}-24T10:00:00.000Z`,
+      updatedAt: `${prevYear}-${prevMonthStr}-24T10:00:00.000Z`,
+    },
+    {
+      examId: 'EXM-005',
+      title: 'Weekly Quiz — HSC ICT Logic Gates',
+      examType: 'WEEKLY',
+      className: 'Class 12',
+      batchId: 'BAT-002',
+      subjectId: 'SUB-004',
+      examDate: `${currentYear}-${currentMonthStr}-09`,
+      totalMarks: 50,
+      passMarks: 17,
+      createdBy: 'USR-SUPER-001',
+      createdAt: `${currentYear}-${currentMonthStr}-09T10:00:00.000Z`,
+      updatedAt: `${currentYear}-${currentMonthStr}-09T10:00:00.000Z`,
+    },
+    {
+      examId: 'EXM-006',
+      title: 'Monthly Exam — HSC ICT Programming',
+      examType: 'MONTHLY',
+      className: 'Class 12',
+      batchId: 'BAT-002',
+      subjectId: 'SUB-004',
+      examDate: `${currentYear}-${currentMonthStr}-17`,
+      totalMarks: 100,
+      passMarks: 33,
+      createdBy: 'USR-SUPER-001',
+      createdAt: `${currentYear}-${currentMonthStr}-17T10:00:00.000Z`,
+      updatedAt: `${currentYear}-${currentMonthStr}-17T10:00:00.000Z`,
+    },
+    {
+      examId: 'EXM-007',
+      title: 'HSC Pre-Board Model Test',
+      examType: 'MODEL_TEST',
+      className: 'Class 12',
+      batchId: 'BAT-002',
+      subjectId: 'SUB-004',
+      examDate: `${prevYear}-${prevMonthStr}-22`,
+      totalMarks: 100,
+      passMarks: 33,
+      createdBy: 'USR-SUPER-001',
+      createdAt: `${prevYear}-${prevMonthStr}-22T10:00:00.000Z`,
+      updatedAt: `${prevYear}-${prevMonthStr}-22T10:00:00.000Z`,
+    },
+    {
+      examId: 'EXM-008',
+      title: 'Monthly Assessment — English Foundation',
+      examType: 'MONTHLY',
+      className: 'Class 8',
+      batchId: 'BAT-004',
+      subjectId: 'SUB-005',
+      examDate: `${currentYear}-${currentMonthStr}-15`,
+      totalMarks: 100,
+      passMarks: 33,
+      createdBy: 'USR-SUPER-001',
+      createdAt: `${currentYear}-${currentMonthStr}-15T10:00:00.000Z`,
+      updatedAt: `${currentYear}-${currentMonthStr}-15T10:00:00.000Z`,
+    },
+  ];
+
+  const examScores: ExamScore[] = [
+    // EXM-001 (Class 10 Weekly Physics / 50) -> S001 1st
+    { scoreId: 'SCR-001', examId: 'EXM-001', studentId: 'MIE-S001', obtainedMarks: 47, remarks: 'Outstanding accuracy', recordedBy: 'Super Administrator', recordedAt: isoNow },
+    { scoreId: 'SCR-002', examId: 'EXM-001', studentId: 'MIE-S003', obtainedMarks: 44, remarks: 'Strong analytical steps', recordedBy: 'Super Administrator', recordedAt: isoNow },
+    { scoreId: 'SCR-003', examId: 'EXM-001', studentId: 'MIE-S006', obtainedMarks: 39, remarks: 'Good effort', recordedBy: 'Super Administrator', recordedAt: isoNow },
+    // EXM-002 (Class 10 Weekly Math / 50) -> S001 1st
+    { scoreId: 'SCR-004', examId: 'EXM-002', studentId: 'MIE-S001', obtainedMarks: 48, remarks: 'Top scorer', recordedBy: 'Super Administrator', recordedAt: isoNow },
+    { scoreId: 'SCR-005', examId: 'EXM-002', studentId: 'MIE-S003', obtainedMarks: 46, remarks: 'Very good', recordedBy: 'Super Administrator', recordedAt: isoNow },
+    { scoreId: 'SCR-006', examId: 'EXM-002', studentId: 'MIE-S006', obtainedMarks: 41, remarks: 'Steady improvement', recordedBy: 'Super Administrator', recordedAt: isoNow },
+    // EXM-003 (Class 10 Monthly Chemistry / 100) -> S003 1st
+    { scoreId: 'SCR-007', examId: 'EXM-003', studentId: 'MIE-S001', obtainedMarks: 89, remarks: 'Excellent', recordedBy: 'Super Administrator', recordedAt: isoNow },
+    { scoreId: 'SCR-008', examId: 'EXM-003', studentId: 'MIE-S003', obtainedMarks: 93, remarks: 'Highest in Chemistry', recordedBy: 'Super Administrator', recordedAt: isoNow },
+    { scoreId: 'SCR-009', examId: 'EXM-003', studentId: 'MIE-S006', obtainedMarks: 78, remarks: 'Revise organic reactions', recordedBy: 'Super Administrator', recordedAt: isoNow },
+    // EXM-004 (Class 10 Prev Month Model Test / 100) -> S001 1st
+    { scoreId: 'SCR-010', examId: 'EXM-004', studentId: 'MIE-S001', obtainedMarks: 94, remarks: 'Board-ready performance', recordedBy: 'Super Administrator', recordedAt: isoNow },
+    { scoreId: 'SCR-011', examId: 'EXM-004', studentId: 'MIE-S003', obtainedMarks: 88, remarks: 'Strong overall', recordedBy: 'Super Administrator', recordedAt: isoNow },
+    { scoreId: 'SCR-012', examId: 'EXM-004', studentId: 'MIE-S006', obtainedMarks: 80, remarks: 'Consistent A+', recordedBy: 'Super Administrator', recordedAt: isoNow },
+    // EXM-005 (Class 12 Weekly ICT / 50) -> S002 1st
+    { scoreId: 'SCR-013', examId: 'EXM-005', studentId: 'MIE-S002', obtainedMarks: 46, remarks: 'Clean circuit diagrams', recordedBy: 'Super Administrator', recordedAt: isoNow },
+    { scoreId: 'SCR-014', examId: 'EXM-005', studentId: 'MIE-S004', obtainedMarks: 41, remarks: 'Good grasp of Boolean algebra', recordedBy: 'Super Administrator', recordedAt: isoNow },
+    // EXM-006 (Class 12 Monthly ICT / 100) -> S002 1st
+    { scoreId: 'SCR-015', examId: 'EXM-006', studentId: 'MIE-S002', obtainedMarks: 91, remarks: 'Excellent C programming logic', recordedBy: 'Super Administrator', recordedAt: isoNow },
+    { scoreId: 'SCR-016', examId: 'EXM-006', studentId: 'MIE-S004', obtainedMarks: 82, remarks: 'Good improvement', recordedBy: 'Super Administrator', recordedAt: isoNow },
+    // EXM-007 (Class 12 Prev Month Model Test / 100) -> S004 1st
+    { scoreId: 'SCR-017', examId: 'EXM-007', studentId: 'MIE-S002', obtainedMarks: 85, remarks: 'Strong MCQ score', recordedBy: 'Super Administrator', recordedAt: isoNow },
+    { scoreId: 'SCR-018', examId: 'EXM-007', studentId: 'MIE-S004', obtainedMarks: 89, remarks: 'Top in pre-board test', recordedBy: 'Super Administrator', recordedAt: isoNow },
+    // EXM-008 (Class 8 Monthly English / 100) -> S005 1st
+    { scoreId: 'SCR-019', examId: 'EXM-008', studentId: 'MIE-S005', obtainedMarks: 87, remarks: 'Great writing fluency', recordedBy: 'Super Administrator', recordedAt: isoNow },
+  ];
+
+  // Weekly Class Routine Slots
+  const classRoutines: ClassRoutineSlot[] = [
+    {
+      slotId: 'RTN-001',
+      batchId: 'BAT-001',
+      className: 'Class 10',
+      subjectId: 'SUB-001',
+      teacherId: 'MIE-T001',
+      dayOfWeek: 'Saturday',
+      startTime: '16:00',
+      endTime: '17:15',
+      room: 'Room 201',
+      notes: 'Physics Theory & Numericals',
+      createdAt: isoNow,
+      updatedAt: isoNow,
+    },
+    {
+      slotId: 'RTN-002',
+      batchId: 'BAT-001',
+      className: 'Class 10',
+      subjectId: 'SUB-003',
+      teacherId: 'MIE-T001',
+      dayOfWeek: 'Monday',
+      startTime: '16:00',
+      endTime: '17:15',
+      room: 'Room 201',
+      notes: 'General & Higher Mathematics',
+      createdAt: isoNow,
+      updatedAt: isoNow,
+    },
+    {
+      slotId: 'RTN-003',
+      batchId: 'BAT-001',
+      className: 'Class 10',
+      subjectId: 'SUB-002',
+      teacherId: 'MIE-T003',
+      dayOfWeek: 'Wednesday',
+      startTime: '16:00',
+      endTime: '17:15',
+      room: 'Room 201',
+      notes: 'Chemistry Concepts & Equations',
+      createdAt: isoNow,
+      updatedAt: isoNow,
+    },
+    {
+      slotId: 'RTN-004',
+      batchId: 'BAT-002',
+      className: 'Class 12',
+      subjectId: 'SUB-004',
+      teacherId: 'MIE-T002',
+      dayOfWeek: 'Sunday',
+      startTime: '18:00',
+      endTime: '19:30',
+      room: 'ICT Lab 01',
+      notes: 'Digital Logic & C Programming',
+      createdAt: isoNow,
+      updatedAt: isoNow,
+    },
+    {
+      slotId: 'RTN-005',
+      batchId: 'BAT-002',
+      className: 'Class 12',
+      subjectId: 'SUB-004',
+      teacherId: 'MIE-T002',
+      dayOfWeek: 'Tuesday',
+      startTime: '18:00',
+      endTime: '19:30',
+      room: 'ICT Lab 01',
+      notes: 'Web Design & HTML/SQL Practice',
+      createdAt: isoNow,
+      updatedAt: isoNow,
+    },
+    {
+      slotId: 'RTN-006',
+      batchId: 'BAT-002',
+      className: 'Class 12',
+      subjectId: 'SUB-004',
+      teacherId: 'MIE-T002',
+      dayOfWeek: 'Thursday',
+      startTime: '18:00',
+      endTime: '19:30',
+      room: 'ICT Lab 01',
+      notes: 'Board Question Solving & Quiz',
+      createdAt: isoNow,
+      updatedAt: isoNow,
+    },
+    {
+      slotId: 'RTN-007',
+      batchId: 'BAT-004',
+      className: 'Class 8',
+      subjectId: 'SUB-005',
+      teacherId: 'MIE-T003',
+      dayOfWeek: 'Saturday',
+      startTime: '14:30',
+      endTime: '15:45',
+      room: 'Room 104',
+      notes: 'English Grammar & Composition',
+      createdAt: isoNow,
+      updatedAt: isoNow,
+    },
+    {
+      slotId: 'RTN-008',
+      batchId: 'BAT-004',
+      className: 'Class 8',
+      subjectId: 'SUB-003',
+      teacherId: 'MIE-T001',
+      dayOfWeek: 'Tuesday',
+      startTime: '14:30',
+      endTime: '15:45',
+      room: 'Room 104',
+      notes: 'Junior Mathematics Foundation',
+      createdAt: isoNow,
+      updatedAt: isoNow,
+    },
+  ];
+
+  // Auto-provision salted scrypt Student Portal accounts for all seeded students
+  const studentAccounts: StudentPortalAccount[] = students.map((s) => {
+    const salt = crypto.randomBytes(16).toString('hex');
+    const randomInitial = crypto.randomBytes(12).toString('hex');
+    const hash = crypto.scryptSync(randomInitial, salt, 64).toString('hex');
+    return {
+      studentId: s.studentId,
+      passwordHash: hash,
+      passwordSalt: salt,
+      status: 'Active',
+      mustChangePassword: true,
+      createdAt: s.createdAt,
+      updatedAt: isoNow,
+    };
+  });
+
+  const studentPaymentRequests: StudentPaymentRequest[] = [
+    {
+      requestId: 'SPR-001',
+      studentId: 'MIE-S003',
+      obligationId: 'OBL-003',
+      billingMonth: currentMonth,
+      billingYear: currentYear,
+      amount: 1000,
+      principalPortion: 1000,
+      finePortion: 0,
+      paymentMethod: 'Mobile Financial Services',
+      providerName: 'bKash',
+      senderAccount: '01733-567890',
+      transactionId: 'BKS9X4421M',
+      note: 'Remaining balance for current month tuition',
+      status: 'Pending',
+      submittedAt: isoNow,
+    },
+  ];
+
   return {
     version: 1,
     stateVersion: 1,
@@ -1730,6 +2038,11 @@ function buildDemoSeed(): MmsDatabaseSchema {
     attendanceSessions,
     attendanceEvents,
     googleSyncLogs,
+    exams,
+    examScores,
+    classRoutines,
+    studentAccounts,
+    studentPaymentRequests,
     idCounters: {
       student: students.length,
       teacher: teachers.length,
@@ -1759,6 +2072,38 @@ function buildDemoSeed(): MmsDatabaseSchema {
     },
     backups: [],
   };
+}
+
+/**
+ * Ensures older JSON stores or remote Google Sheet snapshots seamlessly receive new collections
+ * and auto-provision Student Portal accounts for any existing students missing one.
+ */
+function normalizeDatabaseSchema(db: MmsDatabaseSchema): MmsDatabaseSchema {
+  if (!Array.isArray(db.exams)) db.exams = [];
+  if (!Array.isArray(db.examScores)) db.examScores = [];
+  if (!Array.isArray(db.classRoutines)) db.classRoutines = [];
+  if (!Array.isArray(db.studentAccounts)) db.studentAccounts = [];
+  if (!Array.isArray(db.studentPaymentRequests)) db.studentPaymentRequests = [];
+
+  const existingIds = new Set(db.studentAccounts.map((a) => a.studentId));
+  const nowIso = new Date().toISOString();
+  for (const st of db.students) {
+    if (!existingIds.has(st.studentId)) {
+      const salt = crypto.randomBytes(16).toString('hex');
+      const hash = crypto.scryptSync(crypto.randomBytes(12).toString('hex'), salt, 64).toString('hex');
+      db.studentAccounts.push({
+        studentId: st.studentId,
+        passwordHash: hash,
+        passwordSalt: salt,
+        status: 'Active',
+        mustChangePassword: true,
+        createdAt: st.createdAt || nowIso,
+        updatedAt: nowIso,
+      });
+      existingIds.add(st.studentId);
+    }
+  }
+  return db;
 }
 
 class MmsRepository {
@@ -1808,7 +2153,7 @@ class MmsRepository {
         if (typeof parsed.stateVersion !== 'number') {
           parsed.stateVersion = 1;
         }
-        this.db = parsed;
+        this.db = normalizeDatabaseSchema(parsed);
         this.persistSync();
       }
     }
@@ -1919,7 +2264,7 @@ class MmsRepository {
       ...(res.data.spreadsheetUrl ? { connectedSpreadsheetUrl: res.data.spreadsheetUrl } : {}),
       ...(res.data.ownerEmail ? { connectedGoogleEmail: res.data.ownerEmail } : {}),
     };
-    this.db = parsed;
+    this.db = normalizeDatabaseSchema(parsed);
     this.persistSync();
     return {
       restored: true,
@@ -1935,13 +2280,13 @@ class MmsRepository {
     if (fs.existsSync(STORE_PATH)) {
       try {
         const raw = fs.readFileSync(STORE_PATH, 'utf8');
-        this.db = JSON.parse(raw) as MmsDatabaseSchema;
+        this.db = normalizeDatabaseSchema(JSON.parse(raw) as MmsDatabaseSchema);
         return this.db;
       } catch {
         // Fallback to fresh seed if store was corrupted
       }
     }
-    this.db = buildDemoSeed();
+    this.db = normalizeDatabaseSchema(buildDemoSeed());
     this.persistSync();
     return this.db;
   }
@@ -2092,7 +2437,7 @@ class MmsRepository {
     restored.users = existingUsers;
     restored.bootstrapped = existingBootstrapped;
     restored.backups = existingBackups;
-    this.db = restored;
+    this.db = normalizeDatabaseSchema(restored);
     this.persistSync();
 
     return { safetyBackupId: safety.backupId, restoredBackupId: backupId };

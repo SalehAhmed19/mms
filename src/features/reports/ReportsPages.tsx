@@ -24,6 +24,7 @@ import {
   PageHeader,
 } from '../../components/ui/primitives';
 import { useFinanceData } from '../finance/useFinanceData';
+import { SensitiveAmount } from '../../components/ui/SensitiveAmount';
 import { exportToCsv, exportToXlsx, formatBdt, printCurrentReport } from '../../lib/utils';
 
 export function AcademicReportsPage() {
@@ -149,19 +150,47 @@ export function FinancialReportsPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Card className="p-4">
           <div className="text-[12px] text-[#64748B]">Net Billed Principal</div>
-          <div className="text-[22px] font-bold text-[#243B64] tabular-nums mt-1">{formatBdt(totalNet)}</div>
+          <div className="mt-1.5">
+            <SensitiveAmount
+              amount={totalNet}
+              size="lg"
+              label="Net billed principal"
+              className="text-[20px] font-bold text-[#243B64]"
+            />
+          </div>
         </Card>
         <Card className="p-4">
           <div className="text-[12px] text-[#64748B]">Collected Principal</div>
-          <div className="text-[22px] font-bold text-[#15966A] tabular-nums mt-1">{formatBdt(totalCollected)}</div>
+          <div className="mt-1.5">
+            <SensitiveAmount
+              amount={totalCollected}
+              size="lg"
+              label="Collected principal"
+              className="text-[20px] font-bold text-[#15966A]"
+            />
+          </div>
         </Card>
         <Card className="p-4">
           <div className="text-[12px] text-[#64748B]">Outstanding Principal</div>
-          <div className="text-[22px] font-bold text-[#D94848] tabular-nums mt-1">{formatBdt(totalOutstanding)}</div>
+          <div className="mt-1.5">
+            <SensitiveAmount
+              amount={totalOutstanding}
+              size="lg"
+              label="Outstanding principal"
+              className="text-[20px] font-bold text-[#D94848]"
+            />
+          </div>
         </Card>
         <Card className="p-4">
           <div className="text-[12px] text-[#64748B]">Net Late Fines</div>
-          <div className="text-[22px] font-bold text-[#D99020] tabular-nums mt-1">{formatBdt(totalFines)}</div>
+          <div className="mt-1.5">
+            <SensitiveAmount
+              amount={totalFines}
+              size="lg"
+              label="Net late fines"
+              className="text-[20px] font-bold text-[#D99020]"
+            />
+          </div>
         </Card>
       </div>
     </div>
