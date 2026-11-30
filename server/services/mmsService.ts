@@ -63,6 +63,7 @@ import {
   syncBatchTeacherLinks,
   syncCourseTeacherLinks,
 } from '../../src/lib/academicHelpers';
+import { canRoleTakeAttendanceForPerson } from '../../src/lib/attendanceHelpers';
 import {
   buildWorkbookSnapshotPayload,
   validateAppsScriptWebAppUrl,
@@ -2492,9 +2493,26 @@ export const mmsService = {
       allSessions: db.attendanceSessions.slice(0, 200),
       recentEvents: db.attendanceEvents.slice(0, 50),
       qrTokens: db.qrTokens.filter((t) => t.status === 'Active'),
-      students: db.students.map((s) => ({ studentId: s.studentId, fullName: s.fullName, batchIds: s.batchIds, status: s.status })),
-      teachers: db.teachers.map((t) => ({ teacherId: t.teacherId, fullName: t.fullName, status: t.status })),
-      staff: db.staff.map((st) => ({ staffId: st.staffId, fullName: st.fullName, status: st.status })),
+      students: db.students.map((s) => ({
+        studentId: s.studentId,
+        fullName: s.fullName,
+        batchIds: s.batchIds,
+        currentClass: s.currentClass,
+        status: s.status,
+      })),
+      teachers: db.teachers.map((t) => ({
+        teacherId: t.teacherId,
+        fullName: t.fullName,
+        specialization: t.specialization,
+        status: t.status,
+      })),
+      staff: db.staff.map((st) => ({
+        staffId: st.staffId,
+        fullName: st.fullName,
+        designation: st.designation,
+        attendanceEligible: st.attendanceEligible,
+        status: st.status,
+      })),
     };
   },
 
@@ -2508,6 +2526,15 @@ export const mmsService = {
       const tokenRecord = db.qrTokens.find((q) => q.tokenValue === cleanedToken);
       if (!tokenRecord) {
         throw appError('Invalid QR token: no matching institutional profile found.', 'RECORD_NOT_FOUND', 404);
+      }
+
+      const teacherAuth = canRoleTakeAttendanceForPerson(actor.role, tokenRecord.personType);
+      if (!teacherAuth.allowed) {
+        throw appError(
+          teacherAuth.message || 'Only Super Administrator can record teacher attendance.',
+          'FORBIDDEN',
+          403
+        );
       }
 
       let personName = '';
@@ -2661,6 +2688,14 @@ export const mmsService = {
     return mmsRepository.withWriteLock((db) => {
       const session = db.attendanceSessions.find((a) => a.attendanceId === attendanceId);
       if (!session) throw appError('Attendance session not found.', 'RECORD_NOT_FOUND', 404);
+      const teacherAuth = canRoleTakeAttendanceForPerson(actor.role, session.personType);
+      if (!teacherAuth.allowed) {
+        throw appError(
+          teacherAuth.message || 'Only Super Administrator can modify teacher attendance records.',
+          'FORBIDDEN',
+          403
+        );
+      }
       const prev = { status: session.status, exitTimestamp: session.exitTimestamp };
       session.status = input.status;
       if (input.exitTimestamp) {

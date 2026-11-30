@@ -59,6 +59,10 @@ import {
   summarizeTeacherSubjectEarnings,
 } from '../src/lib/subjectRevenue';
 import {
+  canRoleTakeAttendanceForPerson,
+  computeDailyAbsentList,
+} from '../src/lib/attendanceHelpers';
+import {
   applyStudentReorderAndRenumberInPlace,
   applyTeacherReorderAndRenumberInPlace,
   reorderSubsetById,
@@ -2119,6 +2123,132 @@ test('Drag-and-Drop Reorder: Teacher serial swap cascades academic/finance FKs, 
   assert.equal(revokedTeacherQrs.length, 2);
   assert.ok(activeTeacherQrs.every((q) => q.tokenValue.startsWith(`MIEQR-FRESH-${q.personId}-`)));
 });
+
+test('28. Attendance RBAC: Teacher attendance restricted exclusively to SUPER_ADMIN', () => {
+  // Super Admin can take attendance for everyone
+  assert.equal(canRoleTakeAttendanceForPerson('SUPER_ADMIN', 'TEACHER').allowed, true);
+  assert.equal(canRoleTakeAttendanceForPerson('SUPER_ADMIN', 'STUDENT').allowed, true);
+  assert.equal(canRoleTakeAttendanceForPerson('SUPER_ADMIN', 'STAFF').allowed, true);
+
+  // Admin & Attendance Operator CANNOT take or correct Teacher attendance
+  const adminTeacher = canRoleTakeAttendanceForPerson('ADMIN', 'TEACHER');
+  assert.equal(adminTeacher.allowed, false);
+  assert.match(adminTeacher.message || '', /Super Administrator/i);
+
+  const operatorTeacher = canRoleTakeAttendanceForPerson('ATTENDANCE_OPERATOR', 'TEACHER');
+  assert.equal(operatorTeacher.allowed, false);
+
+  const missingRoleTeacher = canRoleTakeAttendanceForPerson(undefined, 'TEACHER');
+  assert.equal(missingRoleTeacher.allowed, false);
+
+  // Admin & Attendance Operator CAN still take Student & Staff attendance
+  assert.equal(canRoleTakeAttendanceForPerson('ADMIN', 'STUDENT').allowed, true);
+  assert.equal(canRoleTakeAttendanceForPerson('ADMIN', 'STAFF').allowed, true);
+  assert.equal(canRoleTakeAttendanceForPerson('ATTENDANCE_OPERATOR', 'STUDENT').allowed, true);
+  assert.equal(canRoleTakeAttendanceForPerson('ATTENDANCE_OPERATOR', 'STAFF').allowed, true);
+});
+
+test('29. Daily Absent List: computes absent active students/teachers/staff with QR tokens and filters cleanly', () => {
+  const targetDate = '2026-11-30';
+  const dailySessions: AttendanceSession[] = [
+    {
+      attendanceId: 'ATT-1',
+      personId: 'MIE-S001',
+      personName: 'Arafat Hossain',
+      personType: 'STUDENT',
+      date: targetDate,
+      entryTimestamp: '2026-11-30T03:00:00.000Z',
+      status: 'Incomplete Session',
+      qrTokenId: 'QRT-1',
+      createdAt: '2026-11-30T03:00:00.000Z',
+      updatedAt: '2026-11-30T03:00:00.000Z',
+    },
+    {
+      attendanceId: 'ATT-2',
+      personId: 'MIE-S003',
+      personName: 'Nusrat Jahan',
+      personType: 'STUDENT',
+      date: targetDate,
+      status: 'Absent',
+      qrTokenId: 'QRT-3',
+      createdAt: '2026-11-30T04:00:00.000Z',
+      updatedAt: '2026-11-30T04:00:00.000Z',
+    },
+  ];
+
+  const students = [
+    { studentId: 'MIE-S001', fullName: 'Arafat Hossain', currentClass: 'Class 10', status: 'Active' },
+    { studentId: 'MIE-S002', fullName: 'Tasnim Akter', currentClass: 'Class 9', status: 'Active' },
+    { studentId: 'MIE-S003', fullName: 'Nusrat Jahan', currentClass: 'Class 8', status: 'Active' },
+    { studentId: 'MIE-S004', fullName: 'Graduated Student', currentClass: 'Class 12', status: 'Inactive' },
+  ];
+
+  const teachers = [
+    { teacherId: 'MIE-T001', fullName: 'Dr. Mahmudul Hasan', specialization: 'Physics', status: 'Active' },
+    { teacherId: 'MIE-T002', fullName: 'Former Teacher', specialization: 'Math', status: 'Inactive' },
+  ];
+
+  const staff = [
+    { staffId: 'MIE-ST001', fullName: 'Rafiqul Islam', designation: 'Front Desk', attendanceEligible: true, status: 'Active' },
+    { staffId: 'MIE-ST002', fullName: 'Remote Consultant', designation: 'Advisor', attendanceEligible: false, status: 'Active' },
+  ];
+
+  const qrTokens: QRToken[] = [
+    { qrTokenId: 'Q1', personId: 'MIE-S002', personType: 'STUDENT', tokenValue: 'MIEQR-S002', status: 'Active', issuedAt: '2026-01-01T00:00:00.000Z', issuedBy: 'USR-1' },
+    { qrTokenId: 'Q2', personId: 'MIE-S003', personType: 'STUDENT', tokenValue: 'MIEQR-S003', status: 'Active', issuedAt: '2026-01-01T00:00:00.000Z', issuedBy: 'USR-1' },
+    { qrTokenId: 'Q3', personId: 'MIE-T001', personType: 'TEACHER', tokenValue: 'MIEQR-T001', status: 'Active', issuedAt: '2026-01-01T00:00:00.000Z', issuedBy: 'USR-1' },
+    { qrTokenId: 'Q4', personId: 'MIE-ST001', personType: 'STAFF', tokenValue: 'MIEQR-ST001', status: 'Active', issuedAt: '2026-01-01T00:00:00.000Z', issuedBy: 'USR-1' },
+  ];
+
+  const allAbsent = computeDailyAbsentList({
+    date: targetDate,
+    dailySessions,
+    students,
+    teachers,
+    staff,
+    qrTokens,
+    personFilter: 'ALL',
+  });
+
+  // MIE-S001 is present (Incomplete Session), MIE-S004 & MIE-T002 are inactive, MIE-ST002 is attendanceEligible: false
+  assert.deepEqual(
+    allAbsent.map((a) => a.personId),
+    ['MIE-S002', 'MIE-S003', 'MIE-T001', 'MIE-ST001']
+  );
+  assert.equal(allAbsent[0].activeQrToken, 'MIEQR-S002');
+  assert.equal(allAbsent[0].markedAbsentExplicitly, false);
+  assert.equal(allAbsent[1].markedAbsentExplicitly, true);
+
+  // Person filter works cleanly
+  const onlyStudents = computeDailyAbsentList({
+    date: targetDate,
+    dailySessions,
+    students,
+    teachers,
+    staff,
+    qrTokens,
+    personFilter: 'STUDENT',
+  });
+  assert.deepEqual(
+    onlyStudents.map((a) => a.personId),
+    ['MIE-S002', 'MIE-S003']
+  );
+
+  const onlyTeachers = computeDailyAbsentList({
+    date: targetDate,
+    dailySessions,
+    students,
+    teachers,
+    staff,
+    qrTokens,
+    personFilter: 'TEACHER',
+  });
+  assert.deepEqual(
+    onlyTeachers.map((a) => a.personId),
+    ['MIE-T001']
+  );
+});
+
 
 
 

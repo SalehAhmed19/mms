@@ -77,3 +77,76 @@
     display: none !important;
   }
 }
+
+/* QR Attendance Scanner live detection animations */
+@keyframes qr-scan-laser {
+  0%, 100% {
+    top: 12%;
+    opacity: 0.9;
+  }
+  50% {
+    top: 84%;
+    opacity: 1;
+  }
+}
+
+@keyframes qr-pulse-ring {
+  0% {
+    transform: scale(0.65);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(1.75);
+    opacity: 0;
+  }
+}
+
+@keyframes qr-pop-in {
+  0% {
+    transform: scale(0.84) translateY(8px);
+    opacity: 0;
+  }
+  70% {
+    transform: scale(1.03) translateY(-1px);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes qr-shake {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-7px);
+  }
+  40% {
+    transform: translateX(7px);
+  }
+  60% {
+    transform: translateX(-5px);
+  }
+  80% {
+    transform: translateX(5px);
+  }
+}
+
+.animate-qr-laser {
+  animation: qr-scan-laser 2.1s ease-in-out infinite;
+}
+
+.animate-qr-pulse-ring {
+  animation: qr-pulse-ring 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-qr-pop-in {
+  animation: qr-pop-in 0.32s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-qr-shake {
+  animation: qr-shake 0.42s ease-in-out;
+}
+
