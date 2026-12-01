@@ -467,9 +467,9 @@ export const mmsService = {
           const hit =
             s.studentId.toLowerCase().includes(q) ||
             s.fullName.toLowerCase().includes(q) ||
-            s.guardianPhone.toLowerCase().includes(q) ||
-            s.guardianName.toLowerCase().includes(q) ||
-            s.institution.toLowerCase().includes(q);
+            (s.guardianPhone || '').toLowerCase().includes(q) ||
+            (s.guardianName || '').toLowerCase().includes(q) ||
+            (s.institution || '').toLowerCase().includes(q);
           if (!hit) return false;
         }
         return true;
@@ -573,8 +573,8 @@ export const mmsService = {
           enrollmentId: `ENR-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
           studentId,
           batchId,
-          sessionId: student.sessionId,
-          enrolledAt: student.admissionDate,
+          sessionId: student.sessionId || db.academicSessions[0]?.sessionId || 'SES-2026',
+          enrolledAt: student.admissionDate || getDhakaDateString(),
           status: 'Active',
         });
       });

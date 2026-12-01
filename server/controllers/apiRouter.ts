@@ -3,6 +3,11 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { z } from 'zod';
 import type { ApiResponse, Permission, PublicUser } from '../../src/types/mms';
 import { hasPermission, ROLE_PERMISSIONS } from '../../src/lib/businessRules';
+import {
+  createStudentPayloadSchema,
+  normalizeNewStudentInput,
+  updateStudentPayloadSchema,
+} from '../../src/lib/studentValidation';
 import { authService } from '../services/authService';
 import {
   buildSessionCookieHeader,
@@ -339,49 +344,13 @@ export function createApiRouter() {
     }
   });
 
-  const createStudentSchema = z.object({
-    fullName: z.string().min(2).max(120),
-    dateOfBirth: z.string().min(4),
-    gender: z.enum(['Male', 'Female', 'Other']).optional(),
-    bloodGroup: z.string().optional(),
-    presentAddress: z.string().min(2),
-    permanentAddress: z.string().optional(),
-    institution: z.string().min(2),
-    academicLevel: z.string().min(2),
-    currentClass: z.string().min(1),
-    sessionId: z.string().min(1),
-    academicGroup: z.enum(['Science', 'Commerce', 'Humanities', 'General']),
-    courseIds: z.array(z.string()).default([]),
-    subjectIds: z.array(z.string()).default([]),
-    batchIds: z.array(z.string()).default([]),
-    guardianName: z.string().min(2),
-    guardianRelationship: z.string().min(2),
-    guardianPhone: z.string().min(8).max(20),
-    guardianSecondaryPhone: z.string().optional(),
-    guardianWhatsapp: z.string().min(8).max(20),
-    emergencyContact: z.string().optional(),
-    admissionDate: z.string().min(8),
-    status: z.enum(['Active', 'Inactive', 'Suspended', 'Completed', 'Withdrawn']).default('Active'),
-    enrollmentMode: z.enum(['COMPLETE_BATCH', 'SUBJECT_WISE']).optional(),
-    monthlyFeeOverride: z.coerce.number().min(0).optional(),
-    discountType: z.enum(['NONE', 'FIXED', 'PERCENTAGE']).default('NONE'),
-    discountValue: z.coerce.number().min(0).default(0),
-    waiverAmount: z.coerce.number().min(0).default(0),
-    scholarshipInfo: z.string().optional(),
-    remarks: z.string().optional(),
-    portalPassword: z.string().trim().min(6).max(64).optional().or(z.literal('')),
-  });
-
   router.post('/students', requireAuth, requirePermission('students.write'), async (req, res) => {
     const areq = req as AuthenticatedRequest;
     try {
-      const parsed = createStudentSchema.parse(req.body);
+      const parsed = createStudentPayloadSchema.parse(req.body);
       const created = await mmsService.createStudent(
         areq.user!,
-        {
-          ...parsed,
-          portalPassword: parsed.portalPassword || undefined,
-        },
+        normalizeNewStudentInput(parsed),
         areq.requestId
       );
       sendOk(areq, res, `Student ${created.student.studentId} registered successfully.`, created, 201);
@@ -429,16 +398,10 @@ export function createApiRouter() {
     }
   });
 
-  const updateStudentSchema = createStudentSchema.partial().extend({
-    dateOfBirth: z.string().optional(),
-    admissionDate: z.string().optional(),
-    monthlyFeeOverride: z.union([z.coerce.number().min(0), z.null()]).optional(),
-  });
-
   router.patch('/students/:id', requireAuth, requirePermission('students.write'), async (req, res) => {
     const areq = req as AuthenticatedRequest;
     try {
-      const parsed = updateStudentSchema.parse(req.body);
+      const parsed = updateStudentPayloadSchema.parse(req.body);
       const patch = {
         ...parsed,
         monthlyFeeOverride: parsed.monthlyFeeOverride === null ? undefined : parsed.monthlyFeeOverride,

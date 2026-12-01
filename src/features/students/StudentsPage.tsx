@@ -63,28 +63,32 @@ type StudentRow = Student & {
 };
 
 const addStudentSchema = z.object({
-  fullName: z.string().min(2, 'Full name is required'),
-  dateOfBirth: z.string().min(4, 'Date of birth is required'),
-  gender: z.enum(['Male', 'Female', 'Other']),
-  presentAddress: z.string().min(2, 'Address is required'),
-  institution: z.string().min(2, 'School/College name is required'),
-  academicLevel: z.string().min(2, 'Academic level is required'),
-  currentClass: z.string().trim().min(1, 'Class is required'),
-  sessionId: z.string().min(1),
-  academicGroup: z.enum(['Science', 'Commerce', 'Humanities', 'General']),
+  fullName: z.string().trim().min(2, 'Full name is required'),
+  dateOfBirth: z.string().optional(),
+  gender: z.union([z.enum(['Male', 'Female', 'Other']), z.literal('')]).optional(),
+  presentAddress: z.string().optional(),
+  institution: z.string().optional(),
+  academicLevel: z.string().optional(),
+  currentClass: z.string().optional(),
+  sessionId: z.string().optional(),
+  academicGroup: z.union([z.enum(['Science', 'Commerce', 'Humanities', 'General']), z.literal('')]).optional(),
   batchId: z.string().optional(),
-  guardianName: z.string().min(2, 'Guardian name is required'),
-  guardianRelationship: z.string().min(2, 'Relationship is required'),
-  guardianPhone: z.string().min(8, 'Valid guardian phone required'),
-  guardianWhatsapp: z.string().min(8, 'Valid WhatsApp number required'),
-  admissionDate: z.string().min(8),
+  guardianName: z.string().optional(),
+  guardianRelationship: z.string().optional(),
+  guardianPhone: z.string().optional(),
+  guardianWhatsapp: z.string().optional(),
+  admissionDate: z.string().optional(),
   monthlyFeeOverride: z.string().optional(),
-  discountType: z.enum(['NONE', 'FIXED', 'PERCENTAGE']),
-  discountValue: z.coerce.number().min(0),
-  waiverAmount: z.coerce.number().min(0),
+  discountType: z.enum(['NONE', 'FIXED', 'PERCENTAGE']).optional(),
+  discountValue: z.coerce.number().min(0).optional(),
+  waiverAmount: z.coerce.number().min(0).optional(),
   scholarshipInfo: z.string().optional(),
   remarks: z.string().optional(),
-  portalPassword: z.string().optional(),
+  portalPassword: z
+    .string()
+    .trim()
+    .refine((v) => v === '' || v.length >= 6, 'Portal password must be at least 6 characters')
+    .optional(),
 });
 
 type AddStudentForm = z.infer<typeof addStudentSchema>;
@@ -198,19 +202,19 @@ export function StudentsPage() {
     resolver: zodResolver(addStudentSchema) as never,
     defaultValues: {
       fullName: '',
-      dateOfBirth: '2010-05-15',
-      gender: 'Male',
+      dateOfBirth: '',
+      gender: '',
       presentAddress: '',
       institution: '',
-      academicLevel: 'Secondary (SSC)',
+      academicLevel: '',
       currentClass: '',
       sessionId: 'SES-2026',
-      academicGroup: 'Science',
+      academicGroup: '',
       batchId: '',
       guardianName: '',
-      guardianRelationship: 'Father',
-      guardianPhone: '017',
-      guardianWhatsapp: '017',
+      guardianRelationship: '',
+      guardianPhone: '',
+      guardianWhatsapp: '',
       admissionDate: getDhakaDateString(),
       monthlyFeeOverride: '',
       discountType: 'NONE',
@@ -296,30 +300,30 @@ export function StudentsPage() {
       }>('/students', {
         method: 'POST',
         body: {
-          fullName: values.fullName,
-          dateOfBirth: values.dateOfBirth,
-          gender: values.gender,
-          presentAddress: values.presentAddress,
-          institution: values.institution,
-          academicLevel: values.academicLevel,
-          currentClass: values.currentClass,
-          sessionId: values.sessionId,
-          academicGroup: values.academicGroup,
+          fullName: values.fullName.trim(),
+          dateOfBirth: values.dateOfBirth?.trim() || '',
+          gender: values.gender || undefined,
+          presentAddress: values.presentAddress?.trim() || '',
+          institution: values.institution?.trim() || '',
+          academicLevel: values.academicLevel?.trim() || '',
+          currentClass: values.currentClass?.trim() || '',
+          sessionId: values.sessionId?.trim() || '',
+          academicGroup: values.academicGroup || undefined,
           courseIds: batch?.courseId ? [batch.courseId] : [],
           subjectIds: selectedSubjectIds.length > 0 ? selectedSubjectIds : batch ? batch.subjectIds : [],
           batchIds: values.batchId ? [values.batchId] : [],
-          guardianName: values.guardianName,
-          guardianRelationship: values.guardianRelationship,
-          guardianPhone: values.guardianPhone,
-          guardianWhatsapp: values.guardianWhatsapp,
-          admissionDate: values.admissionDate,
+          guardianName: values.guardianName?.trim() || '',
+          guardianRelationship: values.guardianRelationship?.trim() || '',
+          guardianPhone: values.guardianPhone?.trim() || '',
+          guardianWhatsapp: values.guardianWhatsapp?.trim() || '',
+          admissionDate: values.admissionDate?.trim() || '',
           status: 'Active',
           monthlyFeeOverride: values.monthlyFeeOverride ? Number(values.monthlyFeeOverride) : undefined,
-          discountType: values.discountType,
-          discountValue: values.discountValue,
-          waiverAmount: values.waiverAmount,
-          scholarshipInfo: values.scholarshipInfo || undefined,
-          remarks: values.remarks || undefined,
+          discountType: values.discountType || 'NONE',
+          discountValue: Number(values.discountValue) || 0,
+          waiverAmount: Number(values.waiverAmount) || 0,
+          scholarshipInfo: values.scholarshipInfo?.trim() || undefined,
+          remarks: values.remarks?.trim() || undefined,
           portalPassword: values.portalPassword?.trim() || undefined,
         },
       });
@@ -420,7 +424,9 @@ export function StudentsPage() {
             >
               {info.getValue()}
             </Link>
-            <div className="text-[12px] text-[#64748B]">{info.row.original.institution}</div>
+            <div className="text-[12px] text-[#64748B]">
+              {info.row.original.institution || 'School/College not added'}
+            </div>
           </div>
         ),
       }),
@@ -428,7 +434,9 @@ export function StudentsPage() {
         header: 'Class & Batch',
         cell: (info) => (
           <div>
-            <div className="text-[13px] font-medium text-[#172033]">{info.getValue()}</div>
+            <div className="text-[13px] font-medium text-[#172033]">
+              {info.getValue() || <span className="text-[#94A3B8] font-normal">Class not set</span>}
+            </div>
             <div className="text-[12px] text-[#64748B] truncate max-w-[200px]">
               {info.row.original.batchIds
                 .map((bid) => batchMap.get(bid)?.name || bid)
@@ -439,26 +447,36 @@ export function StudentsPage() {
       }),
       colHelper.accessor('guardianPhone', {
         header: 'Guardian Contact',
-        cell: (info) => (
-          <div>
-            <div className="text-[13px] text-[#172033]">{info.row.original.guardianName}</div>
-            <div className="flex items-center gap-2 text-[12px] text-[#64748B] tabular-nums">
-              <span>{info.getValue()}</span>
-              <a
-                href={buildWhatsAppLink(
-                  info.row.original.guardianWhatsapp,
-                  `Assalamu Alaikum, this is Mentorium: Institute of Excellence regarding ${info.row.original.fullName} (${info.row.original.studentId}).`
+        cell: (info) => {
+          const gName = info.row.original.guardianName;
+          const gPhone = info.getValue();
+          const gWhatsapp = info.row.original.guardianWhatsapp || gPhone;
+          if (!gName && !gPhone) {
+            return <span className="text-[12px] text-[#94A3B8]">Not added yet</span>;
+          }
+          return (
+            <div>
+              <div className="text-[13px] text-[#172033]">{gName || '—'}</div>
+              <div className="flex items-center gap-2 text-[12px] text-[#64748B] tabular-nums">
+                <span>{gPhone || '—'}</span>
+                {gWhatsapp && (
+                  <a
+                    href={buildWhatsAppLink(
+                      gWhatsapp,
+                      `Assalamu Alaikum, this is Mentorium: Institute of Excellence regarding ${info.row.original.fullName} (${info.row.original.studentId}).`
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[#15966A] hover:underline inline-flex items-center gap-0.5"
+                    title="Open WhatsApp"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" />
+                  </a>
                 )}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-[#15966A] hover:underline inline-flex items-center gap-0.5"
-                title="Open WhatsApp"
-              >
-                <MessageCircle className="h-3.5 w-3.5" />
-              </a>
+              </div>
             </div>
-          </div>
-        ),
+          );
+        },
       }),
       colHelper.accessor('latestPaymentStatus', {
         header: 'Fee Status',
@@ -808,14 +826,17 @@ export function StudentsPage() {
                             {s.fullName}
                           </Link>
                           <div className="font-mono text-[12px] font-semibold text-[#4263EB]">
-                            {s.studentId} · {s.currentClass}
+                            {s.studentId}
+                            {s.currentClass ? ` · ${s.currentClass}` : ''}
                           </div>
                         </div>
                       </div>
                       <StatusBadge status={s.status} />
                     </div>
                   <div className="text-[12px] text-[#64748B]">
-                    Guardian: {s.guardianName} ({s.guardianPhone})
+                    {s.guardianName || s.guardianPhone
+                      ? `Guardian: ${s.guardianName || '—'}${s.guardianPhone ? ` (${s.guardianPhone})` : ''}`
+                      : 'Guardian details not added yet'}
                   </div>
                   <div className="flex items-center justify-between pt-1">
                     <div className="flex items-center gap-2">
@@ -864,7 +885,7 @@ export function StudentsPage() {
         open={addOpen}
         onClose={() => setAddOpen(false)}
         title="Register New Student"
-        description="Institutional ID (MIE-SXXX) and opaque QR attendance token are assigned automatically."
+        description="Only Student Full Name is required — you can save now and update documents & other details anytime later."
         size="lg"
       >
         <form onSubmit={form.handleSubmit((v) => createMutation.mutate(v))} className="space-y-4">
@@ -872,26 +893,27 @@ export function StudentsPage() {
             <Field label="Student Full Name" required error={form.formState.errors.fullName?.message}>
               <input {...form.register('fullName')} className={inputClass} placeholder="e.g. Nafisa Tabassum" />
             </Field>
-            <Field label="Date of Birth" required error={form.formState.errors.dateOfBirth?.message}>
+            <Field label="Date of Birth" error={form.formState.errors.dateOfBirth?.message}>
               <input type="date" {...form.register('dateOfBirth')} className={inputClass} />
             </Field>
-            <Field label="Gender" required>
+            <Field label="Gender">
               <select {...form.register('gender')} className={selectClass}>
+                <option value="">Not specified (optional)</option>
                 <option value="Male">Male</option>
                 <option value="Female">Female</option>
                 <option value="Other">Other</option>
               </select>
             </Field>
-            <Field label="School / College" required error={form.formState.errors.institution?.message}>
-              <input {...form.register('institution')} className={inputClass} placeholder="e.g. Viqarunnisa Noon School" />
+            <Field label="School / College" error={form.formState.errors.institution?.message}>
+              <input {...form.register('institution')} className={inputClass} placeholder="e.g. Viqarunnisa Noon School (optional)" />
             </Field>
-            <Field label="Current Class" required error={form.formState.errors.currentClass?.message}>
+            <Field label="Current Class" error={form.formState.errors.currentClass?.message}>
               <input
                 type="text"
                 list="student-class-suggestions"
                 {...form.register('currentClass')}
                 className={inputClass}
-                placeholder="e.g. Class 5, Class 8, SSC, HSC 1st Year"
+                placeholder="e.g. Class 5, Class 8, SSC, HSC 1st Year (optional)"
               />
               <datalist id="student-class-suggestions">
                 {classSuggestions.map((cls) => (
@@ -899,8 +921,9 @@ export function StudentsPage() {
                 ))}
               </datalist>
             </Field>
-            <Field label="Academic Group" required>
+            <Field label="Academic Group">
               <select {...form.register('academicGroup')} className={selectClass}>
+                <option value="">Not specified (optional)</option>
                 <option value="Science">Science</option>
                 <option value="Commerce">Commerce</option>
                 <option value="Humanities">Humanities</option>
@@ -917,7 +940,7 @@ export function StudentsPage() {
                 ))}
               </select>
             </Field>
-            <Field label="Admission Date" required>
+            <Field label="Admission Date">
               <input type="date" {...form.register('admissionDate')} className={inputClass} />
             </Field>
           </div>
@@ -979,29 +1002,30 @@ export function StudentsPage() {
             </div>
           )}
 
-          <Field label="Present Address" required error={form.formState.errors.presentAddress?.message}>
-            <input {...form.register('presentAddress')} className={inputClass} placeholder="House, Road, Area, Dhaka" />
+          <Field label="Present Address" error={form.formState.errors.presentAddress?.message}>
+            <input {...form.register('presentAddress')} className={inputClass} placeholder="House, Road, Area, Dhaka (optional)" />
           </Field>
 
           <div className="pt-2 border-t border-[#E7EBF2]">
-            <h3 className="text-[13px] font-semibold text-[#243B64] mb-3">Guardian Information</h3>
+            <h3 className="text-[13px] font-semibold text-[#243B64] mb-3">Guardian Information (Optional)</h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Field label="Guardian Name" required error={form.formState.errors.guardianName?.message}>
-                <input {...form.register('guardianName')} className={inputClass} placeholder="Father / Mother Name" />
+              <Field label="Guardian Name" error={form.formState.errors.guardianName?.message}>
+                <input {...form.register('guardianName')} className={inputClass} placeholder="Father / Mother Name (optional)" />
               </Field>
-              <Field label="Relationship" required>
+              <Field label="Relationship">
                 <select {...form.register('guardianRelationship')} className={selectClass}>
+                  <option value="">Not specified (optional)</option>
                   <option value="Father">Father</option>
                   <option value="Mother">Mother</option>
                   <option value="Brother">Brother</option>
                   <option value="Guardian">Legal Guardian</option>
                 </select>
               </Field>
-              <Field label="Guardian Mobile" required error={form.formState.errors.guardianPhone?.message}>
-                <input {...form.register('guardianPhone')} className={inputClass} placeholder="017XXXXXXXX" />
+              <Field label="Guardian Mobile" error={form.formState.errors.guardianPhone?.message}>
+                <input {...form.register('guardianPhone')} className={inputClass} placeholder="017XXXXXXXX (optional)" />
               </Field>
-              <Field label="Guardian WhatsApp" required error={form.formState.errors.guardianWhatsapp?.message}>
-                <input {...form.register('guardianWhatsapp')} className={inputClass} placeholder="017XXXXXXXX" />
+              <Field label="Guardian WhatsApp" error={form.formState.errors.guardianWhatsapp?.message}>
+                <input {...form.register('guardianWhatsapp')} className={inputClass} placeholder="017XXXXXXXX (optional)" />
               </Field>
             </div>
           </div>

@@ -196,11 +196,6 @@ export function StudentDetailsPage() {
       const guardianWhatsapp = profileForm.guardianWhatsapp.trim() || guardianPhone;
 
       if (fullName.length < 2) throw new Error('Full name must be at least 2 characters.');
-      if (!currentClass) throw new Error('Current class is required.');
-      if (institution.length < 2) throw new Error('School / College is required.');
-      if (presentAddress.length < 2) throw new Error('Present address is required.');
-      if (guardianName.length < 2) throw new Error('Guardian name is required.');
-      if (guardianPhone.length < 8) throw new Error('Guardian primary mobile must be at least 8 digits.');
 
       const payload: Record<string, unknown> = {
         fullName,
@@ -210,23 +205,21 @@ export function StudentDetailsPage() {
         presentAddress,
         permanentAddress: profileForm.permanentAddress.trim(),
         institution,
-        academicLevel: profileForm.academicLevel.trim() || 'Secondary',
+        academicLevel: profileForm.academicLevel.trim(),
         currentClass,
         academicGroup: profileForm.academicGroup,
-        sessionId: profileForm.sessionId.trim() || '2026',
+        sessionId: profileForm.sessionId.trim(),
         admissionDate: profileForm.admissionDate.trim(),
         guardianName,
-        guardianRelationship: guardianRelationship || 'Guardian',
+        guardianRelationship,
         guardianPhone,
         guardianWhatsapp,
         guardianSecondaryPhone: profileForm.guardianSecondaryPhone.trim(),
         emergencyContact: profileForm.emergencyContact.trim(),
         scholarshipInfo: profileForm.scholarshipInfo.trim(),
         remarks: profileForm.remarks.trim(),
+        gender: profileForm.gender || '',
       };
-      if (profileForm.gender) {
-        payload.gender = profileForm.gender;
-      }
 
       return apiRequest(`/students/${id}`, {
         method: 'PATCH',
@@ -325,10 +318,10 @@ export function StudentDetailsPage() {
       presentAddress: st.presentAddress || '',
       permanentAddress: st.permanentAddress || '',
       institution: st.institution || '',
-      academicLevel: st.academicLevel || 'Secondary',
+      academicLevel: st.academicLevel || '',
       currentClass: st.currentClass || '',
-      academicGroup: st.academicGroup || 'Science',
-      sessionId: st.sessionId || '2026',
+      academicGroup: st.academicGroup || 'General',
+      sessionId: st.sessionId || '',
       admissionDate: st.admissionDate || '',
       guardianName: st.guardianName || '',
       guardianRelationship: st.guardianRelationship || '',
@@ -388,18 +381,20 @@ export function StudentDetailsPage() {
           Back to Students
         </Link>
         <div className="flex flex-wrap items-center gap-2">
-          <a
-            href={buildWhatsAppLink(
-              student.guardianWhatsapp,
-              `Assalamu Alaikum ${student.guardianName}, Mentorium: Institute of Excellence update regarding ${student.fullName} (${student.studentId}).`
-            )}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="h-9 px-3.5 rounded-[8px] border border-[#E7EBF2] bg-white text-[13px] font-semibold text-[#15966A] hover:bg-[#EAF8F1] inline-flex items-center gap-1.5"
-          >
-            <MessageCircle className="h-4 w-4" />
-            WhatsApp Guardian
-          </a>
+          {(student.guardianWhatsapp || student.guardianPhone) && (
+            <a
+              href={buildWhatsAppLink(
+                student.guardianWhatsapp || student.guardianPhone,
+                `Assalamu Alaikum${student.guardianName ? ` ${student.guardianName}` : ''}, Mentorium: Institute of Excellence update regarding ${student.fullName} (${student.studentId}).`
+              )}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="h-9 px-3.5 rounded-[8px] border border-[#E7EBF2] bg-white text-[13px] font-semibold text-[#15966A] hover:bg-[#EAF8F1] inline-flex items-center gap-1.5"
+            >
+              <MessageCircle className="h-4 w-4" />
+              WhatsApp Guardian
+            </a>
+          )}
           {canWrite && (
             <HelpTooltip guide={FEATURE_GUIDES['action-edit-student']} placement="bottom">
               <Button
@@ -450,9 +445,13 @@ export function StudentDetailsPage() {
               </div>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-[#64748B] mt-1">
                 <span className="font-mono font-semibold text-[#4263EB]">{student.studentId}</span>
-                <span>{student.currentClass} · {student.academicGroup}</span>
-                <span>{student.institution}</span>
-                <span>Admitted {student.admissionDate}</span>
+                {(student.currentClass || student.academicGroup) && (
+                  <span>
+                    {[student.currentClass, student.academicGroup].filter(Boolean).join(' · ')}
+                  </span>
+                )}
+                {student.institution && <span>{student.institution}</span>}
+                {student.admissionDate && <span>Admitted {student.admissionDate}</span>}
               </div>
             </div>
           </div>
@@ -604,25 +603,27 @@ export function StudentDetailsPage() {
           <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-[13px]">
             <div className="p-3.5 rounded-[10px] bg-[#F8FAFC] border border-[#E7EBF2]">
               <dt className="text-[#64748B]">School / College</dt>
-              <dd className="font-semibold text-[#172033] mt-1">{student.institution}</dd>
+              <dd className="font-semibold text-[#172033] mt-1">{student.institution || 'Not provided'}</dd>
             </div>
             <div className="p-3.5 rounded-[10px] bg-[#F8FAFC] border border-[#E7EBF2]">
               <dt className="text-[#64748B]">Academic Level</dt>
-              <dd className="font-semibold text-[#172033] mt-1">{student.academicLevel}</dd>
+              <dd className="font-semibold text-[#172033] mt-1">{student.academicLevel || 'Not provided'}</dd>
             </div>
             <div className="p-3.5 rounded-[10px] bg-[#F8FAFC] border border-[#E7EBF2]">
               <dt className="text-[#64748B]">Current Class & Group</dt>
               <dd className="font-semibold text-[#172033] mt-1">
-                {student.currentClass} ({student.academicGroup})
+                {student.currentClass
+                  ? `${student.currentClass}${student.academicGroup ? ` (${student.academicGroup})` : ''}`
+                  : student.academicGroup || 'Not provided'}
               </dd>
             </div>
             <div className="p-3.5 rounded-[10px] bg-[#F8FAFC] border border-[#E7EBF2]">
               <dt className="text-[#64748B]">Academic Session</dt>
-              <dd className="font-semibold text-[#172033] mt-1">{student.sessionId}</dd>
+              <dd className="font-semibold text-[#172033] mt-1">{student.sessionId || 'Not provided'}</dd>
             </div>
             <div className="p-3.5 rounded-[10px] bg-[#F8FAFC] border border-[#E7EBF2]">
               <dt className="text-[#64748B]">Admission Date</dt>
-              <dd className="font-semibold text-[#172033] mt-1">{student.admissionDate}</dd>
+              <dd className="font-semibold text-[#172033] mt-1">{student.admissionDate || 'Not provided'}</dd>
             </div>
           </dl>
         </Card>
@@ -1019,19 +1020,19 @@ export function StudentDetailsPage() {
           <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-[13px]">
             <div>
               <dt className="text-[#64748B]">Guardian Name</dt>
-              <dd className="font-semibold text-[#172033] mt-0.5">{student.guardianName}</dd>
+              <dd className="font-semibold text-[#172033] mt-0.5">{student.guardianName || 'Not provided'}</dd>
             </div>
             <div>
               <dt className="text-[#64748B]">Relationship</dt>
-              <dd className="font-semibold text-[#172033] mt-0.5">{student.guardianRelationship}</dd>
+              <dd className="font-semibold text-[#172033] mt-0.5">{student.guardianRelationship || 'Not provided'}</dd>
             </div>
             <div>
               <dt className="text-[#64748B]">Primary Mobile</dt>
-              <dd className="font-semibold text-[#172033] tabular-nums mt-0.5">{student.guardianPhone}</dd>
+              <dd className="font-semibold text-[#172033] tabular-nums mt-0.5">{student.guardianPhone || 'Not provided'}</dd>
             </div>
             <div>
               <dt className="text-[#64748B]">WhatsApp Number</dt>
-              <dd className="font-semibold text-[#15966A] tabular-nums mt-0.5">{student.guardianWhatsapp}</dd>
+              <dd className="font-semibold text-[#15966A] tabular-nums mt-0.5">{student.guardianWhatsapp || 'Not provided'}</dd>
             </div>
             <div>
               <dt className="text-[#64748B]">Secondary / Emergency Contact</dt>
@@ -1276,7 +1277,7 @@ export function StudentDetailsPage() {
         open={editProfileOpen}
         onClose={() => setEditProfileOpen(false)}
         title={`Edit Student Profile — ${student.studentId}`}
-        description="Update personal, academic, and guardian details. Permanent institutional ID cannot be changed."
+        description="Only Full Name is required. Add or update personal, academic, and guardian details anytime as documents arrive."
         size="lg"
         footer={
           <div className="flex justify-end gap-2">
@@ -1308,7 +1309,7 @@ export function StudentDetailsPage() {
                   placeholder="Student full name"
                 />
               </Field>
-              <Field label="Status" required>
+              <Field label="Status">
                 <select
                   value={profileForm.status}
                   onChange={(e) => setProfileForm({ ...profileForm, status: e.target.value as StudentStatus })}
@@ -1362,12 +1363,12 @@ export function StudentDetailsPage() {
                   className={inputClass}
                 />
               </Field>
-              <Field label="Present Address" required>
+              <Field label="Present Address">
                 <input
                   value={profileForm.presentAddress}
                   onChange={(e) => setProfileForm({ ...profileForm, presentAddress: e.target.value })}
                   className={inputClass}
-                  placeholder="House, Road, Area"
+                  placeholder="House, Road, Area (optional)"
                 />
               </Field>
               <Field label="Permanent Address">
@@ -1387,22 +1388,22 @@ export function StudentDetailsPage() {
               Academic Information
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Field label="School / College" required>
+              <Field label="School / College">
                 <input
                   value={profileForm.institution}
                   onChange={(e) => setProfileForm({ ...profileForm, institution: e.target.value })}
                   className={inputClass}
-                  placeholder="School or college name"
+                  placeholder="School or college name (optional)"
                 />
               </Field>
-              <Field label="Current Class" required helperText="Type any custom class or choose a suggestion">
+              <Field label="Current Class" helperText="Type any custom class or choose a suggestion">
                 <input
                   type="text"
                   list="edit-student-class-suggestions"
                   value={profileForm.currentClass}
                   onChange={(e) => setProfileForm({ ...profileForm, currentClass: e.target.value })}
                   className={inputClass}
-                  placeholder="e.g. Class 8, Class 9 (EV), HSC 1st Year"
+                  placeholder="e.g. Class 8, Class 9 (EV), HSC 1st Year (optional)"
                 />
                 <datalist id="edit-student-class-suggestions">
                   {CLASS_SUGGESTIONS.map((cls) => (
@@ -1410,7 +1411,7 @@ export function StudentDetailsPage() {
                   ))}
                 </datalist>
               </Field>
-              <Field label="Academic Group" required>
+              <Field label="Academic Group">
                 <select
                   value={profileForm.academicGroup}
                   onChange={(e) =>
@@ -1460,36 +1461,36 @@ export function StudentDetailsPage() {
               Guardian &amp; Emergency Contact
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Field label="Guardian Name" required>
+              <Field label="Guardian Name">
                 <input
                   value={profileForm.guardianName}
                   onChange={(e) => setProfileForm({ ...profileForm, guardianName: e.target.value })}
                   className={inputClass}
-                  placeholder="Father / Mother / Guardian name"
+                  placeholder="Father / Mother / Guardian name (optional)"
                 />
               </Field>
-              <Field label="Relationship" required>
+              <Field label="Relationship">
                 <input
                   value={profileForm.guardianRelationship}
                   onChange={(e) => setProfileForm({ ...profileForm, guardianRelationship: e.target.value })}
                   className={inputClass}
-                  placeholder="e.g. Father, Mother"
+                  placeholder="e.g. Father, Mother (optional)"
                 />
               </Field>
-              <Field label="Guardian Primary Mobile" required>
+              <Field label="Guardian Primary Mobile">
                 <input
                   value={profileForm.guardianPhone}
                   onChange={(e) => setProfileForm({ ...profileForm, guardianPhone: e.target.value })}
                   className={inputClass}
-                  placeholder="+8801XXXXXXXXX"
+                  placeholder="+8801XXXXXXXXX (optional)"
                 />
               </Field>
-              <Field label="Guardian WhatsApp" required>
+              <Field label="Guardian WhatsApp">
                 <input
                   value={profileForm.guardianWhatsapp}
                   onChange={(e) => setProfileForm({ ...profileForm, guardianWhatsapp: e.target.value })}
                   className={inputClass}
-                  placeholder="+8801XXXXXXXXX"
+                  placeholder="+8801XXXXXXXXX (optional)"
                 />
               </Field>
               <Field label="Secondary Phone">
