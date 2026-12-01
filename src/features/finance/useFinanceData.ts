@@ -14,6 +14,8 @@ import type {
   RevenueAllocation,
   StudentPaymentRequest,
   Subject,
+  TeacherAssignment,
+  TeacherSalaryRecord,
   TeacherSettlement,
 } from '../../types/mms';
 
@@ -28,6 +30,8 @@ export interface FinanceOverviewPayload {
   exemptions: FineExemption[];
   revenueAllocations: RevenueAllocation[];
   settlements: TeacherSettlement[];
+  teacherSalaries: TeacherSalaryRecord[];
+  teacherAssignments: TeacherAssignment[];
   charityLedger: CharityLedgerEntry[];
   students: Array<{
     studentId: string;
@@ -50,7 +54,14 @@ export interface FinanceOverviewPayload {
     fullName: string;
     specialization?: string;
     phone?: string;
-    compensationCategory: string;
+    status: string;
+    compensationCategory: 'FIXED_SALARY' | 'REVENUE_SHARING';
+    fixedSalary: number;
+    revenueSharePercent: number;
+    mentoriumSharePercent: number;
+    charitySharePercent: number;
+    batchIds: string[];
+    subjectIds: string[];
   }>;
   batches: Array<{
     batchId: string;

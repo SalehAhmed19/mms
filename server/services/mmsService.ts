@@ -102,6 +102,12 @@ import {
   deleteStudentPaymentRequestInPlace,
 } from '../../src/lib/recordDeletion';
 import {
+  deleteTeacherPayrollByPeriodInPlace,
+  deleteTeacherSalaryInPlace,
+  deleteTeacherSettlementInPlace,
+  generateMonthlyTeacherPayrollInPlace,
+} from '../../src/lib/teacherPayroll';
+import {
   invokeAppsScript,
   type AppsScriptBackupData,
   type AppsScriptPingData,
@@ -1610,6 +1616,8 @@ export const mmsService = {
       exemptions: db.fineExemptions,
       revenueAllocations: db.revenueAllocations,
       settlements: db.teacherSettlements,
+      teacherSalaries: db.teacherSalaries,
+      teacherAssignments: db.teacherAssignments,
       charityLedger: db.charityLedger,
       students: db.students.map((s) => ({
         studentId: s.studentId,
@@ -1632,7 +1640,14 @@ export const mmsService = {
         fullName: t.fullName,
         specialization: t.specialization,
         phone: t.phone,
+        status: t.status,
         compensationCategory: t.compensationCategory,
+        fixedSalary: t.fixedSalary,
+        revenueSharePercent: t.revenueSharePercent,
+        mentoriumSharePercent: t.mentoriumSharePercent,
+        charitySharePercent: t.charitySharePercent,
+        batchIds: t.batchIds,
+        subjectIds: t.subjectIds,
       })),
       batches: db.batches.map((b) => ({
         batchId: b.batchId,
@@ -2673,6 +2688,128 @@ export const mmsService = {
         { paidAmount: settlement.paidAmount, status: settlement.status }
       );
       return settlement;
+    });
+  },
+
+  async generateMonthlyTeacherPayroll(
+    actor: PublicUser,
+    input: { billingMonth: number; billingYear: number },
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      const result = generateMonthlyTeacherPayrollInPlace(db, {
+        billingMonth: input.billingMonth,
+        billingYear: input.billingYear,
+        actorName: actor.fullName,
+      });
+      addAudit(
+        db,
+        actor,
+        'TEACHER_PAYROLL_GENERATED',
+        'TeacherPayroll',
+        result.period,
+        requestId,
+        undefined,
+        result
+      );
+      return result;
+    });
+  },
+
+  async payTeacherSalaryById(
+    actor: PublicUser,
+    salaryId: string,
+    input: { amount: number; paymentMethod: PaymentMethod; referenceNo?: string; remarks?: string },
+    requestId: string
+  ) {
+    return mmsRepository.withWriteLock((db) => {
+      const salary = db.teacherSalaries.find((s) => s.salaryId === salaryId);
+      if (!salary) throw appError('Teacher salary record not found.', 'RECORD_NOT_FOUND', 404);
+      if (input.amount <= 0 || input.amount > salary.outstandingAmount) {
+        throw appError(
+          `Salary payment must be between ৳1 and remaining payable (৳${salary.outstandingAmount}).`,
+          'VALIDATION_ERROR',
+          400
+        );
+      }
+      const prevPaid = salary.paidAmount;
+      salary.paidAmount = Math.round((salary.paidAmount + input.amount) * 100) / 100;
+      salary.lastPaymentAmount = Math.round(input.amount * 100) / 100;
+      salary.receiptNumber = salary.receiptNumber || `RCP-${salary.salaryId}`;
+      salary.outstandingAmount = Math.max(
+        0,
+        Math.round((salary.baseSalary - salary.paidAmount) * 100) / 100
+      );
+      salary.paymentDate = getDhakaDateString();
+      salary.paymentMethod = input.paymentMethod;
+      salary.referenceNo = input.referenceNo;
+      salary.processedBy = actor.fullName;
+      salary.status = salary.outstandingAmount === 0 ? 'Paid' : 'Partial';
+
+      addAudit(
+        db,
+        actor,
+        'TEACHER_SALARY_PAID',
+        'TeacherSalaryRecord',
+        salaryId,
+        requestId,
+        { paidAmount: prevPaid },
+        {
+          paidAmount: salary.paidAmount,
+          outstandingAmount: salary.outstandingAmount,
+          status: salary.status,
+          remarks: input.remarks,
+        }
+      );
+      return salary;
+    });
+  },
+
+  async deleteTeacherSalary(actor: PublicUser, salaryId: string, requestId: string) {
+    if (actor.role !== 'SUPER_ADMIN') {
+      throw appError('Only Super Admin can delete teacher salary records.', 'FORBIDDEN', 403);
+    }
+    return mmsRepository.withWriteLock((db) => {
+      const result = deleteTeacherSalaryInPlace(db, salaryId);
+      if (!result) throw appError('Teacher salary record not found.', 'RECORD_NOT_FOUND', 404);
+      addAudit(db, actor, 'TEACHER_SALARY_DELETED', 'TeacherSalaryRecord', salaryId, requestId, result, undefined);
+      return result;
+    });
+  },
+
+  async deleteTeacherSettlement(actor: PublicUser, settlementId: string, requestId: string) {
+    if (actor.role !== 'SUPER_ADMIN') {
+      throw appError('Only Super Admin can delete teacher settlement records.', 'FORBIDDEN', 403);
+    }
+    return mmsRepository.withWriteLock((db) => {
+      const result = deleteTeacherSettlementInPlace(db, settlementId);
+      if (!result) throw appError('Teacher settlement record not found.', 'RECORD_NOT_FOUND', 404);
+      addAudit(db, actor, 'TEACHER_SETTLEMENT_DELETED', 'TeacherSettlement', settlementId, requestId, result, undefined);
+      return result;
+    });
+  },
+
+  async deleteTeacherPayrollByPeriod(
+    actor: PublicUser,
+    input: { billingMonth: number; billingYear: number; includePaid?: boolean },
+    requestId: string
+  ) {
+    if (actor.role !== 'SUPER_ADMIN') {
+      throw appError('Only Super Admin can bulk delete monthly teacher payroll records.', 'FORBIDDEN', 403);
+    }
+    return mmsRepository.withWriteLock((db) => {
+      const result = deleteTeacherPayrollByPeriodInPlace(db, input);
+      addAudit(
+        db,
+        actor,
+        'TEACHER_PAYROLL_PERIOD_DELETED',
+        'TeacherPayroll',
+        result.period,
+        requestId,
+        input,
+        result
+      );
+      return result;
     });
   },
 

@@ -1159,6 +1159,85 @@ export function createApiRouter() {
     }
   });
 
+  router.post('/teacher-payroll/generate', requireAuth, requirePermission('settlements.manage'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z.object({
+        billingMonth: z.coerce.number().int().min(1).max(12),
+        billingYear: z.coerce.number().int().min(2020).max(2100),
+      }).parse(req.body);
+      const result = await mmsService.generateMonthlyTeacherPayroll(areq.user!, parsed, areq.requestId);
+      const totalFixedReady =
+        result.fixedSalaryCreated + result.fixedSalaryRefreshed + result.skippedFixedExisting;
+      const totalRevReady = result.revenueSettlementCreated + result.revenueSettlementRefreshed;
+      sendOk(
+        areq,
+        res,
+        `Teacher payroll ready for ${result.period}: ${totalFixedReady} fixed-salary and ${totalRevReady} 66% revenue-share statement(s).`,
+        result,
+        201
+      );
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/teacher-payroll/salaries/:id/pay', requireAuth, requirePermission('settlements.manage'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z.object({
+        amount: z.coerce.number().positive(),
+        paymentMethod: z.enum(['Cash', 'Bank Transfer', 'Mobile Financial Services', 'Other']),
+        referenceNo: z.string().optional(),
+        remarks: z.string().optional(),
+      }).parse(req.body);
+      const salary = await mmsService.payTeacherSalaryById(areq.user!, String(req.params.id), parsed, areq.requestId);
+      sendOk(areq, res, 'Teacher salary disbursement recorded.', { salary });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.delete('/teacher-payroll/salaries/:id', requireAuth, requireSuperAdmin, async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const result = await mmsService.deleteTeacherSalary(areq.user!, String(req.params.id), areq.requestId);
+      sendOk(areq, res, `Teacher salary record ${result.deletedSalaryId} deleted.`, result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.delete('/settlements/:id', requireAuth, requireSuperAdmin, async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const result = await mmsService.deleteTeacherSettlement(areq.user!, String(req.params.id), areq.requestId);
+      sendOk(areq, res, `Teacher settlement ${result.deletedSettlementId} deleted.`, result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/teacher-payroll/delete-period', requireAuth, requireSuperAdmin, async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z.object({
+        billingMonth: z.coerce.number().int().min(1).max(12),
+        billingYear: z.coerce.number().int().min(2020).max(2100),
+        includePaid: z.boolean().optional(),
+      }).parse(req.body);
+      const result = await mmsService.deleteTeacherPayrollByPeriod(areq.user!, parsed, areq.requestId);
+      sendOk(
+        areq,
+        res,
+        `Deleted ${result.deletedSalaries} fixed-salary and ${result.deletedSettlements} settlement record(s) for ${result.period}${result.skippedPaid > 0 ? ` (${result.skippedPaid} paid skipped)` : ''}.`,
+        result
+      );
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
   router.post('/charity/disburse', requireAuth, requirePermission('charity.manage'), async (req, res) => {
     const areq = req as AuthenticatedRequest;
     try {
