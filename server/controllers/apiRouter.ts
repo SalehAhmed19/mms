@@ -750,15 +750,50 @@ export function createApiRouter() {
     feeType: z.enum(['FLAT_MONTHLY', 'PER_SUBJECT', 'BATCH_BASED', 'COURSE_BASED', 'CUSTOM', 'ONE_TIME']).default('BATCH_BASED'),
     monthlyFee: z.coerce.number().min(0),
     visibility: z.enum(['PUBLIC', 'PRIVATE']).default('PUBLIC'),
-    revenueSharingEnabled: z.boolean().default(false),
+    revenueSharingEnabled: z.boolean().default(true),
     revenueTeacherId: z.string().optional(),
+    customRevenueShareEnabled: z.boolean().optional(),
+    teacherSharePercent: z.coerce.number().min(0).max(100).optional(),
+    mentoriumSharePercent: z.coerce.number().min(0).max(100).optional(),
+    charitySharePercent: z.coerce.number().min(0).max(100).optional(),
     status: z.enum(['Active', 'Inactive', 'Completed']).default('Active'),
   });
+
+  const validateCustomBatchSplit = (data: {
+    customRevenueShareEnabled?: boolean;
+    teacherSharePercent?: number;
+    mentoriumSharePercent?: number;
+    charitySharePercent?: number;
+  }) => {
+    if (!data.customRevenueShareEnabled) return;
+    const t = Number(data.teacherSharePercent);
+    const m = Number(data.mentoriumSharePercent);
+    const c = Number(data.charitySharePercent);
+    if (!Number.isFinite(t) || !Number.isFinite(m) || !Number.isFinite(c)) {
+      throw new z.ZodError([
+        {
+          code: 'custom',
+          path: ['teacherSharePercent'],
+          message: 'Provide valid Teacher %, Mentorium %, and Charity % when custom revenue sharing is enabled.',
+        },
+      ]);
+    }
+    if (Math.abs(t + m + c - 100) > 0.01) {
+      throw new z.ZodError([
+        {
+          code: 'custom',
+          path: ['teacherSharePercent'],
+          message: `Custom revenue share percentages must total exactly 100% (currently ${Math.round((t + m + c) * 100) / 100}%).`,
+        },
+      ]);
+    }
+  };
 
   router.post('/batches', requireAuth, requirePermission('academics.write'), async (req, res) => {
     const areq = req as AuthenticatedRequest;
     try {
       const parsed = batchSchema.parse(req.body);
+      validateCustomBatchSplit(parsed);
       const batch = await mmsService.createBatch(areq.user!, parsed, areq.requestId);
       sendOk(areq, res, 'Batch created successfully', { batch }, 201);
     } catch (err) {
@@ -770,6 +805,7 @@ export function createApiRouter() {
     const areq = req as AuthenticatedRequest;
     try {
       const parsed = batchSchema.partial().parse(req.body);
+      validateCustomBatchSplit(parsed);
       const batch = await mmsService.updateBatch(areq.user!, String(req.params.id), parsed, areq.requestId);
       sendOk(areq, res, 'Batch updated successfully', { batch });
     } catch (err) {
@@ -1217,6 +1253,84 @@ export function createApiRouter() {
     }
   });
 
+  // ======================= INSTITUTIONAL EXPENSES =======================
+  const expenseSchema = z.object({
+    title: z.string().trim().min(2, 'Expense title must be at least 2 characters').max(160),
+    category: z.enum([
+      'Rent',
+      'Utilities',
+      'Internet',
+      'Printing & Stationery',
+      'Marketing',
+      'Maintenance',
+      'Staff Welfare',
+      'Equipment',
+      'Other',
+    ]),
+    amount: z.coerce.number().finite().positive('Amount must be greater than zero').max(100_000_000),
+    expenseDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD date format'),
+    billingMonth: z.coerce.number().int().min(1).max(12),
+    billingYear: z.coerce.number().int().min(2020).max(2040),
+    paymentMethod: z.enum(['Cash', 'Bank Transfer', 'Mobile Financial Services', 'Other']),
+    paidTo: z.string().trim().max(120).optional().or(z.literal('')),
+    referenceNo: z.string().trim().max(80).optional().or(z.literal('')),
+    notes: z.string().trim().max(400).optional().or(z.literal('')),
+  });
+
+  router.get('/expenses', requireAuth, requirePermission('finance.read'), (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    const billingMonth = req.query.billingMonth ? Number(req.query.billingMonth) : undefined;
+    const billingYear = req.query.billingYear ? Number(req.query.billingYear) : undefined;
+    const category = typeof req.query.category === 'string' ? req.query.category : undefined;
+    const expenses = mmsService.listExpenses({
+      billingMonth: Number.isFinite(billingMonth) ? billingMonth : undefined,
+      billingYear: Number.isFinite(billingYear) ? billingYear : undefined,
+      category,
+    });
+    sendOk(areq, res, 'Institutional expenses retrieved', { expenses });
+  });
+
+  router.post('/expenses', requireAuth, requirePermission('finance.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = expenseSchema.parse(req.body);
+      const expense = await mmsService.createExpense(
+        areq.user!,
+        {
+          ...parsed,
+          paidTo: parsed.paidTo || undefined,
+          referenceNo: parsed.referenceNo || undefined,
+          notes: parsed.notes || undefined,
+        },
+        areq.requestId
+      );
+      sendOk(areq, res, `Expense "${expense.title}" recorded (৳${expense.amount}).`, { expense }, 201);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.patch('/expenses/:id', requireAuth, requirePermission('finance.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = expenseSchema.partial().parse(req.body);
+      const expense = await mmsService.updateExpense(areq.user!, String(req.params.id), parsed, areq.requestId);
+      sendOk(areq, res, `Expense "${expense.title}" updated.`, { expense });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.delete('/expenses/:id', requireAuth, requirePermission('finance.write'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const result = await mmsService.deleteExpense(areq.user!, String(req.params.id), areq.requestId);
+      sendOk(areq, res, `Expense "${result.title}" deleted.`, result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
   // ======================= QR ATTENDANCE =======================
   router.get('/attendance', requireAuth, requirePermission('attendance.read'), (req, res) => {
     const areq = req as AuthenticatedRequest;
@@ -1500,6 +1614,7 @@ export function createApiRouter() {
         institutionNameBn: z.string().min(2).optional(),
         defaultLanguage: z.enum(['en', 'bn']).optional(),
         dailyLateFineBdt: z.coerce.number().min(0).optional(),
+        ownerTeacherId: z.string().trim().max(40).optional(),
         googleIntegrationMode: z.enum(['LOCAL_STORAGE_ADAPTER', 'APPS_SCRIPT_HTML_SERVICE', 'APPS_SCRIPT_WEB_APP']).optional(),
         demoMode: z.boolean().optional(),
       }).parse(req.body);

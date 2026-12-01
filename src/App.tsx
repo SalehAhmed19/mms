@@ -39,6 +39,8 @@ import {
   CharityLedgerPage,
   TeacherSettlementsPage,
 } from './features/finance/SettlementsCharityPages';
+import { ExpensesPage } from './features/finance/ExpensesPage';
+import { ProfitCalculatorPage } from './features/finance/ProfitCalculatorPage';
 import {
   AttendanceRecordsPage,
   AttendanceReportsPage,
@@ -138,6 +140,8 @@ function AuthenticatedRoutes() {
         <Route path="/fine-exemptions" element={<FineExemptionsPage />} />
         <Route path="/teacher-settlements" element={<TeacherSettlementsPage />} />
         <Route path="/charity-ledger" element={<CharityLedgerPage />} />
+        <Route path="/expenses" element={<ExpensesPage />} />
+        <Route path="/profit-calculator" element={<ProfitCalculatorPage />} />
 
         {/* Attendance */}
         <Route path="/attendance/scanner" element={<QrScannerPage />} />

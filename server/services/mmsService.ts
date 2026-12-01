@@ -19,6 +19,8 @@ import type {
   ExamRecord,
   ExamScore,
   ExamType,
+  ExpenseCategory,
+  ExpenseRecord,
   FeeObligation,
   FeeStructure,
   FineExemption,
@@ -1300,11 +1302,22 @@ export const mmsService = {
         batch.revenueTeacherId = undefined;
       }
 
+      if (patch.customRevenueShareEnabled === false) {
+        batch.customRevenueShareEnabled = false;
+        batch.teacherSharePercent = undefined;
+        batch.mentoriumSharePercent = undefined;
+        batch.charitySharePercent = undefined;
+      }
+
       if (
         teacherIds !== undefined ||
         subjectConfigs !== undefined ||
         patch.revenueTeacherId !== undefined ||
-        patch.revenueSharingEnabled !== undefined
+        patch.revenueSharingEnabled !== undefined ||
+        patch.customRevenueShareEnabled !== undefined ||
+        patch.teacherSharePercent !== undefined ||
+        patch.mentoriumSharePercent !== undefined ||
+        patch.charitySharePercent !== undefined
       ) {
         syncBatchTeacherLinks({
           batch,
@@ -1359,8 +1372,12 @@ export const mmsService = {
         throw appError('Private batch access denied.', 'ACCESS_DENIED', 403);
       }
 
-      if (setAsRevenueTeacher && batch.revenueSharingEnabled && teacher.compensationCategory === 'REVENUE_SHARING') {
-        batch.revenueTeacherId = teacherId;
+      if (teacher.compensationCategory === 'REVENUE_SHARING') {
+        batch.revenueSharingEnabled = true;
+        const hasSubjectTeachers = (batch.subjectConfigs || []).some((c) => Boolean(c.teacherId));
+        if (setAsRevenueTeacher || (!batch.revenueTeacherId && !hasSubjectTeachers)) {
+          batch.revenueTeacherId = teacherId;
+        }
       }
 
       syncBatchTeacherLinks({
@@ -1619,6 +1636,20 @@ export const mmsService = {
       teacherSalaries: db.teacherSalaries,
       teacherAssignments: db.teacherAssignments,
       charityLedger: db.charityLedger,
+      expenses: db.expenses,
+      staff: db.staff.map((st) => ({
+        staffId: st.staffId,
+        fullName: st.fullName,
+        designation: st.designation,
+        monthlySalary: st.monthlySalary,
+        status: st.status,
+      })),
+      settings: {
+        revenueShareTeacherPct: db.systemSettings.revenueShareTeacherPct,
+        revenueShareMentoriumPct: db.systemSettings.revenueShareMentoriumPct,
+        revenueShareCharityPct: db.systemSettings.revenueShareCharityPct,
+        ownerTeacherId: db.systemSettings.ownerTeacherId,
+      },
       students: db.students.map((s) => ({
         studentId: s.studentId,
         fullName: s.fullName,
@@ -1626,6 +1657,7 @@ export const mmsService = {
         status: s.status,
         batchIds: s.batchIds,
         subjectIds: s.subjectIds,
+        enrollmentMode: s.enrollmentMode,
         guardianName: s.guardianName,
         guardianPhone: s.guardianPhone,
         guardianWhatsapp: s.guardianWhatsapp,
@@ -1656,6 +1688,11 @@ export const mmsService = {
         monthlyFee: b.monthlyFee,
         revenueSharingEnabled: b.revenueSharingEnabled,
         revenueTeacherId: b.revenueTeacherId,
+        customRevenueShareEnabled: b.customRevenueShareEnabled,
+        teacherSharePercent: b.teacherSharePercent,
+        mentoriumSharePercent: b.mentoriumSharePercent,
+        charitySharePercent: b.charitySharePercent,
+        teacherIds: b.teacherIds,
         subjectIds: b.subjectIds,
         subjectConfigs: b.subjectConfigs,
       })),
@@ -2176,13 +2213,15 @@ export const mmsService = {
       // Eligible Revenue Allocation (66% Teacher / 33% Mentorium / 1% Charity) ONLY on eligible collected principal,
       // split proportionally across the student's taken subjects (so batch discounts cut proportionally across all subjects).
       const allocations: RevenueAllocation[] = [];
-      const batch = db.batches.find((b) => b.batchId === obl.batchId);
       const student = db.students.find((s) => s.studentId === obl.studentId);
+      const resolvedBatchId = obl.batchId || student?.batchIds?.[0];
+      const batch = resolvedBatchId ? db.batches.find((b) => b.batchId === resolvedBatchId) : undefined;
 
-      if (principalPaid > 0 && batch?.revenueSharingEnabled) {
+      if (principalPaid > 0 && batch) {
         const slices = allocatePaymentAcrossSubjects({
           principalPaid,
           studentSubjectIds: student?.subjectIds || [],
+          enrollmentMode: student?.enrollmentMode,
           batch,
           subjects: db.subjects,
           teachers: db.teachers,
@@ -2221,21 +2260,23 @@ export const mmsService = {
 
           const subjectLabel = slice.subjectId ? ` · ${subjectMap.get(slice.subjectId) || slice.subjectId}` : '';
 
-          // Separate Charity Ledger 1% credit
-          const currentCharityBal = db.charityLedger.reduce((s, c) => s + c.amount, 0);
-          const newCharityBal = Math.round((currentCharityBal + slice.charityShare) * 100) / 100;
-          db.charityLedger.unshift({
-            charityId: `CHR-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
-            entryType: 'ALLOCATION',
-            sourcePaymentId: paymentId,
-            sourceAllocationId: allocation.allocationId,
-            amount: slice.charityShare,
-            balanceAfter: newCharityBal,
-            purpose: `1% charity share from ${paymentId} (${obl.studentId}${subjectLabel})`,
-            date: payment.paymentDate,
-            recordedBy: actor.fullName,
-            createdAt: nowIso,
-          });
+          // Separate Charity Ledger credit (respects batch custom charity % or default 1%)
+          if (slice.charityShare > 0) {
+            const currentCharityBal = db.charityLedger.reduce((s, c) => s + c.amount, 0);
+            const newCharityBal = Math.round((currentCharityBal + slice.charityShare) * 100) / 100;
+            db.charityLedger.unshift({
+              charityId: `CHR-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+              entryType: 'ALLOCATION',
+              sourcePaymentId: paymentId,
+              sourceAllocationId: allocation.allocationId,
+              amount: slice.charityShare,
+              balanceAfter: newCharityBal,
+              purpose: `${slice.charityPercent}% charity share from ${paymentId} (${obl.studentId}${subjectLabel})`,
+              date: payment.paymentDate,
+              recordedBy: actor.fullName,
+              createdAt: nowIso,
+            });
+          }
 
           // Update or create Teacher Settlement for this teacher & period
           const existingSet = db.teacherSettlements.find(
@@ -2810,6 +2851,120 @@ export const mmsService = {
         result
       );
       return result;
+    });
+  },
+
+  listExpenses(filters?: { billingMonth?: number; billingYear?: number; category?: string }): ExpenseRecord[] {
+    const db = mmsRepository.load();
+    return (db.expenses || [])
+      .filter((e) => {
+        if (filters?.billingMonth && e.billingMonth !== filters.billingMonth) return false;
+        if (filters?.billingYear && e.billingYear !== filters.billingYear) return false;
+        if (filters?.category && filters.category !== 'ALL' && e.category !== filters.category) return false;
+        return true;
+      })
+      .sort((a, b) => b.expenseDate.localeCompare(a.expenseDate) || b.createdAt.localeCompare(a.createdAt));
+  },
+
+  async createExpense(
+    actor: PublicUser,
+    input: {
+      title: string;
+      category: ExpenseCategory;
+      amount: number;
+      expenseDate: string;
+      billingMonth: number;
+      billingYear: number;
+      paymentMethod: PaymentMethod;
+      paidTo?: string;
+      referenceNo?: string;
+      notes?: string;
+    },
+    requestId: string
+  ): Promise<ExpenseRecord> {
+    return mmsRepository.withWriteLock((db) => {
+      if (!Array.isArray(db.expenses)) db.expenses = [];
+      const seq = db.expenses.reduce((max, e) => {
+        const m = /^EXP-(\d+)$/.exec(e.expenseId);
+        return m ? Math.max(max, Number(m[1])) : max;
+      }, 0) + 1;
+      const nowIso = new Date().toISOString();
+      const expense: ExpenseRecord = {
+        expenseId: `EXP-${String(seq).padStart(4, '0')}`,
+        title: input.title.trim(),
+        category: input.category,
+        amount: Math.round(input.amount * 100) / 100,
+        expenseDate: input.expenseDate,
+        billingMonth: input.billingMonth,
+        billingYear: input.billingYear,
+        paymentMethod: input.paymentMethod,
+        paidTo: input.paidTo?.trim() || undefined,
+        referenceNo: input.referenceNo?.trim() || undefined,
+        notes: input.notes?.trim() || undefined,
+        recordedBy: actor.fullName,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      db.expenses.unshift(expense);
+      addAudit(db, actor, 'EXPENSE_CREATED', 'ExpenseRecord', expense.expenseId, requestId, undefined, expense);
+      return expense;
+    });
+  },
+
+  async updateExpense(
+    actor: PublicUser,
+    expenseId: string,
+    input: Partial<{
+      title: string;
+      category: ExpenseCategory;
+      amount: number;
+      expenseDate: string;
+      billingMonth: number;
+      billingYear: number;
+      paymentMethod: PaymentMethod;
+      paidTo?: string;
+      referenceNo?: string;
+      notes?: string;
+    }>,
+    requestId: string
+  ): Promise<ExpenseRecord> {
+    return mmsRepository.withWriteLock((db) => {
+      if (!Array.isArray(db.expenses)) db.expenses = [];
+      const idx = db.expenses.findIndex((e) => e.expenseId === expenseId);
+      if (idx === -1) throw appError('Expense record not found.', 'RECORD_NOT_FOUND', 404);
+      const prev = { ...db.expenses[idx] };
+      const updated: ExpenseRecord = {
+        ...prev,
+        ...(input.title !== undefined ? { title: input.title.trim() } : {}),
+        ...(input.category !== undefined ? { category: input.category } : {}),
+        ...(input.amount !== undefined ? { amount: Math.round(input.amount * 100) / 100 } : {}),
+        ...(input.expenseDate !== undefined ? { expenseDate: input.expenseDate } : {}),
+        ...(input.billingMonth !== undefined ? { billingMonth: input.billingMonth } : {}),
+        ...(input.billingYear !== undefined ? { billingYear: input.billingYear } : {}),
+        ...(input.paymentMethod !== undefined ? { paymentMethod: input.paymentMethod } : {}),
+        ...(input.paidTo !== undefined ? { paidTo: input.paidTo.trim() || undefined } : {}),
+        ...(input.referenceNo !== undefined ? { referenceNo: input.referenceNo.trim() || undefined } : {}),
+        ...(input.notes !== undefined ? { notes: input.notes.trim() || undefined } : {}),
+        updatedAt: new Date().toISOString(),
+      };
+      db.expenses[idx] = updated;
+      addAudit(db, actor, 'EXPENSE_UPDATED', 'ExpenseRecord', expenseId, requestId, prev, updated);
+      return updated;
+    });
+  },
+
+  async deleteExpense(
+    actor: PublicUser,
+    expenseId: string,
+    requestId: string
+  ): Promise<{ deletedExpenseId: string; title: string; amount: number }> {
+    return mmsRepository.withWriteLock((db) => {
+      if (!Array.isArray(db.expenses)) db.expenses = [];
+      const idx = db.expenses.findIndex((e) => e.expenseId === expenseId);
+      if (idx === -1) throw appError('Expense record not found.', 'RECORD_NOT_FOUND', 404);
+      const [removed] = db.expenses.splice(idx, 1);
+      addAudit(db, actor, 'EXPENSE_DELETED', 'ExpenseRecord', expenseId, requestId, removed, undefined);
+      return { deletedExpenseId: removed.expenseId, title: removed.title, amount: removed.amount };
     });
   },
 

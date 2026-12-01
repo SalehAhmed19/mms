@@ -296,11 +296,12 @@ export function TeacherPayrollBreakdownModal({
                       <tr className="bg-white border-b border-[#E7EBF2] text-[11px] uppercase text-[#64748B]">
                         <th className="px-3 py-2.5">Student</th>
                         <th className="px-3 py-2.5">Batch &amp; Subject</th>
+                        <th className="px-3 py-2.5">Split</th>
                         <th className="px-3 py-2.5">Status</th>
                         <th className="px-3 py-2.5 text-right">Billed Eligible</th>
                         <th className="px-3 py-2.5 text-right">Collected</th>
-                        <th className="px-3 py-2.5 text-right">Earned ({breakdown.teacherPercent}%)</th>
-                        <th className="px-3 py-2.5 text-right">Pending ({breakdown.teacherPercent}%)</th>
+                        <th className="px-3 py-2.5 text-right">Earned Share</th>
+                        <th className="px-3 py-2.5 text-right">Pending Share</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#E7EBF2]">
@@ -315,6 +316,18 @@ export function TeacherPayrollBreakdownModal({
                               {row.subjectNames.length > 0 ? row.subjectNames.join(', ') : 'Whole Batch'}
                             </div>
                             <div className="text-[11px] text-[#64748B]">{row.batchName}</div>
+                          </td>
+                          <td className="px-3 py-2.5 whitespace-nowrap">
+                            <span
+                              className={`font-mono text-[11px] font-semibold ${
+                                row.isCustomBatchSplit ? 'text-[#B7791F]' : 'text-[#4263EB]'
+                              }`}
+                            >
+                              {row.shareRatioLabel}
+                            </span>
+                            {row.isCustomBatchSplit && (
+                              <div className="text-[10px] text-[#B7791F] font-medium">Custom batch</div>
+                            )}
                           </td>
                           <td className="px-3 py-2.5">
                             <StatusBadge status={row.paymentStatus} />
@@ -340,7 +353,7 @@ export function TeacherPayrollBreakdownModal({
                               amount={row.teacherShareCollected}
                               withDecimals
                               size="sm"
-                              label={`Earned 66% share from ${row.studentName}`}
+                              label={`Earned ${row.teacherPercent}% share from ${row.studentName}`}
                               className="font-semibold text-[#4263EB]"
                             />
                           </td>
@@ -349,7 +362,7 @@ export function TeacherPayrollBreakdownModal({
                               amount={row.pendingTeacherShare}
                               withDecimals
                               size="sm"
-                              label={`Pending 66% share from ${row.studentName}`}
+                              label={`Pending ${row.teacherPercent}% share from ${row.studentName}`}
                               className="font-semibold text-[#D99020]"
                             />
                           </td>

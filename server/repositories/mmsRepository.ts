@@ -16,6 +16,7 @@ import type {
   Enrollment,
   ExamRecord,
   ExamScore,
+  ExpenseRecord,
   FeeObligation,
   FeeStructure,
   FinancialLedgerEntry,
@@ -110,6 +111,7 @@ export interface MmsDatabaseSchema {
   teacherSettlements: TeacherSettlement[];
   teacherSalaries: TeacherSalaryRecord[];
   charityLedger: CharityLedgerEntry[];
+  expenses: ExpenseRecord[];
   qrTokens: QRToken[];
   attendanceSessions: AttendanceSession[];
   attendanceEvents: AttendanceEvent[];
@@ -2041,6 +2043,55 @@ export function buildDemoSeed(): MmsDatabaseSchema {
     teacherSettlements,
     teacherSalaries,
     charityLedger,
+    expenses: [
+      {
+        expenseId: 'EXP-001',
+        title: 'Coaching Center Monthly Rent (Demo)',
+        category: 'Rent',
+        amount: 6000,
+        expenseDate: `${currentYear}-${currentMonthStr}-02`,
+        billingMonth: currentMonth,
+        billingYear: currentYear,
+        paymentMethod: 'Bank Transfer',
+        paidTo: 'Building Landlord',
+        referenceNo: 'RENT-DEMO-01',
+        notes: 'Monthly classroom floor rent',
+        recordedBy: 'System Demo',
+        createdAt: isoNow,
+        updatedAt: isoNow,
+      },
+      {
+        expenseId: 'EXP-002',
+        title: 'Electricity & Broadband Internet (Demo)',
+        category: 'Utilities',
+        amount: 1800,
+        expenseDate: `${currentYear}-${currentMonthStr}-04`,
+        billingMonth: currentMonth,
+        billingYear: currentYear,
+        paymentMethod: 'Mobile Financial Services',
+        paidTo: 'DESCO / ISP',
+        referenceNo: 'UTIL-DEMO-02',
+        notes: 'Classroom AC, lights & Wi-Fi',
+        recordedBy: 'System Demo',
+        createdAt: isoNow,
+        updatedAt: isoNow,
+      },
+      {
+        expenseId: 'EXP-003',
+        title: 'Question Paper & Sheet Printing (Demo)',
+        category: 'Printing & Stationery',
+        amount: 750,
+        expenseDate: `${prevYear}-${prevMonthStr}-18`,
+        billingMonth: prevMonth,
+        billingYear: prevYear,
+        paymentMethod: 'Cash',
+        paidTo: 'Campus Print Corner',
+        notes: 'Weekly test question sheets & markers',
+        recordedBy: 'System Demo',
+        createdAt: isoNow,
+        updatedAt: isoNow,
+      },
+    ],
     qrTokens,
     attendanceSessions,
     attendanceEvents,
@@ -2095,6 +2146,7 @@ function normalizeDatabaseSchema(db: MmsDatabaseSchema): MmsDatabaseSchema {
   if (!Array.isArray(db.classRoutines)) db.classRoutines = [];
   if (!Array.isArray(db.studentAccounts)) db.studentAccounts = [];
   if (!Array.isArray(db.studentPaymentRequests)) db.studentPaymentRequests = [];
+  if (!Array.isArray(db.expenses)) db.expenses = [];
 
   const existingIds = new Set(db.studentAccounts.map((a) => a.studentId));
   const nowIso = new Date().toISOString();

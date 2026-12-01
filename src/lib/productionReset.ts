@@ -31,6 +31,7 @@ export interface ResettableStoreSlice {
   classRoutines?: unknown[];
   studentAccounts?: unknown[];
   studentPaymentRequests?: unknown[];
+  expenses?: unknown[];
   idCounters: {
     student: number;
     teacher: number;
@@ -91,6 +92,7 @@ export function clearDemoRecordsInPlace(
   if (db.classRoutines) db.classRoutines = [];
   if (db.studentAccounts) db.studentAccounts = [];
   if (db.studentPaymentRequests) db.studentPaymentRequests = [];
+  if (db.expenses) db.expenses = [];
 
   const existingCurrent = db.academicSessions.find((s) => s.isCurrent && s.status === 'Active');
   const activeSession: AcademicSession = existingCurrent

@@ -252,6 +252,10 @@ export interface Batch {
   visibility: 'PUBLIC' | 'PRIVATE';
   revenueSharingEnabled: boolean;
   revenueTeacherId?: string;
+  customRevenueShareEnabled?: boolean;
+  teacherSharePercent?: number;
+  mentoriumSharePercent?: number;
+  charitySharePercent?: number;
   status: 'Active' | 'Inactive' | 'Completed';
   createdAt: string;
 }
@@ -528,6 +532,34 @@ export interface CharityLedgerEntry {
   createdAt: string;
 }
 
+export type ExpenseCategory =
+  | 'Rent'
+  | 'Utilities'
+  | 'Internet'
+  | 'Printing & Stationery'
+  | 'Marketing'
+  | 'Maintenance'
+  | 'Staff Welfare'
+  | 'Equipment'
+  | 'Other';
+
+export interface ExpenseRecord {
+  expenseId: string;
+  title: string;
+  category: ExpenseCategory;
+  amount: number;
+  expenseDate: string; // YYYY-MM-DD (Asia/Dhaka)
+  billingMonth: number; // 1-12
+  billingYear: number;
+  paymentMethod: PaymentMethod;
+  paidTo?: string;
+  referenceNo?: string;
+  notes?: string;
+  recordedBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface QRToken {
   qrTokenId: string;
   tokenValue: string; // Opaque random token, zero PII
@@ -649,6 +681,7 @@ export interface SystemSettings {
   revenueShareTeacherPct: number; // 66
   revenueShareMentoriumPct: number; // 33
   revenueShareCharityPct: number; // 1
+  ownerTeacherId?: string;
   googleSheetsConnected: boolean;
   googleIntegrationMode: 'LOCAL_STORAGE_ADAPTER' | 'APPS_SCRIPT_HTML_SERVICE' | 'APPS_SCRIPT_WEB_APP';
   spreadsheetMaskedId: string;

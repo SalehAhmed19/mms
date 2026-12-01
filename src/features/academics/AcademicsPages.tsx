@@ -1125,8 +1125,12 @@ export function BatchesPage() {
   const [feeType, setFeeType] = useState<FeeType>('BATCH_BASED');
   const [visibility, setVisibility] = useState<'PUBLIC' | 'PRIVATE'>('PUBLIC');
   const [status, setStatus] = useState<'Active' | 'Inactive' | 'Completed'>('Active');
-  const [revenueSharingEnabled, setRevenueSharingEnabled] = useState(false);
+  const [revenueSharingEnabled, setRevenueSharingEnabled] = useState(true);
   const [revenueTeacherId, setRevenueTeacherId] = useState('');
+  const [customRevenueShareEnabled, setCustomRevenueShareEnabled] = useState(false);
+  const [teacherSharePercent, setTeacherSharePercent] = useState('66');
+  const [mentoriumSharePercent, setMentoriumSharePercent] = useState('33');
+  const [charitySharePercent, setCharitySharePercent] = useState('1');
   const [selectedTeacherIds, setSelectedTeacherIds] = useState<string[]>([]);
   const [subjectConfigs, setSubjectConfigs] = useState<BatchSubjectConfig[]>([]);
   const [subjectToAdd, setSubjectToAdd] = useState('');
@@ -1156,8 +1160,12 @@ export function BatchesPage() {
     setFeeType('PER_SUBJECT');
     setVisibility('PUBLIC');
     setStatus('Active');
-    setRevenueSharingEnabled(false);
+    setRevenueSharingEnabled(true);
     setRevenueTeacherId('');
+    setCustomRevenueShareEnabled(false);
+    setTeacherSharePercent('66');
+    setMentoriumSharePercent('33');
+    setCharitySharePercent('1');
     setSelectedTeacherIds([]);
     setSubjectConfigs([]);
     setSubjectToAdd('');
@@ -1177,6 +1185,10 @@ export function BatchesPage() {
     setStatus(batch.status);
     setRevenueSharingEnabled(batch.revenueSharingEnabled);
     setRevenueTeacherId(batch.revenueTeacherId || '');
+    setCustomRevenueShareEnabled(Boolean(batch.customRevenueShareEnabled));
+    setTeacherSharePercent(String(batch.teacherSharePercent ?? 66));
+    setMentoriumSharePercent(String(batch.mentoriumSharePercent ?? 33));
+    setCharitySharePercent(String(batch.charitySharePercent ?? 1));
     setSelectedTeacherIds(batch.teacherIds || []);
     const resolved = resolveBatchSubjects({
       batch,
@@ -1219,6 +1231,13 @@ export function BatchesPage() {
         status,
         revenueSharingEnabled,
         revenueTeacherId: revenueSharingEnabled ? revenueTeacherId || undefined : undefined,
+        customRevenueShareEnabled: revenueSharingEnabled ? customRevenueShareEnabled : false,
+        teacherSharePercent:
+          revenueSharingEnabled && customRevenueShareEnabled ? Number(teacherSharePercent) : undefined,
+        mentoriumSharePercent:
+          revenueSharingEnabled && customRevenueShareEnabled ? Number(mentoriumSharePercent) : undefined,
+        charitySharePercent:
+          revenueSharingEnabled && customRevenueShareEnabled ? Number(charitySharePercent) : undefined,
         subjectIds: cleanedConfigs.map((c) => c.subjectId),
         subjectConfigs: cleanedConfigs,
         teacherIds: mergedTeacherIds,
@@ -1459,8 +1478,14 @@ export function BatchesPage() {
                                 </span>
                               )}
                               {isShare && (
-                                <span className="text-[10px] font-bold text-[#4263EB] bg-[#EEF2FF] px-1 rounded">
-                                  66%
+                                <span
+                                  className={`text-[10px] font-bold px-1 rounded ${
+                                    b.customRevenueShareEnabled
+                                      ? 'text-[#B45309] bg-[#FEF3C7]'
+                                      : 'text-[#4263EB] bg-[#EEF2FF]'
+                                  }`}
+                                >
+                                  {b.customRevenueShareEnabled ? (b.teacherSharePercent ?? 66) : 66}%
                                 </span>
                               )}
                             </span>
@@ -1495,8 +1520,14 @@ export function BatchesPage() {
                           >
                             <span>{tc?.fullName || tid}</span>
                             {isRevLead && (
-                              <span className="text-[10px] font-bold text-[#4263EB] bg-[#EEF2FF] px-1 rounded">
-                                66%
+                              <span
+                                className={`text-[10px] font-bold px-1 rounded ${
+                                  b.customRevenueShareEnabled
+                                    ? 'text-[#B45309] bg-[#FEF3C7]'
+                                    : 'text-[#4263EB] bg-[#EEF2FF]'
+                                }`}
+                              >
+                                {b.customRevenueShareEnabled ? (b.teacherSharePercent ?? 66) : 66}%
                               </span>
                             )}
                           </Link>
@@ -1533,8 +1564,21 @@ export function BatchesPage() {
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
                           {b.revenueSharingEnabled && (
-                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-[5px] bg-[#EEF2FF] text-[#4263EB]">
-                              66:33:1
+                            <span
+                              className={`text-[11px] font-semibold font-mono px-2 py-0.5 rounded-[5px] ${
+                                b.customRevenueShareEnabled
+                                  ? 'bg-[#FEF3C7] text-[#B45309]'
+                                  : 'bg-[#EEF2FF] text-[#4263EB]'
+                              }`}
+                              title={
+                                b.customRevenueShareEnabled
+                                  ? 'Custom batch revenue split (Teacher : Mentorium : Charity)'
+                                  : 'Default 66:33:1 revenue split (Teacher : Mentorium : Charity)'
+                              }
+                            >
+                              {b.customRevenueShareEnabled
+                                ? `Custom ${b.teacherSharePercent ?? 66}:${b.mentoriumSharePercent ?? 33}:${b.charitySharePercent ?? 1}`
+                                : '66:33:1'}
                             </span>
                           )}
                           <span className="text-[12px] font-medium text-[#64748B] inline-flex items-center gap-1 whitespace-nowrap">
@@ -1611,7 +1655,22 @@ export function BatchesPage() {
         footer={
           <div className="flex justify-end gap-2">
             <Button variant="outline" size="sm" onClick={() => setBatchModalOpen(false)}>Cancel</Button>
-            <Button size="sm" onClick={() => saveMutation.mutate()} loading={saveMutation.isPending}>
+            <Button
+              size="sm"
+              onClick={() => saveMutation.mutate()}
+              loading={saveMutation.isPending}
+              disabled={
+                !name.trim() ||
+                (revenueSharingEnabled &&
+                  customRevenueShareEnabled &&
+                  Math.abs(
+                    (Number(teacherSharePercent) || 0) +
+                      (Number(mentoriumSharePercent) || 0) +
+                      (Number(charitySharePercent) || 0) -
+                      100
+                  ) > 0.01)
+              }
+            >
               {editingBatch ? 'Save Batch Changes' : 'Create Batch'}
             </Button>
           </div>
@@ -1890,23 +1949,128 @@ export function BatchesPage() {
                 checked={revenueSharingEnabled}
                 onChange={(e) => setRevenueSharingEnabled(e.target.checked)}
               />
-              Enable 66:33:1 Revenue Sharing for this batch
+              Enable Revenue Sharing for this batch
             </label>
             {revenueSharingEnabled && (
               <>
                 <p className="text-[12px] text-[#64748B]">
-                  Each subject assigned to a <strong>Revenue-Sharing (66%)</strong> teacher above automatically credits 66% of that subject&apos;s collected revenue (after proportional batch discounts) to that teacher. Fixed-salary subjects keep 100% with Mentorium.
+                  Default split is <strong>66% Teacher : 33% Mentorium : 1% Charity</strong>. Switch to a custom split below if this batch has a special revenue-sharing agreement.
                 </p>
+
+                {/* Default vs Custom Batch Split Selector */}
+                <div className="rounded-[8px] border border-[#E7EBF2] bg-white p-3 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[12px] font-semibold text-[#243B64]">
+                      Batch Revenue Share Policy
+                    </span>
+                    <div className="inline-flex rounded-[8px] border border-[#E7EBF2] bg-[#F8FAFC] p-0.5 text-[12px]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCustomRevenueShareEnabled(false);
+                          setTeacherSharePercent('66');
+                          setMentoriumSharePercent('33');
+                          setCharitySharePercent('1');
+                        }}
+                        className={`px-2.5 py-1 rounded-[6px] font-medium transition-colors cursor-pointer ${
+                          !customRevenueShareEnabled
+                            ? 'bg-white text-[#4263EB] shadow-xs'
+                            : 'text-[#64748B] hover:text-[#172033]'
+                        }`}
+                      >
+                        Default (66:33:1)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCustomRevenueShareEnabled(true)}
+                        className={`px-2.5 py-1 rounded-[6px] font-medium transition-colors cursor-pointer ${
+                          customRevenueShareEnabled
+                            ? 'bg-white text-[#B45309] shadow-xs'
+                            : 'text-[#64748B] hover:text-[#172033]'
+                        }`}
+                      >
+                        Custom Split
+                      </button>
+                    </div>
+                  </div>
+
+                  {customRevenueShareEnabled && (() => {
+                    const tPct = Number(teacherSharePercent) || 0;
+                    const mPct = Number(mentoriumSharePercent) || 0;
+                    const cPct = Number(charitySharePercent) || 0;
+                    const totalPct = Math.round((tPct + mPct + cPct) * 100) / 100;
+                    const valid = Math.abs(totalPct - 100) <= 0.01 && tPct >= 0 && mPct >= 0 && cPct >= 0;
+                    return (
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-3 gap-2.5">
+                          <Field label="Teacher %">
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              step="0.5"
+                              aria-label="Custom Teacher Share Percent"
+                              value={teacherSharePercent}
+                              onChange={(e) => setTeacherSharePercent(e.target.value)}
+                              className={inputClass}
+                            />
+                          </Field>
+                          <Field label="Mentorium %">
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              step="0.5"
+                              aria-label="Custom Mentorium Share Percent"
+                              value={mentoriumSharePercent}
+                              onChange={(e) => setMentoriumSharePercent(e.target.value)}
+                              className={inputClass}
+                            />
+                          </Field>
+                          <Field label="Charity %">
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              step="0.5"
+                              aria-label="Custom Charity Share Percent"
+                              value={charitySharePercent}
+                              onChange={(e) => setCharitySharePercent(e.target.value)}
+                              className={inputClass}
+                            />
+                          </Field>
+                        </div>
+                        <div
+                          className={`flex items-center justify-between text-[12px] px-2.5 py-1.5 rounded-[6px] ${
+                            valid
+                              ? 'bg-[#ECFDF5] text-[#047857]'
+                              : 'bg-[#FEF2F2] text-[#B91C1C]'
+                          }`}
+                        >
+                          <span>
+                            {valid
+                              ? `Active custom split: ${tPct}% Teacher : ${mPct}% Mentorium : ${cPct}% Charity`
+                              : 'Teacher %, Mentorium %, and Charity % must add up to exactly 100%.'}
+                          </span>
+                          <span className="font-mono font-semibold tabular-nums">
+                            Total: {totalPct}%
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+
                 <Field
                   label="Fallback Whole-Batch Revenue Teacher (Optional)"
-                  helperText="Only used when no individual subject teachers are configured above."
+                  helperText="Used when no individual subject teachers are assigned above, or for unmapped subjects."
                 >
                   <select
                     value={revenueTeacherId}
                     onChange={(e) => setRevenueTeacherId(e.target.value)}
                     className={selectClass}
                   >
-                    <option value="">Use subject-assigned teachers above</option>
+                    <option value="">Use subject-assigned / batch teachers</option>
                     {teachers
                       .filter((t) => t.compensationCategory === 'REVENUE_SHARING')
                       .map((t) => (

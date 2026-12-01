@@ -268,12 +268,15 @@ export function buildWorkbookSnapshotPayload(data: SnapshotSourceData): Workbook
     Batches: {
       headers: [
         'batchId', 'name', 'category', 'sessionId', 'courseId', 'className',
-        'schedule', 'monthlyFee', 'visibility', 'revenueSharingEnabled', 'revenueTeacherId', 'teacherIds', 'status',
+        'schedule', 'monthlyFee', 'visibility', 'revenueSharingEnabled', 'revenueTeacherId',
+        'customRevenueShareEnabled', 'teacherSharePercent', 'mentoriumSharePercent', 'charitySharePercent',
+        'teacherIds', 'status',
       ],
       rows: data.batches.map((b) => [
         cell(b.batchId), cell(b.name), cell(b.category), cell(b.sessionId), cell(b.courseId), cell(b.className),
         cell(b.schedule), cell(b.monthlyFee), cell(b.visibility), cell(b.revenueSharingEnabled),
-        cell(b.revenueTeacherId), cell(b.teacherIds), cell(b.status),
+        cell(b.revenueTeacherId), cell(b.customRevenueShareEnabled), cell(b.teacherSharePercent),
+        cell(b.mentoriumSharePercent), cell(b.charitySharePercent), cell(b.teacherIds), cell(b.status),
       ]),
     },
     Enrollments: {

@@ -1,4 +1,5 @@
 import type { Batch, Course, Enrollment, Student, Teacher, TeacherAssignment } from '../types/mms';
+import { resolveBatchRevenuePercents } from './subjectRevenue';
 
 /**
  * Pure helper functions for deterministic course/batch editing, deletion,
@@ -115,6 +116,7 @@ export function syncBatchTeacherLinks(params: {
         ta.status === 'Active'
     );
     const eligible = batch.revenueSharingEnabled && teacher.compensationCategory === 'REVENUE_SHARING';
+    const pcts = resolveBatchRevenuePercents({ batch, teacher });
     if (!existingSubAssign) {
       teacherAssignments.push({
         assignmentId: `TA-${batch.batchId}-${pair.subjectId}-${pair.teacherId}-${Date.now()}`,
@@ -122,14 +124,17 @@ export function syncBatchTeacherLinks(params: {
         batchId: batch.batchId,
         subjectId: pair.subjectId,
         revenueEligible: eligible,
-        teacherSharePercent: teacher.revenueSharePercent,
-        mentoriumSharePercent: teacher.mentoriumSharePercent,
-        charitySharePercent: teacher.charitySharePercent,
+        teacherSharePercent: pcts.teacherPct,
+        mentoriumSharePercent: pcts.mentoriumPct,
+        charitySharePercent: pcts.charityPct,
         effectiveDate,
         status: 'Active',
       });
     } else {
       existingSubAssign.revenueEligible = eligible;
+      existingSubAssign.teacherSharePercent = pcts.teacherPct;
+      existingSubAssign.mentoriumSharePercent = pcts.mentoriumPct;
+      existingSubAssign.charitySharePercent = pcts.charityPct;
     }
   }
 
@@ -145,6 +150,7 @@ export function syncBatchTeacherLinks(params: {
           !ta.subjectId &&
           ta.status === 'Active'
       );
+      const pcts = resolveBatchRevenuePercents({ batch, teacher });
       if (!existingActive && !hasSubjectAssignment) {
         teacherAssignments.push({
           assignmentId: `TA-${batch.batchId}-${teacher.teacherId}-${Date.now()}`,
@@ -154,9 +160,9 @@ export function syncBatchTeacherLinks(params: {
             batch.revenueSharingEnabled &&
             teacher.compensationCategory === 'REVENUE_SHARING' &&
             (!batch.revenueTeacherId || batch.revenueTeacherId === teacher.teacherId),
-          teacherSharePercent: teacher.revenueSharePercent,
-          mentoriumSharePercent: teacher.mentoriumSharePercent,
-          charitySharePercent: teacher.charitySharePercent,
+          teacherSharePercent: pcts.teacherPct,
+          mentoriumSharePercent: pcts.mentoriumPct,
+          charitySharePercent: pcts.charityPct,
           effectiveDate,
           status: 'Active',
         });
@@ -165,6 +171,9 @@ export function syncBatchTeacherLinks(params: {
           batch.revenueSharingEnabled &&
           teacher.compensationCategory === 'REVENUE_SHARING' &&
           (!batch.revenueTeacherId || batch.revenueTeacherId === teacher.teacherId);
+        existingActive.teacherSharePercent = pcts.teacherPct;
+        existingActive.mentoriumSharePercent = pcts.mentoriumPct;
+        existingActive.charitySharePercent = pcts.charityPct;
       }
     } else {
       if (teacher.batchIds.includes(batch.batchId)) {

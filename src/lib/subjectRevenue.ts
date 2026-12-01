@@ -153,6 +153,8 @@ export function resolveStudentBatchSubjects(params: {
     if (intersection.length > 0) {
       return intersection;
     }
+    // Student's subjectIds belong to another batch or are stale — fall back to this batch's configured subjects
+    return batchSubjects;
   }
 
   const subjectMap = new Map(subjects.map((s) => [s.subjectId, s]));
@@ -475,27 +477,127 @@ export function calculateSubjectFeeBreakdown(params: {
 }
 
 /**
- * Allocates collected principal across the student's taken subjects in a batch,
- * then applies 66:33:1 revenue sharing ONLY to slices taught by REVENUE_SHARING teachers.
+ * Resolves the authoritative revenue share percentages for a batch/teacher pair:
+ * 1. If the batch has custom revenue sharing enabled with valid percentages summing to 100%, use the batch custom split.
+ * 2. Otherwise use the teacher's configured percentages (if valid and summing to 100%), or global defaults (66:33:1).
+ */
+export function resolveBatchRevenuePercents(params: {
+  batch?: Pick<
+    Batch,
+    'customRevenueShareEnabled' | 'teacherSharePercent' | 'mentoriumSharePercent' | 'charitySharePercent'
+  >;
+  teacher?: Pick<Teacher, 'revenueSharePercent' | 'mentoriumSharePercent' | 'charitySharePercent'>;
+  defaultPercents?: {
+    teacherPct?: number;
+    mentoriumPct?: number;
+    charityPct?: number;
+  };
+}): {
+  teacherPct: number;
+  mentoriumPct: number;
+  charityPct: number;
+  isCustomBatchSplit: boolean;
+} {
+  const { batch, teacher, defaultPercents } = params;
+
+  if (batch?.customRevenueShareEnabled) {
+    const t = Number(batch.teacherSharePercent);
+    const m = Number(batch.mentoriumSharePercent);
+    const c = Number(batch.charitySharePercent);
+    if (
+      Number.isFinite(t) &&
+      Number.isFinite(m) &&
+      Number.isFinite(c) &&
+      t >= 0 &&
+      m >= 0 &&
+      c >= 0 &&
+      Math.abs(t + m + c - 100) <= 0.01
+    ) {
+      return {
+        teacherPct: round2(t),
+        mentoriumPct: round2(m),
+        charityPct: round2(c),
+        isCustomBatchSplit: true,
+      };
+    }
+  }
+
+  const defT = defaultPercents?.teacherPct ?? 66;
+  const defM = defaultPercents?.mentoriumPct ?? 33;
+  const defC = defaultPercents?.charityPct ?? 1;
+
+  if (teacher) {
+    const t = Number(teacher.revenueSharePercent);
+    const m = Number(teacher.mentoriumSharePercent);
+    const c = Number(teacher.charitySharePercent);
+    if (
+      Number.isFinite(t) &&
+      Number.isFinite(m) &&
+      Number.isFinite(c) &&
+      t >= 0 &&
+      m >= 0 &&
+      c >= 0 &&
+      Math.abs(t + m + c - 100) <= 0.01
+    ) {
+      return {
+        teacherPct: round2(t),
+        mentoriumPct: round2(m),
+        charityPct: round2(c),
+        isCustomBatchSplit: false,
+      };
+    }
+  }
+
+  return {
+    teacherPct: defT,
+    mentoriumPct: defM,
+    charityPct: defC,
+    isCustomBatchSplit: false,
+  };
+}
+
+/**
+ * Allocates collected (or projected) principal across the student's taken subjects in a batch,
+ * applying either the batch's custom revenue-share split or the default 66:33:1 split
+ * ONLY to slices taught by REVENUE_SHARING teachers.
  *
- * - Batch-level discounts & partial payments naturally reduce each subject proportionally
- *   because `principalPaid` is split by subject fee weights.
- * - Fixed-salary subject teachers receive no 66% allocation slice (100% stays with Mentorium).
- * - Backward-compatible: if a revenue-sharing batch has NO subject-teacher mappings configured,
- *   falls back to `batch.revenueTeacherId`.
+ * Reliability guarantees:
+ * - Batch-level discounts & partial payments reduce each subject proportionally.
+ * - COMPLETE_BATCH enrollments always use all configured batch subjects.
+ * - Unmapped subjects in a mixed batch fall back to batch.revenueTeacherId or active batch-level
+ *   REVENUE_SHARING teachers (from batch.teacherIds / teacher.batchIds / teacherAssignments).
+ * - Batches assigned to a REVENUE_SHARING teacher (via subjectConfigs, revenueTeacherId, teacherIds,
+ *   or active assignments) automatically participate even if legacy batch records had revenueSharingEnabled=false,
+ *   unless explicitly overridden with custom teacherSharePercent=0.
+ * - Fixed-salary subject teachers receive no revenue-share slice (100% stays with Mentorium).
  */
 export function allocatePaymentAcrossSubjects(params: {
   principalPaid: number;
   studentSubjectIds: string[];
+  enrollmentMode?: EnrollmentMode;
   batch?: Pick<
     Batch,
-    'batchId' | 'subjectIds' | 'subjectConfigs' | 'revenueSharingEnabled' | 'revenueTeacherId'
-  >;
+    | 'batchId'
+    | 'subjectIds'
+    | 'subjectConfigs'
+    | 'revenueSharingEnabled'
+    | 'revenueTeacherId'
+    | 'customRevenueShareEnabled'
+    | 'teacherSharePercent'
+    | 'mentoriumSharePercent'
+    | 'charitySharePercent'
+  > & {
+    teacherIds?: string[];
+  };
   subjects: Pick<Subject, 'subjectId' | 'code' | 'name' | 'defaultSubjectFee'>[];
-  teachers: Pick<
-    Teacher,
-    'teacherId' | 'compensationCategory' | 'revenueSharePercent' | 'mentoriumSharePercent' | 'charitySharePercent'
-  >[];
+  teachers: Array<
+    Pick<
+      Teacher,
+      'teacherId' | 'compensationCategory' | 'revenueSharePercent' | 'mentoriumSharePercent' | 'charitySharePercent'
+    > & {
+      batchIds?: string[];
+    }
+  >;
   teacherAssignments?: Pick<TeacherAssignment, 'batchId' | 'subjectId' | 'teacherId' | 'status'>[];
   defaultPercents?: {
     teacherPct?: number;
@@ -506,6 +608,7 @@ export function allocatePaymentAcrossSubjects(params: {
   const {
     principalPaid,
     studentSubjectIds,
+    enrollmentMode,
     batch,
     subjects,
     teachers,
@@ -513,24 +616,103 @@ export function allocatePaymentAcrossSubjects(params: {
     defaultPercents,
   } = params;
 
-  if (!batch || !batch.revenueSharingEnabled || principalPaid <= 0) {
+  if (!batch || principalPaid <= 0) {
     return [];
   }
 
   const teacherMap = new Map(teachers.map((t) => [t.teacherId, t]));
-  const takenSubjects = resolveStudentBatchSubjects({
-    studentSubjectIds,
-    batch,
-    subjects,
-    teacherAssignments,
-  });
+  const isRevTeacher = (tid?: string): boolean => {
+    if (!tid) return false;
+    const t = teacherMap.get(tid);
+    return Boolean(t && t.compensationCategory === 'REVENUE_SHARING');
+  };
+
+  // Resolve taken subjects (COMPLETE_BATCH takes all batch subjects)
+  const takenSubjects =
+    enrollmentMode === 'COMPLETE_BATCH'
+      ? resolveBatchSubjects({ batch, subjects, teacherAssignments })
+      : resolveStudentBatchSubjects({
+          studentSubjectIds,
+          batch,
+          subjects,
+          teacherAssignments,
+        });
+
+  // Collect batch-level fallback revenue-sharing teachers in priority order
+  const batchLevelRevTeacherIds: string[] = [];
+  const pushRevTeacher = (tid?: string) => {
+    if (tid && isRevTeacher(tid) && !batchLevelRevTeacherIds.includes(tid)) {
+      batchLevelRevTeacherIds.push(tid);
+    }
+  };
+
+  pushRevTeacher(batch.revenueTeacherId);
+  for (const tid of batch.teacherIds || []) {
+    pushRevTeacher(tid);
+  }
+  for (const ta of teacherAssignments) {
+    if (ta.batchId === batch.batchId && ta.status === 'Active' && !ta.subjectId) {
+      pushRevTeacher(ta.teacherId);
+    }
+  }
+  for (const t of teachers) {
+    if ((t.batchIds || []).includes(batch.batchId)) {
+      pushRevTeacher(t.teacherId);
+    }
+  }
 
   const hasSubjectTeacherMapping = takenSubjects.some((s) => Boolean(s.teacherId));
+  const hasAnyRevSubjectTeacher = takenSubjects.some((s) => isRevTeacher(s.teacherId));
 
-  // Mode 1: Subject-wise teacher revenue sharing
+  // If revenueSharingEnabled is false AND no revenue-sharing teacher is assigned anywhere on this batch, skip
+  if (!batch.revenueSharingEnabled && !hasAnyRevSubjectTeacher && batchLevelRevTeacherIds.length === 0) {
+    return [];
+  }
+
+  const buildSlicesForTeachers = (
+    amount: number,
+    teacherIds: string[],
+    subjectId?: string
+  ): SubjectAllocationSlice[] => {
+    const validRevIds = teacherIds.filter((tid) => isRevTeacher(tid));
+    if (amount <= 0 || validRevIds.length === 0) return [];
+
+    let running = 0;
+    const result: SubjectAllocationSlice[] = [];
+    validRevIds.forEach((tid, idx) => {
+      const isLast = idx === validRevIds.length - 1;
+      const portion = isLast
+        ? round2(amount - running)
+        : round2(amount / validRevIds.length);
+      running = round2(running + portion);
+      if (portion <= 0) return;
+
+      const teacher = teacherMap.get(tid);
+      const percents = resolveBatchRevenuePercents({ batch, teacher, defaultPercents });
+      const dist = calculateRevenueDistribution(portion, percents);
+      result.push({
+        subjectId,
+        teacherId: tid,
+        eligibleRevenue: dist.eligibleRevenue,
+        teacherPercent: dist.teacherPercent,
+        mentoriumPercent: dist.mentoriumPercent,
+        charityPercent: dist.charityPercent,
+        teacherShare: dist.teacherShare,
+        mentoriumShare: dist.mentoriumShare,
+        charityShare: dist.charityShare,
+      });
+    });
+    return result;
+  };
+
+  // Mode 1: Subject-wise teacher revenue sharing (with fallback for unmapped subjects)
   if (hasSubjectTeacherMapping) {
-    const allZeroFees = takenSubjects.every((s) => s.monthlyFee <= 0);
-    const weights = takenSubjects.map((s) => (allZeroFees ? 1 : Math.max(0, s.monthlyFee)));
+    const positiveFees = takenSubjects.map((s) => Math.max(0, s.monthlyFee)).filter((f) => f > 0);
+    const avgPositiveFee =
+      positiveFees.length > 0
+        ? positiveFees.reduce((a, b) => a + b, 0) / positiveFees.length
+        : 1;
+    const weights = takenSubjects.map((s) => (s.monthlyFee > 0 ? s.monthlyFee : avgPositiveFee));
     const totalWeight = weights.reduce((a, b) => a + b, 0) || takenSubjects.length;
 
     let runningPrincipal = 0;
@@ -543,49 +725,45 @@ export function allocatePaymentAcrossSubjects(params: {
         : round2((principalPaid * weights[idx]) / totalWeight);
       runningPrincipal = round2(runningPrincipal + slicePrincipal);
 
-      if (slicePrincipal <= 0 || !sub.teacherId) return;
+      if (slicePrincipal <= 0) return;
 
-      const teacher = teacherMap.get(sub.teacherId);
-      if (!teacher || teacher.compensationCategory !== 'REVENUE_SHARING') {
-        return; // Fixed salary teacher: 100% stays with Mentorium
+      if (sub.teacherId) {
+        const teacher = teacherMap.get(sub.teacherId);
+        if (!teacher || teacher.compensationCategory !== 'REVENUE_SHARING') {
+          return; // Fixed salary teacher: 100% stays with Mentorium
+        }
+        slices.push(...buildSlicesForTeachers(slicePrincipal, [teacher.teacherId], sub.subjectId));
+        return;
       }
 
-      const dist = calculateRevenueDistribution(slicePrincipal, {
-        teacherPct: teacher.revenueSharePercent || defaultPercents?.teacherPct || 66,
-        mentoriumPct: teacher.mentoriumSharePercent || defaultPercents?.mentoriumPct || 33,
-        charityPct: teacher.charitySharePercent || defaultPercents?.charityPct || 1,
-      });
-
-      slices.push({
-        subjectId: sub.subjectId,
-        teacherId: teacher.teacherId,
-        eligibleRevenue: dist.eligibleRevenue,
-        teacherPercent: dist.teacherPercent,
-        mentoriumPercent: dist.mentoriumPercent,
-        charityPercent: dist.charityPercent,
-        teacherShare: dist.teacherShare,
-        mentoriumShare: dist.mentoriumShare,
-        charityShare: dist.charityShare,
-      });
+      // Subject has no explicit teacherId: fall back to batch revenueTeacherId or batch-level revenue-sharing teachers
+      if (batch.revenueTeacherId && isRevTeacher(batch.revenueTeacherId)) {
+        slices.push(...buildSlicesForTeachers(slicePrincipal, [batch.revenueTeacherId], sub.subjectId));
+      } else if (batchLevelRevTeacherIds.length > 0) {
+        slices.push(...buildSlicesForTeachers(slicePrincipal, batchLevelRevTeacherIds, sub.subjectId));
+      }
     });
 
     return slices;
   }
 
-  // Mode 2: Legacy batch-level single revenueTeacherId fallback
+  // Mode 2: Whole-batch revenue sharing (revenueTeacherId priority, else all assigned REVENUE_SHARING teachers)
+  const singleSubjectId = takenSubjects.length === 1 ? takenSubjects[0].subjectId : undefined;
+
   if (batch.revenueTeacherId) {
     const teacher = teacherMap.get(batch.revenueTeacherId);
     if (teacher && teacher.compensationCategory !== 'REVENUE_SHARING') {
       return [];
     }
-    const dist = calculateRevenueDistribution(principalPaid, {
-      teacherPct: teacher?.revenueSharePercent || defaultPercents?.teacherPct || 66,
-      mentoriumPct: teacher?.mentoriumSharePercent || defaultPercents?.mentoriumPct || 33,
-      charityPct: teacher?.charitySharePercent || defaultPercents?.charityPct || 1,
-    });
+    if (teacher) {
+      return buildSlicesForTeachers(principalPaid, [batch.revenueTeacherId], singleSubjectId);
+    }
+    // Legacy test compatibility when teacher isn't in teacherMap
+    const percents = resolveBatchRevenuePercents({ batch, defaultPercents });
+    const dist = calculateRevenueDistribution(principalPaid, percents);
     return [
       {
-        subjectId: takenSubjects.length === 1 ? takenSubjects[0].subjectId : undefined,
+        subjectId: singleSubjectId,
         teacherId: batch.revenueTeacherId,
         eligibleRevenue: dist.eligibleRevenue,
         teacherPercent: dist.teacherPercent,
@@ -596,6 +774,10 @@ export function allocatePaymentAcrossSubjects(params: {
         charityShare: dist.charityShare,
       },
     ];
+  }
+
+  if (batchLevelRevTeacherIds.length > 0) {
+    return buildSlicesForTeachers(principalPaid, batchLevelRevTeacherIds, singleSubjectId);
   }
 
   return [];

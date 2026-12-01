@@ -1,6 +1,7 @@
 import type { MmsDatabaseSchema } from '../../server/repositories/mmsRepository';
 import type {
   Batch,
+  EnrollmentMode,
   FeeObligation,
   RevenueAllocation,
   Student,
@@ -10,7 +11,11 @@ import type {
   TeacherSalaryRecord,
   TeacherSettlement,
 } from '../types/mms';
-import { allocatePaymentAcrossSubjects, summarizeTeacherSubjectEarnings } from './subjectRevenue';
+import {
+  allocatePaymentAcrossSubjects,
+  resolveBatchRevenuePercents,
+  summarizeTeacherSubjectEarnings,
+} from './subjectRevenue';
 
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
@@ -63,6 +68,85 @@ export function generateMonthlyTeacherPayrollInPlace(
   const period = formatPayrollPeriod(input.billingYear, input.billingMonth);
   const nowIso = input.nowIso ?? new Date().toISOString();
   const activeTeachers = db.teachers.filter((t) => t.status === 'Active');
+
+  // Auto-backfill missing RevenueAllocations for completed payments in this period
+  // (heals payments recorded before a batch/teacher mapping or custom split was configured)
+  const periodPayments = db.payments.filter(
+    (p) =>
+      p.status === 'Completed' &&
+      p.principalPaid > 0 &&
+      p.billingYear === input.billingYear &&
+      p.billingMonth === input.billingMonth
+  );
+  const subjectNameMap = new Map(db.subjects.map((s) => [s.subjectId, s.name]));
+  let backfillIdx = 1;
+  for (const payment of periodPayments) {
+    const hasAlloc = db.revenueAllocations.some(
+      (a) => a.paymentId === payment.paymentId && !a.isReversal
+    );
+    if (hasAlloc) continue;
+
+    const student = db.students.find((s) => s.studentId === payment.studentId);
+    const batchId = payment.batchId || student?.batchIds?.[0];
+    const batch = batchId ? db.batches.find((b) => b.batchId === batchId) : undefined;
+    if (!batch) continue;
+
+    const slices = allocatePaymentAcrossSubjects({
+      principalPaid: payment.principalPaid,
+      studentSubjectIds: student?.subjectIds || [],
+      enrollmentMode: student?.enrollmentMode,
+      batch,
+      subjects: db.subjects,
+      teachers: db.teachers,
+      teacherAssignments: db.teacherAssignments,
+      defaultPercents: {
+        teacherPct: db.systemSettings.revenueShareTeacherPct,
+        mentoriumPct: db.systemSettings.revenueShareMentoriumPct,
+        charityPct: db.systemSettings.revenueShareCharityPct,
+      },
+    });
+
+    for (const slice of slices) {
+      const allocationId = `REV-SYNC-${input.billingYear}${String(input.billingMonth).padStart(2, '0')}-${backfillIdx++}`;
+      const allocation: RevenueAllocation = {
+        allocationId,
+        paymentId: payment.paymentId,
+        studentId: payment.studentId,
+        batchId: batch.batchId,
+        subjectId: slice.subjectId,
+        teacherId: slice.teacherId,
+        allocationPeriod: period,
+        eligibleRevenue: slice.eligibleRevenue,
+        teacherPercent: slice.teacherPercent,
+        mentoriumPercent: slice.mentoriumPercent,
+        charityPercent: slice.charityPercent,
+        teacherShare: slice.teacherShare,
+        mentoriumShare: slice.mentoriumShare,
+        charityShare: slice.charityShare,
+        isReversal: false,
+        createdAt: nowIso,
+      };
+      db.revenueAllocations.unshift(allocation);
+
+      if (slice.charityShare > 0) {
+        const currentCharityBal = db.charityLedger.reduce((s, c) => s + c.amount, 0);
+        const newCharityBal = round2(currentCharityBal + slice.charityShare);
+        const subjectLabel = slice.subjectId ? ` · ${subjectNameMap.get(slice.subjectId) || slice.subjectId}` : '';
+        db.charityLedger.unshift({
+          charityId: `CHR-SYNC-${input.billingYear}${String(input.billingMonth).padStart(2, '0')}-${backfillIdx++}`,
+          entryType: 'ALLOCATION',
+          sourcePaymentId: payment.paymentId,
+          sourceAllocationId: allocationId,
+          amount: slice.charityShare,
+          balanceAfter: newCharityBal,
+          purpose: `${slice.charityPercent}% charity share from ${payment.paymentId} (${payment.studentId}${subjectLabel})`,
+          date: payment.paymentDate,
+          recordedBy: input.actorName,
+          createdAt: nowIso,
+        });
+      }
+    }
+  }
 
   let fixedSalaryCreated = 0;
   let fixedSalaryRefreshed = 0;
@@ -191,6 +275,9 @@ export interface TeacherStudentShareRow {
   batchId: string;
   batchName: string;
   subjectNames: string[];
+  shareRatioLabel: string;
+  isCustomBatchSplit: boolean;
+  teacherPercent: number;
   paymentStatus: string;
   billedPrincipal: number;
   paidPrincipal: number;
@@ -218,6 +305,8 @@ export interface TeacherMonthlyBreakdown {
   collectedCharityShare: number;
   projectedEligibleRevenue: number;
   projectedTeacherShare: number;
+  projectedMentoriumShare: number;
+  projectedCharityShare: number;
   pendingTeacherShare: number;
   paidStudentCount: number;
   totalBilledStudentCount: number;
@@ -228,6 +317,8 @@ export interface TeacherMonthlyBreakdown {
     batchName: string;
     className?: string;
     studentCount: number;
+    shareRatioLabel: string;
+    isCustomBatchSplit: boolean;
   }>;
 }
 
@@ -260,6 +351,7 @@ export function computeTeacherMonthlyBreakdown(params: {
     fullName: string;
     batchIds: string[];
     subjectIds?: string[];
+    enrollmentMode?: EnrollmentMode;
     status: string;
   }>;
   batches: Array<{
@@ -269,14 +361,23 @@ export function computeTeacherMonthlyBreakdown(params: {
     monthlyFee: number;
     revenueSharingEnabled: boolean;
     revenueTeacherId?: string;
+    customRevenueShareEnabled?: boolean;
+    teacherSharePercent?: number;
+    mentoriumSharePercent?: number;
+    charitySharePercent?: number;
+    teacherIds?: string[];
     subjectIds?: string[];
     subjectConfigs?: Batch['subjectConfigs'];
   }>;
   subjects: Pick<Subject, 'subjectId' | 'code' | 'name' | 'defaultSubjectFee'>[];
-  teachers: Pick<
-    Teacher,
-    'teacherId' | 'compensationCategory' | 'revenueSharePercent' | 'mentoriumSharePercent' | 'charitySharePercent'
-  >[];
+  teachers: Array<
+    Pick<
+      Teacher,
+      'teacherId' | 'compensationCategory' | 'revenueSharePercent' | 'mentoriumSharePercent' | 'charitySharePercent'
+    > & {
+      batchIds?: string[];
+    }
+  >;
   teacherAssignments?: Pick<TeacherAssignment, 'batchId' | 'subjectId' | 'teacherId' | 'status'>[];
 }): TeacherMonthlyBreakdown {
   const {
@@ -300,6 +401,7 @@ export function computeTeacherMonthlyBreakdown(params: {
   const teacherBatchIdSet = new Set<string>(teacher.batchIds || []);
   for (const b of batches) {
     if (b.revenueTeacherId === teacher.teacherId) teacherBatchIdSet.add(b.batchId);
+    if ((b.teacherIds || []).includes(teacher.teacherId)) teacherBatchIdSet.add(b.batchId);
     for (const cfg of b.subjectConfigs || []) {
       if (cfg.teacherId === teacher.teacherId) teacherBatchIdSet.add(b.batchId);
     }
@@ -317,11 +419,14 @@ export function computeTeacherMonthlyBreakdown(params: {
       const studentCount = students.filter(
         (s) => s.status === 'Active' && (s.batchIds || []).includes(bid)
       ).length;
+      const pcts = resolveBatchRevenuePercents({ batch: b, teacher });
       return {
         batchId: bid,
         batchName: b.name,
         className: b.className,
         studentCount,
+        shareRatioLabel: `${pcts.teacherPct}:${pcts.mentoriumPct}:${pcts.charityPct}`,
+        isCustomBatchSplit: pcts.isCustomBatchSplit,
       };
     })
     .filter((x): x is NonNullable<typeof x> => Boolean(x));
@@ -358,6 +463,9 @@ export function computeTeacherMonthlyBreakdown(params: {
       batchId: string;
       batchName: string;
       subjectNamesSet: Set<string>;
+      shareRatioLabel: string;
+      isCustomBatchSplit: boolean;
+      teacherPercent: number;
       paymentStatus: string;
       billedPrincipal: number;
       paidPrincipal: number;
@@ -365,6 +473,8 @@ export function computeTeacherMonthlyBreakdown(params: {
       teacherShareCollected: number;
       projectedEligible: number;
       projectedTeacherShare: number;
+      projectedMentoriumShare: number;
+      projectedCharityShare: number;
       mentoriumShare: number;
       charityShare: number;
     }
@@ -376,12 +486,16 @@ export function computeTeacherMonthlyBreakdown(params: {
     if (!row) {
       const st = studentMap.get(studentId);
       const b = batchMap.get(batchId);
+      const pcts = resolveBatchRevenuePercents({ batch: b, teacher });
       row = {
         studentId,
         studentName: st?.fullName || studentId,
         batchId,
         batchName: b?.name || batchId || '—',
         subjectNamesSet: new Set<string>(),
+        shareRatioLabel: `${pcts.teacherPct}:${pcts.mentoriumPct}:${pcts.charityPct}`,
+        isCustomBatchSplit: pcts.isCustomBatchSplit,
+        teacherPercent: pcts.teacherPct,
         paymentStatus: 'Unpaid',
         billedPrincipal: 0,
         paidPrincipal: 0,
@@ -389,6 +503,8 @@ export function computeTeacherMonthlyBreakdown(params: {
         teacherShareCollected: 0,
         projectedEligible: 0,
         projectedTeacherShare: 0,
+        projectedMentoriumShare: 0,
+        projectedCharityShare: 0,
         mentoriumShare: 0,
         charityShare: 0,
       };
@@ -412,7 +528,7 @@ export function computeTeacherMonthlyBreakdown(params: {
     }
   }
 
-  // 2. Project expected 66% share from all FeeObligations matching this billingMonth/billingYear
+  // 2. Project expected teacher share from all FeeObligations matching this billingMonth/billingYear
   if (parsed && teacher.compensationCategory === 'REVENUE_SHARING') {
     const periodObls = obligations.filter(
       (o) => o.billingYear === parsed.billingYear && o.billingMonth === parsed.billingMonth
@@ -420,13 +536,18 @@ export function computeTeacherMonthlyBreakdown(params: {
 
     for (const obl of periodObls) {
       const st = studentMap.get(obl.studentId);
-      const batchId = obl.batchId || st?.batchIds?.[0] || '';
-      const batch = batchId ? batchMap.get(batchId) : undefined;
-      if (!batch || !batch.revenueSharingEnabled) continue;
+      const candidateBatchIds = Array.from(
+        new Set([obl.batchId, ...(st?.batchIds || [])].filter((bid): bid is string => Boolean(bid)))
+      );
+      // Prefer obl.batchId when present, otherwise evaluate student's primary batch
+      const targetBatchId = obl.batchId || candidateBatchIds[0] || '';
+      const batch = targetBatchId ? batchMap.get(targetBatchId) : undefined;
+      if (!batch) continue;
 
       const slices = allocatePaymentAcrossSubjects({
         principalPaid: obl.netPrincipal,
         studentSubjectIds: st?.subjectIds || [],
+        enrollmentMode: st?.enrollmentMode,
         batch: { ...batch, subjectIds: batch.subjectIds || [] },
         subjects,
         teachers,
@@ -443,6 +564,10 @@ export function computeTeacherMonthlyBreakdown(params: {
       for (const sl of slices) {
         row.projectedEligible = round2(row.projectedEligible + sl.eligibleRevenue);
         row.projectedTeacherShare = round2(row.projectedTeacherShare + sl.teacherShare);
+        row.projectedMentoriumShare = round2(row.projectedMentoriumShare + sl.mentoriumShare);
+        row.projectedCharityShare = round2(row.projectedCharityShare + sl.charityShare);
+        row.teacherPercent = sl.teacherPercent;
+        row.shareRatioLabel = `${sl.teacherPercent}:${sl.mentoriumPercent}:${sl.charityPercent}`;
         if (sl.subjectId) {
           const sub = subjectMap.get(sl.subjectId);
           row.subjectNamesSet.add(sub?.name || sl.subjectId);
@@ -477,6 +602,12 @@ export function computeTeacherMonthlyBreakdown(params: {
       if (row.projectedTeacherShare < row.teacherShareCollected) {
         row.projectedTeacherShare = row.teacherShareCollected;
       }
+      if (row.projectedMentoriumShare < row.mentoriumShare) {
+        row.projectedMentoriumShare = row.mentoriumShare;
+      }
+      if (row.projectedCharityShare < row.charityShare) {
+        row.projectedCharityShare = row.charityShare;
+      }
     }
   }
 
@@ -492,6 +623,9 @@ export function computeTeacherMonthlyBreakdown(params: {
         batchId: r.batchId,
         batchName: r.batchName,
         subjectNames,
+        shareRatioLabel: r.shareRatioLabel,
+        isCustomBatchSplit: r.isCustomBatchSplit,
+        teacherPercent: r.teacherPercent,
         paymentStatus: r.paymentStatus,
         billedPrincipal: r.billedPrincipal,
         paidPrincipal: r.paidPrincipal,
@@ -512,6 +646,12 @@ export function computeTeacherMonthlyBreakdown(params: {
   const projectedTeacherShare = round2(
     studentRows.reduce((sum, r) => sum + r.projectedTeacherShare, 0)
   );
+  const projectedMentoriumShare = round2(
+    Array.from(studentRowMap.values()).reduce((sum, r) => sum + Math.max(0, r.projectedMentoriumShare), 0)
+  );
+  const projectedCharityShare = round2(
+    Array.from(studentRowMap.values()).reduce((sum, r) => sum + Math.max(0, r.projectedCharityShare), 0)
+  );
   const pendingTeacherShare = Math.max(0, round2(projectedTeacherShare - collectedTeacherShare));
 
   const paidStudentCount = studentRows.filter((r) => r.eligibleCollected > 0.005).length;
@@ -531,6 +671,8 @@ export function computeTeacherMonthlyBreakdown(params: {
     collectedCharityShare,
     projectedEligibleRevenue,
     projectedTeacherShare,
+    projectedMentoriumShare,
+    projectedCharityShare,
     pendingTeacherShare,
     paidStudentCount,
     totalBilledStudentCount: studentRows.length,

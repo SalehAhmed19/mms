@@ -4,6 +4,8 @@ import type {
   BatchSubjectConfig,
   CharityLedgerEntry,
   DiscountRecord,
+  EnrollmentMode,
+  ExpenseRecord,
   FeeObligation,
   FeeStructure,
   FinancialLedgerEntry,
@@ -12,6 +14,7 @@ import type {
   Payment,
   PaymentApplication,
   RevenueAllocation,
+  StaffMember,
   StudentPaymentRequest,
   Subject,
   TeacherAssignment,
@@ -33,6 +36,14 @@ export interface FinanceOverviewPayload {
   teacherSalaries: TeacherSalaryRecord[];
   teacherAssignments: TeacherAssignment[];
   charityLedger: CharityLedgerEntry[];
+  expenses: ExpenseRecord[];
+  staff: Array<Pick<StaffMember, 'staffId' | 'fullName' | 'designation' | 'monthlySalary' | 'status'>>;
+  settings?: {
+    revenueShareTeacherPct: number;
+    revenueShareMentoriumPct: number;
+    revenueShareCharityPct: number;
+    ownerTeacherId?: string;
+  };
   students: Array<{
     studentId: string;
     fullName: string;
@@ -40,6 +51,7 @@ export interface FinanceOverviewPayload {
     status: string;
     batchIds: string[];
     subjectIds?: string[];
+    enrollmentMode?: EnrollmentMode;
     guardianName?: string;
     guardianPhone: string;
     guardianWhatsapp: string;
@@ -70,6 +82,11 @@ export interface FinanceOverviewPayload {
     monthlyFee: number;
     revenueSharingEnabled: boolean;
     revenueTeacherId?: string;
+    customRevenueShareEnabled?: boolean;
+    teacherSharePercent?: number;
+    mentoriumSharePercent?: number;
+    charitySharePercent?: number;
+    teacherIds?: string[];
     subjectIds?: string[];
     subjectConfigs?: BatchSubjectConfig[];
   }>;
