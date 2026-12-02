@@ -62,9 +62,9 @@ export const DEFAULT_WEBSITE_SETTINGS: WebsiteSettings = {
     'Mentorium: Institute of Excellence blends disciplined classroom instruction, weekly evaluation tests, QR-verified attendance, and direct guardian communication so every student builds lasting conceptual mastery.',
   aboutBn:
     'মেন্টোরিয়াম: ইনস্টিটিউট অফ এক্সিলেন্স-এ নিয়মিত পাঠদান, সাপ্তাহিক ও মাসিক মডেল টেস্ট, কিউআর-ভিত্তিক উপস্থিতি এবং অভিভাবকদের সাথে সরাসরি যোগাযোগের মাধ্যমে প্রতিটি শিক্ষার্থীর শক্ত একাডেমিক ভিত্তি তৈরি করা হয়।',
-  helplinePhone: '01700-000000',
+  helplinePhone: '01410-419239',
   secondaryPhone: '',
-  whatsappNumber: '01700-000000',
+  whatsappNumber: '01410-419239',
   email: 'admissions@mentorium.edu.bd',
   addressEn: 'Mentorium Academic Campus, Dhaka, Bangladesh',
   addressBn: 'মেন্টোরিয়াম একাডেমিক ক্যাম্পাস, ঢাকা, বাংলাদেশ',
