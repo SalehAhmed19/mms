@@ -299,7 +299,7 @@ export function CoursesPage() {
                               return (
                                 <Link
                                   key={tid}
-                                  to={`/teachers/${tid}`}
+                                  to={`/mms-administration/teachers/${tid}`}
                                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-[#EEF2FF] text-[#243B64] hover:text-[#4263EB] text-[12px] font-medium"
                                 >
                                   {tc?.fullName || tid}
@@ -456,7 +456,7 @@ export function CoursesPage() {
                       >
                         <div>
                           <Link
-                            to={`/teachers/${tid}`}
+                            to={`/mms-administration/teachers/${tid}`}
                             className="font-semibold text-[13px] text-[#172033] hover:text-[#4263EB]"
                           >
                             {tc?.fullName || tid}
@@ -1515,7 +1515,7 @@ export function BatchesPage() {
                         return (
                           <Link
                             key={tid}
-                            to={`/teachers/${tid}`}
+                            to={`/mms-administration/teachers/${tid}`}
                             className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-[#F8FAFC] border border-[#E7EBF2] hover:border-[#4263EB] text-[12px] font-medium text-[#172033]"
                           >
                             <span>{tc?.fullName || tid}</span>
@@ -2116,7 +2116,7 @@ export function BatchesPage() {
                         <div>
                           <div className="flex items-center gap-2">
                             <Link
-                              to={`/teachers/${tid}`}
+                              to={`/mms-administration/teachers/${tid}`}
                               className="font-semibold text-[13px] text-[#172033] hover:text-[#4263EB]"
                             >
                               {tc?.fullName || tid}
@@ -2532,7 +2532,7 @@ export function EnrollmentsPage() {
                       )}
                       <td className="px-4 py-3">
                         <Link
-                          to={`/students/${enr.studentId}`}
+                          to={`/mms-administration/students/${enr.studentId}`}
                           className="font-mono font-semibold text-[#4263EB] hover:underline mr-2"
                         >
                           {enr.studentId}

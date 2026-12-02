@@ -355,7 +355,7 @@ export function TeacherDetailsPage() {
           title="Teacher profile not found"
           description="The requested institutional teacher ID could not be located."
           action={
-            <Link to="/teachers" className="text-[14px] font-semibold text-[#4263EB] hover:underline">
+            <Link to="/mms-administration/teachers" className="text-[14px] font-semibold text-[#4263EB] hover:underline">
               Back to Teachers
             </Link>
           }
@@ -408,7 +408,7 @@ export function TeacherDetailsPage() {
       {/* Top Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
-          to="/teachers"
+          to="/mms-administration/teachers"
           className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#64748B] hover:text-[#172033]"
         >
           <ArrowLeft className="h-4 w-4" />
@@ -911,7 +911,7 @@ export function TeacherDetailsPage() {
                   66:33:1 Revenue-Sharing Settlements ({settlements.length})
                 </h2>
                 <Link
-                  to="/teacher-settlements"
+                  to="/mms-administration/teacher-settlements"
                   className="text-[13px] font-semibold text-[#4263EB] hover:underline"
                 >
                   Open Settlements Page →

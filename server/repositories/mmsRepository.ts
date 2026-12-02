@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type {
   AcademicSession,
+  AdmissionInquiry,
   AttendanceEvent,
   AttendanceSession,
   AuditLog,
@@ -38,7 +39,9 @@ import type {
   TeacherSalaryRecord,
   TeacherSettlement,
   UserRecord,
+  WebsiteSettings,
 } from '../../src/types/mms';
+import { DEFAULT_WEBSITE_SETTINGS, normalizeWebsiteSettings } from '../../src/lib/publicWebsite';
 import {
   calculateMonthlyFineAndStatus,
   calculateRevenueDistribution,
@@ -130,6 +133,8 @@ export interface MmsDatabaseSchema {
   };
   auditLogs: AuditLog[];
   systemSettings: SystemSettings;
+  websiteSettings: WebsiteSettings;
+  admissionInquiries: AdmissionInquiry[];
   backups: BackupRecord[];
 }
 
@@ -2132,6 +2137,34 @@ export function buildDemoSeed(): MmsDatabaseSchema {
       spreadsheetMaskedId: 'Not connected — deploy apps-script/ first',
       demoMode: true,
     },
+    websiteSettings: normalizeWebsiteSettings(DEFAULT_WEBSITE_SETTINGS),
+    admissionInquiries: [
+      {
+        inquiryId: 'INQ-0001',
+        studentName: 'Tanvir Ahmed (Demo)',
+        studentClass: 'Class 10',
+        phone: '01711-000111',
+        courseInterest: 'Class 9–10 Science Comprehensive',
+        batchInterest: 'SSC-27 Morning Science A',
+        message: 'Interested in morning science batch schedule and monthly fee details.',
+        status: 'New',
+        createdAt: new Date(Date.now() - 86_400_000).toISOString(),
+        updatedAt: new Date(Date.now() - 86_400_000).toISOString(),
+      },
+      {
+        inquiryId: 'INQ-0002',
+        studentName: 'Nadia Sultana (Demo)',
+        studentClass: 'Class 12',
+        phone: '01812-000222',
+        courseInterest: 'HSC ICT Intensive Program',
+        batchInterest: 'HSC-26 ICT Afternoon Pro',
+        message: 'Guardian requested callback regarding sibling discount and ICT lab timing.',
+        status: 'Contacted',
+        notes: 'Spoke with guardian; scheduled campus visit for Saturday.',
+        createdAt: new Date(Date.now() - 172_800_000).toISOString(),
+        updatedAt: new Date(Date.now() - 86_400_000).toISOString(),
+      },
+    ],
     backups: [],
   };
 }
@@ -2147,6 +2180,8 @@ function normalizeDatabaseSchema(db: MmsDatabaseSchema): MmsDatabaseSchema {
   if (!Array.isArray(db.studentAccounts)) db.studentAccounts = [];
   if (!Array.isArray(db.studentPaymentRequests)) db.studentPaymentRequests = [];
   if (!Array.isArray(db.expenses)) db.expenses = [];
+  if (!Array.isArray(db.admissionInquiries)) db.admissionInquiries = [];
+  db.websiteSettings = normalizeWebsiteSettings(db.websiteSettings);
 
   const existingIds = new Set(db.studentAccounts.map((a) => a.studentId));
   const nowIso = new Date().toISOString();

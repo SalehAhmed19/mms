@@ -407,7 +407,7 @@ export function StudentsPage() {
         header: 'Student ID',
         cell: (info) => (
           <Link
-            to={`/students/${info.getValue()}`}
+            to={`/mms-administration/students/${info.getValue()}`}
             className="font-mono text-[13px] font-semibold text-[#4263EB] hover:underline"
           >
             {info.getValue()}
@@ -419,7 +419,7 @@ export function StudentsPage() {
         cell: (info) => (
           <div>
             <Link
-              to={`/students/${info.row.original.studentId}`}
+              to={`/mms-administration/students/${info.row.original.studentId}`}
               className="font-semibold text-[#172033] hover:text-[#4263EB]"
             >
               {info.getValue()}
@@ -507,7 +507,7 @@ export function StudentsPage() {
         cell: ({ row }) => (
           <div className="flex items-center gap-1.5">
             <Link
-              to={`/students/${row.original.studentId}`}
+              to={`/mms-administration/students/${row.original.studentId}`}
               className="h-8 px-2.5 rounded-[8px] border border-[#E7EBF2] bg-white text-[12px] font-medium text-[#172033] hover:bg-[#F8FAFC] inline-flex items-center gap-1"
             >
               <Eye className="h-3.5 w-3.5 text-[#64748B]" />
@@ -516,7 +516,7 @@ export function StudentsPage() {
             {canWrite && (
               <HelpTooltip guide={FEATURE_GUIDES['action-edit-student']} placement="top">
                 <Link
-                  to={`/students/${row.original.studentId}?edit=1`}
+                  to={`/mms-administration/students/${row.original.studentId}?edit=1`}
                   aria-label={`Edit ${row.original.fullName}`}
                   className="h-8 px-2.5 rounded-[8px] border border-[#E7EBF2] bg-white text-[12px] font-medium text-[#243B64] hover:bg-[#EEF2FF] hover:text-[#4263EB] hover:border-[#4263EB]/30 inline-flex items-center gap-1 transition-colors"
                 >
@@ -820,7 +820,7 @@ export function StudentsPage() {
                         )}
                         <div>
                           <Link
-                            to={`/students/${s.studentId}`}
+                            to={`/mms-administration/students/${s.studentId}`}
                             className="text-[15px] font-semibold text-[#172033]"
                           >
                             {s.fullName}
@@ -857,7 +857,7 @@ export function StudentsPage() {
                       </Button>
                       {canWrite && (
                         <Link
-                          to={`/students/${s.studentId}?edit=1`}
+                          to={`/mms-administration/students/${s.studentId}?edit=1`}
                           className="h-8 px-2.5 rounded-[8px] border border-[#E7EBF2] bg-white text-[#243B64] text-[12px] font-semibold inline-flex items-center gap-1"
                         >
                           <Pencil className="h-3.5 w-3.5" />
@@ -865,7 +865,7 @@ export function StudentsPage() {
                         </Link>
                       )}
                       <Link
-                        to={`/students/${s.studentId}`}
+                        to={`/mms-administration/students/${s.studentId}`}
                         className="h-8 px-3 rounded-[8px] bg-[#EEF2FF] text-[#4263EB] text-[12px] font-semibold inline-flex items-center"
                       >
                         Open
@@ -1134,7 +1134,7 @@ export function StudentsPage() {
               size="sm"
               onClick={() => {
                 if (!issuedCredentials) return;
-                const link = `${window.location.origin}/portal?id=${encodeURIComponent(issuedCredentials.studentId)}`;
+                const link = `${window.location.origin}/mms-administration/portal?id=${encodeURIComponent(issuedCredentials.studentId)}`;
                 navigator.clipboard?.writeText(
                   `Mentorium Student Portal\nLogin Link: ${link}\nStudent ID: ${issuedCredentials.studentId}\nPassword: ${issuedCredentials.password}`
                 );
@@ -1174,7 +1174,7 @@ export function StudentsPage() {
                   Direct Student Login Link
                 </span>
                 <div className="font-mono text-[11.5px] text-[#4263EB] bg-white px-2.5 py-1.5 rounded-[6px] border border-[#E7EBF2] break-all select-all">
-                  {`${window.location.origin}/portal?id=${encodeURIComponent(issuedCredentials.studentId)}`}
+                  {`${window.location.origin}/mms-administration/portal?id=${encodeURIComponent(issuedCredentials.studentId)}`}
                 </div>
               </div>
             </div>

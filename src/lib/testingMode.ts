@@ -103,6 +103,22 @@ export function cloneDatabaseForTestingMode(
     title: appendDemoSuffix(exp.title),
   }));
 
+  cloned.admissionInquiries = (cloned.admissionInquiries || []).map((inq) => ({
+    ...inq,
+    studentName: appendDemoSuffix(inq.studentName),
+  }));
+
+  if (cloned.websiteSettings && Array.isArray(cloned.websiteSettings.offers)) {
+    cloned.websiteSettings = {
+      ...cloned.websiteSettings,
+      offers: cloned.websiteSettings.offers.map((o) => ({
+        ...o,
+        titleEn: appendDemoSuffix(o.titleEn),
+        titleBn: appendDemoSuffix(o.titleBn),
+      })),
+    };
+  }
+
   // If the live database has no students yet (brand-new production after Go-Live reset),
   // seed compact "_Demo" starter records so Super Admin can test every module right away.
   if (cloned.students.length === 0) {

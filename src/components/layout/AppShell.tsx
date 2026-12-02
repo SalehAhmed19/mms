@@ -161,7 +161,7 @@ export function AppShell() {
       for (const item of g.items) {
         if (
           item.path === location.pathname ||
-          (item.path !== '/' && location.pathname.startsWith(item.path + '/'))
+          (item.path !== '/mms-administration' && location.pathname.startsWith(item.path + '/'))
         ) {
           return { group: t(g.labelKey), page: t(item.labelKey) };
         }
@@ -175,10 +175,10 @@ export function AppShell() {
     const q = searchQuery.trim();
     if (!q) return;
     if (can('students.read')) {
-      navigate(`/students?search=${encodeURIComponent(q)}`);
+      navigate(`/mms-administration/students?search=${encodeURIComponent(q)}`);
       setSearchQuery('');
     } else if (can('attendance.read')) {
-      navigate(`/attendance/records?search=${encodeURIComponent(q)}`);
+      navigate(`/mms-administration/attendance/records?search=${encodeURIComponent(q)}`);
       setSearchQuery('');
     }
   };
@@ -197,7 +197,7 @@ export function AppShell() {
         )}
       >
         <Link
-          to={can('dashboard.view') ? '/' : '/attendance/scanner'}
+          to={can('dashboard.view') ? '/mms-administration' : '/mms-administration/attendance/scanner'}
           className="flex items-center gap-2.5 min-w-0"
           onClick={() => setMobileOpen(false)}
         >
@@ -262,7 +262,7 @@ export function AppShell() {
                         >
                           <NavLink
                             to={item.path}
-                            end={item.path === '/'}
+                            end={item.path === '/mms-administration'}
                             onClick={() => setMobileOpen(false)}
                             className={({ isActive }) =>
                               cn(
@@ -558,6 +558,14 @@ export function AppShell() {
                       {user ? t(`topbar.roleLabels.${user.role}`) : ''}
                     </p>
                   </div>
+                  <Link
+                    to="/"
+                    onClick={() => setProfileOpen(false)}
+                    className="w-full flex items-center gap-2 px-3 py-2 rounded-[8px] text-[13px] text-[#172033] hover:bg-[#F8FAFC] cursor-pointer"
+                  >
+                    <Globe className="h-4 w-4 text-[#4263EB]" />
+                    <span>{language === 'bn' ? 'পাবলিক ওয়েবসাইট দেখুন' : 'View Public Website'}</span>
+                  </Link>
                   <button
                     type="button"
                     onClick={() => {
@@ -640,7 +648,7 @@ export function AppShell() {
             <div className="flex items-center gap-3 shrink-0">
               {can('settings.manage') && (
                 <Link
-                  to="/system/settings"
+                  to="/mms-administration/system/settings"
                   className="font-semibold px-2.5 py-0.5 rounded bg-[#D99020] text-white whitespace-nowrap hover:bg-[#B47616] transition-colors"
                 >
                   Clear Demo Data →
@@ -648,7 +656,7 @@ export function AppShell() {
               )}
               {can('sheets.manage') && (
                 <Link
-                  to="/system/google-sheets"
+                  to="/mms-administration/system/google-sheets"
                   className="font-semibold underline whitespace-nowrap hover:text-[#784B0A]"
                 >
                   {t('nav.items.googleSheets')}

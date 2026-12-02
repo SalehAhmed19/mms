@@ -877,3 +877,85 @@ export interface StudentPaymentRequest {
   paymentId?: string;
 }
 
+// ======================= PUBLIC INSTITUTIONAL WEBSITE & ADMISSION INQUIRIES =======================
+
+export interface AdmissionOffer {
+  offerId: string;
+  titleEn: string;
+  titleBn: string;
+  descriptionEn: string;
+  descriptionBn: string;
+  labelEn?: string;
+  labelBn?: string;
+  validUntil?: string;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface WebsiteSettings {
+  taglineEn: string;
+  taglineBn: string;
+  aboutEn: string;
+  aboutBn: string;
+  helplinePhone: string;
+  secondaryPhone?: string;
+  whatsappNumber: string;
+  email?: string;
+  addressEn: string;
+  addressBn: string;
+  officeHoursEn: string;
+  officeHoursBn: string;
+  noticeBannerEnabled: boolean;
+  noticeBannerEn: string;
+  noticeBannerBn: string;
+  offers: AdmissionOffer[];
+  updatedAt?: string;
+}
+
+export type AdmissionInquiryStatus = 'New' | 'Contacted' | 'Visited' | 'Admitted' | 'Closed';
+
+export interface AdmissionInquiry {
+  inquiryId: string;
+  studentName: string;
+  studentClass: string;
+  phone: string;
+  courseInterest?: string;
+  batchInterest?: string;
+  message?: string;
+  status: AdmissionInquiryStatus;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PublicWebsiteCourse {
+  courseId: string;
+  name: string;
+  category: string;
+  academicLevel: string;
+  description?: string;
+  subjectNames: string[];
+  activeBatchCount: number;
+}
+
+export interface PublicWebsiteBatch {
+  batchId: string;
+  name: string;
+  category: BatchCategory;
+  className: string;
+  courseId: string;
+  courseName: string;
+  schedule: string;
+  startDate: string;
+  subjectNames: string[];
+}
+
+export interface PublicWebsitePayload {
+  institutionNameEn: string;
+  institutionNameBn: string;
+  testingMode: boolean;
+  website: WebsiteSettings;
+  courses: PublicWebsiteCourse[];
+  batches: PublicWebsiteBatch[];
+  availableClasses: string[];
+}

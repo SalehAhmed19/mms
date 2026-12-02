@@ -183,13 +183,13 @@ export function ProfitCalculatorPage() {
         description="Preview exactly how much remains for Mentorium after all revenue-sharing splits, fixed teacher & staff salaries, charity reserve, and monthly expenses — before disbursing payouts."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Link to="/expenses">
+            <Link to="/mms-administration/expenses">
               <Button variant="outline" size="sm">
                 <Receipt className="h-4 w-4" />
                 Manage Expenses
               </Button>
             </Link>
-            <Link to="/teacher-settlements">
+            <Link to="/mms-administration/teacher-settlements">
               <Button size="sm">
                 <Users className="h-4 w-4" />
                 Teacher Payroll
@@ -732,7 +732,7 @@ export function ProfitCalculatorPage() {
                   Reflects each batch&apos;s active split policy (Default 66:33:1 or Custom Split).
                 </p>
               </div>
-              <Link to="/batches" className="text-[12.5px] font-medium text-[#4263EB] hover:underline">
+              <Link to="/mms-administration/batches" className="text-[12.5px] font-medium text-[#4263EB] hover:underline">
                 Configure Batch Splits →
               </Link>
             </div>

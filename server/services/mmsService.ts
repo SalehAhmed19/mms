@@ -3,6 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type {
   AcademicSession,
+  AdmissionInquiry,
+  AdmissionInquiryStatus,
+  AdmissionOffer,
   ApplicationStatus,
   AttendanceEvent,
   AttendanceSession,
@@ -30,6 +33,7 @@ import type {
   PaymentApplication,
   PaymentMethod,
   PublicUser,
+  PublicWebsitePayload,
   QRToken,
   RevenueAllocation,
   RoutineSubjectMode,
@@ -45,7 +49,13 @@ import type {
   TeacherSalaryRecord,
   TeacherSettlement,
   TeacherStatus,
+  WebsiteSettings,
 } from '../../src/types/mms';
+import {
+  buildPublicWebsitePayload,
+  normalizeWebsiteSettings,
+  validateAdmissionInquiryInput,
+} from '../../src/lib/publicWebsite';
 import {
   calculateMonthlyFineAndStatus,
   calculateNetMonthlyFee,
@@ -68,6 +78,7 @@ import {
   resolveEnrollmentFeePolicy,
   resolveStudentMonthlyGrossFee,
 } from '../../src/lib/subjectRevenue';
+import { syncStudentUnpaidObligationsInPlace } from '../../src/lib/obligationSync';
 import {
   addId,
   cleanupDeletedBatchReferences,
@@ -364,35 +375,35 @@ export const mmsService = {
         id: 'act-apps',
         category: 'applications',
         count: pendingFeeApplications,
-        route: '/fee-applications',
+        route: '/mms-administration/fee-applications',
         severity: pendingFeeApplications > 0 ? 'warning' : 'info',
       },
       {
         id: 'act-exemptions',
         category: 'exemptions',
         count: pendingFineExemptions,
-        route: '/fine-exemptions',
+        route: '/mms-administration/fine-exemptions',
         severity: pendingFineExemptions > 0 ? 'warning' : 'info',
       },
       {
         id: 'act-obligations',
         category: 'obligations',
         count: unpaidObligations.length,
-        route: '/obligations',
+        route: '/mms-administration/obligations',
         severity: unpaidObligations.length > 0 ? 'danger' : 'info',
       },
       {
         id: 'act-sync',
         category: 'sync',
         count: failedSyncCount,
-        route: '/system/google-sheets',
+        route: '/mms-administration/system/google-sheets',
         severity: failedSyncCount > 0 ? 'danger' : 'info',
       },
       {
         id: 'act-settlements',
         category: 'settlements',
         count: pendingSettlementsCount,
-        route: '/teacher-settlements',
+        route: '/mms-administration/teacher-settlements',
         severity: pendingSettlementsCount > 0 ? 'warning' : 'info',
       },
     ];
@@ -607,6 +618,20 @@ export const mmsService = {
         internalId: prev.internalId,
         updatedAt: new Date().toISOString(),
       });
+
+      const feePolicyTouched =
+        'discountType' in patch ||
+        'discountValue' in patch ||
+        'waiverAmount' in patch ||
+        'monthlyFeeOverride' in patch ||
+        'subjectIds' in patch ||
+        'enrollmentMode' in patch ||
+        'batchIds' in patch;
+
+      const synced = feePolicyTouched
+        ? syncStudentUnpaidObligationsInPlace(db, target, actor.fullName)
+        : { updatedCount: 0, updatedObligationIds: [] };
+
       addAudit(
         db,
         actor,
@@ -627,6 +652,7 @@ export const mmsService = {
           guardianPhone: target.guardianPhone,
           status: target.status,
           batchIds: target.batchIds,
+          syncedUnpaidObligations: synced.updatedObligationIds,
         }
       );
       return target;
@@ -1503,6 +1529,7 @@ export const mmsService = {
         status: 'Active',
       };
       db.enrollments.unshift(enrollment);
+      syncStudentUnpaidObligationsInPlace(db, student, actor.fullName);
       addAudit(db, actor, 'ENROLLMENT_UPDATED', 'Enrollment', enrollment.enrollmentId, requestId, undefined, {
         ...enrollment,
         feeRuleLabel: policy.feeRuleLabel,
@@ -1596,6 +1623,7 @@ export const mmsService = {
           status: 'Active',
         };
         db.enrollments.unshift(enrollment);
+        syncStudentUnpaidObligationsInPlace(db, student, actor.fullName);
         enrolled.push(enrollment);
       }
 
@@ -2011,6 +2039,7 @@ export const mmsService = {
       const activeStudents = db.students.filter((s) => s.status === 'Active');
       const created: FeeObligation[] = [];
       let skipped = 0;
+      let refreshedCount = 0;
 
       for (const student of activeStudents) {
         const exists = db.feeObligations.some(
@@ -2020,7 +2049,16 @@ export const mmsService = {
             o.billingYear === input.billingYear
         );
         if (exists) {
-          skipped += 1;
+          const synced = syncStudentUnpaidObligationsInPlace(db, student, actor.fullName, {
+            onlyBillingMonth: input.billingMonth,
+            onlyBillingYear: input.billingYear,
+            evaluationDateDhaka: todayDhaka,
+          });
+          if (synced.updatedCount > 0) {
+            refreshedCount += synced.updatedCount;
+          } else {
+            skipped += 1;
+          }
           continue;
         }
 
@@ -2105,10 +2143,11 @@ export const mmsService = {
 
       addAudit(db, actor, 'MONTHLY_OBLIGATIONS_GENERATED', 'FeeObligation', `${input.billingYear}-${input.billingMonth}`, requestId, undefined, {
         createdCount: created.length,
+        refreshedCount,
         skippedCount: skipped,
       });
 
-      return { createdCount: created.length, skippedCount: skipped, created };
+      return { createdCount: created.length, refreshedCount, skippedCount: skipped, created };
     });
   },
 
@@ -5167,4 +5206,180 @@ export const mmsService = {
       return target;
     });
   },
+
+  // ======================= PUBLIC WEBSITE & ADMISSION INQUIRIES =======================
+  getPublicWebsiteData(): PublicWebsitePayload {
+    const db = mmsRepository.load();
+    return buildPublicWebsitePayload({
+      systemSettings: db.systemSettings,
+      websiteSettings: db.websiteSettings,
+      courses: db.courses,
+      batches: db.batches,
+      subjects: db.subjects,
+      testingMode: mmsRepository.isTestingMode(),
+    });
+  },
+
+  async submitPublicInquiry(input: {
+    studentName: string;
+    studentClass: string;
+    phone: string;
+    courseInterest?: string;
+    batchInterest?: string;
+    message?: string;
+    companyTrap?: string;
+  }): Promise<AdmissionInquiry> {
+    const validated = validateAdmissionInquiryInput(input);
+    if (!validated.valid || !validated.sanitized) {
+      throw appError(validated.error || 'Please check the inquiry form fields.', 'VALIDATION_ERROR', 400);
+    }
+    const clean = validated.sanitized;
+
+    return mmsRepository.withWriteLock((db) => {
+      if (!Array.isArray(db.admissionInquiries)) db.admissionInquiries = [];
+      const seq =
+        db.admissionInquiries.reduce((max, item) => {
+          const m = /^INQ-(\d+)$/.exec(item.inquiryId);
+          return m ? Math.max(max, Number(m[1])) : max;
+        }, 0) + 1;
+      const nowIso = new Date().toISOString();
+      const record: AdmissionInquiry = {
+        inquiryId: `INQ-${String(seq).padStart(4, '0')}`,
+        studentName: clean.studentName,
+        studentClass: clean.studentClass,
+        phone: clean.phone,
+        courseInterest: clean.courseInterest,
+        batchInterest: clean.batchInterest,
+        message: clean.message,
+        status: 'New',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      db.admissionInquiries.unshift(record);
+      return record;
+    });
+  },
+
+  getWebsiteSettings(): WebsiteSettings {
+    const db = mmsRepository.load();
+    return normalizeWebsiteSettings(db.websiteSettings);
+  },
+
+  async updateWebsiteSettings(
+    actor: PublicUser,
+    input: Partial<Omit<WebsiteSettings, 'offers'>> & {
+      offers?: Array<Omit<AdmissionOffer, 'offerId' | 'createdAt'> & { offerId?: string; createdAt?: string }>;
+    },
+    requestId: string
+  ): Promise<WebsiteSettings> {
+    return mmsRepository.withWriteLock((db) => {
+      const prev = normalizeWebsiteSettings(db.websiteSettings);
+      const nextOffers: AdmissionOffer[] = Array.isArray(input.offers)
+        ? input.offers.map((o, idx) => ({
+            offerId: (o.offerId || '').trim() || `OFR-${String(idx + 1).padStart(3, '0')}-${Date.now().toString().slice(-3)}`,
+            titleEn: String(o.titleEn || '').trim(),
+            titleBn: String(o.titleBn || '').trim(),
+            descriptionEn: String(o.descriptionEn || '').trim(),
+            descriptionBn: String(o.descriptionBn || '').trim(),
+            labelEn: o.labelEn ? String(o.labelEn).trim() : undefined,
+            labelBn: o.labelBn ? String(o.labelBn).trim() : undefined,
+            validUntil: o.validUntil ? String(o.validUntil).trim() : undefined,
+            active: Boolean(o.active),
+            createdAt: o.createdAt || new Date().toISOString(),
+          }))
+        : prev.offers;
+
+      const updated = normalizeWebsiteSettings({
+        ...prev,
+        ...(input.taglineEn !== undefined ? { taglineEn: input.taglineEn } : {}),
+        ...(input.taglineBn !== undefined ? { taglineBn: input.taglineBn } : {}),
+        ...(input.aboutEn !== undefined ? { aboutEn: input.aboutEn } : {}),
+        ...(input.aboutBn !== undefined ? { aboutBn: input.aboutBn } : {}),
+        ...(input.helplinePhone !== undefined ? { helplinePhone: input.helplinePhone } : {}),
+        ...(input.secondaryPhone !== undefined ? { secondaryPhone: input.secondaryPhone } : {}),
+        ...(input.whatsappNumber !== undefined ? { whatsappNumber: input.whatsappNumber } : {}),
+        ...(input.email !== undefined ? { email: input.email } : {}),
+        ...(input.addressEn !== undefined ? { addressEn: input.addressEn } : {}),
+        ...(input.addressBn !== undefined ? { addressBn: input.addressBn } : {}),
+        ...(input.officeHoursEn !== undefined ? { officeHoursEn: input.officeHoursEn } : {}),
+        ...(input.officeHoursBn !== undefined ? { officeHoursBn: input.officeHoursBn } : {}),
+        ...(input.noticeBannerEnabled !== undefined ? { noticeBannerEnabled: input.noticeBannerEnabled } : {}),
+        ...(input.noticeBannerEn !== undefined ? { noticeBannerEn: input.noticeBannerEn } : {}),
+        ...(input.noticeBannerBn !== undefined ? { noticeBannerBn: input.noticeBannerBn } : {}),
+        offers: nextOffers,
+        updatedAt: new Date().toISOString(),
+      });
+
+      db.websiteSettings = updated;
+      addAudit(db, actor, 'WEBSITE_SETTINGS_UPDATED', 'WebsiteSettings', 'PUBLIC_SITE', requestId, prev, updated);
+      return updated;
+    });
+  },
+
+  listAdmissionInquiries(filters?: { status?: string; search?: string }): AdmissionInquiry[] {
+    const db = mmsRepository.load();
+    const list = Array.isArray(db.admissionInquiries) ? db.admissionInquiries : [];
+    const q = (filters?.search || '').trim().toLowerCase();
+    return list
+      .filter((item) => {
+        if (filters?.status && filters.status !== 'ALL' && item.status !== filters.status) {
+          return false;
+        }
+        if (q) {
+          const hay = [
+            item.inquiryId,
+            item.studentName,
+            item.studentClass,
+            item.phone,
+            item.courseInterest || '',
+            item.batchInterest || '',
+            item.message || '',
+          ]
+            .join(' ')
+            .toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  },
+
+  async updateAdmissionInquiry(
+    actor: PublicUser,
+    inquiryId: string,
+    input: { status?: AdmissionInquiryStatus; notes?: string },
+    requestId: string
+  ): Promise<AdmissionInquiry> {
+    return mmsRepository.withWriteLock((db) => {
+      if (!Array.isArray(db.admissionInquiries)) db.admissionInquiries = [];
+      const idx = db.admissionInquiries.findIndex((i) => i.inquiryId === inquiryId);
+      if (idx === -1) throw appError('Admission inquiry not found.', 'RECORD_NOT_FOUND', 404);
+      const prev = { ...db.admissionInquiries[idx] };
+      const updated: AdmissionInquiry = {
+        ...prev,
+        ...(input.status !== undefined ? { status: input.status } : {}),
+        ...(input.notes !== undefined ? { notes: input.notes.trim() || undefined } : {}),
+        updatedAt: new Date().toISOString(),
+      };
+      db.admissionInquiries[idx] = updated;
+      addAudit(db, actor, 'ADMISSION_INQUIRY_UPDATED', 'AdmissionInquiry', inquiryId, requestId, prev, updated);
+      return updated;
+    });
+  },
+
+  async deleteAdmissionInquiry(
+    actor: PublicUser,
+    inquiryId: string,
+    requestId: string
+  ): Promise<{ deletedInquiryId: string; studentName: string }> {
+    return mmsRepository.withWriteLock((db) => {
+      if (!Array.isArray(db.admissionInquiries)) db.admissionInquiries = [];
+      const idx = db.admissionInquiries.findIndex((i) => i.inquiryId === inquiryId);
+      if (idx === -1) throw appError('Admission inquiry not found.', 'RECORD_NOT_FOUND', 404);
+      const [removed] = db.admissionInquiries.splice(idx, 1);
+      addAudit(db, actor, 'ADMISSION_INQUIRY_DELETED', 'AdmissionInquiry', inquiryId, requestId, removed, undefined);
+      return { deletedInquiryId: removed.inquiryId, studentName: removed.studentName };
+    });
+  },
 };
+

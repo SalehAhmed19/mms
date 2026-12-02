@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { GraduationCap, Lock, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, GraduationCap, Lock, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { Button, Card, Field, inputClass } from '../../components/ui/primitives';
 import { ApiClientError } from '../../services/api/apiClient';
@@ -39,6 +39,7 @@ export function AuthPage() {
     .toUpperCase();
   const startsInStudentPortal =
     location.pathname.startsWith('/portal') ||
+    location.pathname.startsWith('/mms-administration/portal') ||
     location.pathname.startsWith('/student-login') ||
     searchParams.get('mode') === 'student' ||
     Boolean(prefillStudentId);
@@ -119,7 +120,15 @@ export function AuthPage() {
           </div>
         </div>
 
-        <div className="inline-flex items-center bg-white border border-[#E7EBF2] rounded-[8px] p-0.5">
+        <div className="flex items-center gap-3">
+          <Link
+            to="/"
+            className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[#64748B] hover:text-[#243B64] transition-colors"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>{language === 'bn' ? 'ওয়েবসাইট' : 'Website'}</span>
+          </Link>
+          <div className="inline-flex items-center bg-white border border-[#E7EBF2] rounded-[8px] p-0.5">
           <button
             type="button"
             onClick={() => setLanguage('en')}
@@ -140,6 +149,7 @@ export function AuthPage() {
           >
             বাংলা
           </button>
+        </div>
         </div>
       </div>
 

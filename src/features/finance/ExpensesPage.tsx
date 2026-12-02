@@ -253,7 +253,7 @@ export function ExpensesPage() {
         description="Log monthly coaching expenses. Every expense is automatically deducted from Institution Income to calculate Final Net Institutional Income."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Link to="/profit-calculator">
+            <Link to="/mms-administration/profit-calculator">
               <Button variant="outline" size="sm">
                 <Calculator className="h-4 w-4" />
                 Profit Calculator

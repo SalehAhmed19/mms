@@ -463,13 +463,13 @@ export function TeachersStaffPage({ defaultTab = 'teachers' }: { defaultTab?: 't
                             </td>
                           )}
                           <td className="px-4 py-3.5 font-mono font-semibold text-[#4263EB] whitespace-nowrap">
-                            <Link to={`/teachers/${tc.teacherId}`} className="hover:underline">
+                            <Link to={`/mms-administration/teachers/${tc.teacherId}`} className="hover:underline">
                               {tc.teacherId}
                             </Link>
                           </td>
                           <td className="px-4 py-3.5">
                             <Link
-                              to={`/teachers/${tc.teacherId}`}
+                              to={`/mms-administration/teachers/${tc.teacherId}`}
                               className="font-semibold text-[#172033] hover:text-[#4263EB] transition-colors"
                             >
                               {tc.fullName}
@@ -527,7 +527,7 @@ export function TeachersStaffPage({ defaultTab = 'teachers' }: { defaultTab?: 't
                         <td className="px-4 py-3.5">
                           <div className="flex items-center gap-1.5">
                             <Link
-                              to={`/teachers/${tc.teacherId}`}
+                              to={`/mms-administration/teachers/${tc.teacherId}`}
                               className="h-8 px-2.5 rounded-[8px] border border-[#E7EBF2] bg-white text-[12px] font-semibold text-[#243B64] hover:bg-[#F8FAFC] inline-flex items-center gap-1.5"
                             >
                               <Eye className="h-3.5 w-3.5 text-[#4263EB]" />
@@ -536,7 +536,7 @@ export function TeachersStaffPage({ defaultTab = 'teachers' }: { defaultTab?: 't
                             {canWriteTeachers && (
                               <HelpTooltip guide={FEATURE_GUIDES['action-edit-teacher']} placement="top">
                                 <Link
-                                  to={`/teachers/${tc.teacherId}?edit=1`}
+                                  to={`/mms-administration/teachers/${tc.teacherId}?edit=1`}
                                   aria-label={`Edit ${tc.fullName}`}
                                   className="h-8 px-2.5 rounded-[8px] border border-[#E7EBF2] bg-white text-[12px] font-semibold text-[#243B64] hover:bg-[#EEF2FF] hover:text-[#4263EB] hover:border-[#4263EB]/30 inline-flex items-center gap-1.5 transition-colors"
                                 >

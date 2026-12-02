@@ -246,7 +246,7 @@ export function DashboardPage() {
               {k.studentsWithOutstanding} {t('dashboard.kpis.studentsWithDues')}
             </span>
             <Link
-              to="/obligations"
+              to="/mms-administration/obligations"
               className="text-[#4263EB] font-semibold hover:underline inline-flex items-center gap-0.5"
             >
               {t('dashboard.kpis.viewObligations')}
@@ -277,7 +277,7 @@ export function DashboardPage() {
 
       {/* 6 Secondary Institutional Metrics Strip */}
       <Card className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 divide-y md:divide-y-0 md:divide-x divide-[#E7EBF2]">
-        <Link to="/teachers" className="p-4 hover:bg-[#F8FAFC] transition-colors">
+        <Link to="/mms-administration/teachers" className="p-4 hover:bg-[#F8FAFC] transition-colors">
           <p className="text-[12px] text-[#64748B]">{t('dashboard.kpis.teachersStaff')}</p>
           <p className="text-[19px] font-bold text-[#243B64] tabular-nums mt-1">
             {k.totalTeachers + k.totalStaff}
@@ -286,21 +286,21 @@ export function DashboardPage() {
             {k.totalTeachers} teachers · {k.totalStaff} staff
           </p>
         </Link>
-        <Link to="/fee-applications" className="p-4 hover:bg-[#F8FAFC] transition-colors">
+        <Link to="/mms-administration/fee-applications" className="p-4 hover:bg-[#F8FAFC] transition-colors">
           <p className="text-[12px] text-[#64748B]">{t('dashboard.kpis.pendingApplications')}</p>
           <p className="text-[19px] font-bold text-[#D99020] tabular-nums mt-1">
             {k.pendingFeeApplications}
           </p>
           <p className="text-[11px] text-[#94A3B8] mt-0.5">Awaiting review</p>
         </Link>
-        <Link to="/fine-exemptions" className="p-4 hover:bg-[#F8FAFC] transition-colors">
+        <Link to="/mms-administration/fine-exemptions" className="p-4 hover:bg-[#F8FAFC] transition-colors">
           <p className="text-[12px] text-[#64748B]">{t('dashboard.kpis.pendingExemptions')}</p>
           <p className="text-[19px] font-bold text-[#D99020] tabular-nums mt-1">
             {k.pendingFineExemptions}
           </p>
           <p className="text-[11px] text-[#94A3B8] mt-0.5">Provisional fines</p>
         </Link>
-        <Link to="/late-fines" className="p-4 hover:bg-[#F8FAFC] transition-colors">
+        <Link to="/mms-administration/late-fines" className="p-4 hover:bg-[#F8FAFC] transition-colors">
           <p className="text-[12px] text-[#64748B]">{t('dashboard.kpis.totalLateFines')}</p>
           <div className="mt-1">
             <SensitiveAmount
@@ -314,7 +314,7 @@ export function DashboardPage() {
             {getActiveBillingPolicySummary().shortFineLabelEn}
           </p>
         </Link>
-        <Link to="/charity-ledger" className="p-4 hover:bg-[#F8FAFC] transition-colors">
+        <Link to="/mms-administration/charity-ledger" className="p-4 hover:bg-[#F8FAFC] transition-colors">
           <p className="text-[12px] text-[#64748B]">{t('dashboard.kpis.charityBalance')}</p>
           <div className="mt-1">
             <SensitiveAmount
@@ -327,7 +327,7 @@ export function DashboardPage() {
           </div>
           <p className="text-[11px] text-[#94A3B8] mt-1">1% eligible fund</p>
         </Link>
-        <Link to="/teacher-settlements" className="p-4 hover:bg-[#F8FAFC] transition-colors">
+        <Link to="/mms-administration/teacher-settlements" className="p-4 hover:bg-[#F8FAFC] transition-colors">
           <p className="text-[12px] text-[#64748B]">{t('dashboard.kpis.settlementDue')}</p>
           <div className="mt-1">
             <SensitiveAmount
@@ -571,7 +571,7 @@ export function DashboardPage() {
               {t('dashboard.charts.recentActivities')}
             </h2>
             {can('audit.read') && (
-              <Link to="/system/audit-logs" className="text-[12.5px] font-semibold text-[#4263EB] hover:underline">
+              <Link to="/mms-administration/system/audit-logs" className="text-[12.5px] font-semibold text-[#4263EB] hover:underline">
                 View all
               </Link>
             )}

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
-import type { ApiResponse, Permission, PublicUser } from '../../src/types/mms';
+import type { ApiResponse, Permission, PublicUser, Student } from '../../src/types/mms';
 import { hasPermission, ROLE_PERMISSIONS } from '../../src/lib/businessRules';
 import {
   createStudentPayloadSchema,
@@ -198,7 +198,7 @@ export function createApiRouter() {
     next();
   });
 
-  // ======================= PUBLIC HEALTH & AUTH BOOTSTRAP =======================
+  // ======================= PUBLIC HEALTH & INSTITUTIONAL WEBSITE =======================
   router.get('/system/health', (req, res) => {
     const areq = req as AuthenticatedRequest;
     sendOk(areq, res, 'MMS Backend operational', {
@@ -207,6 +207,81 @@ export function createApiRouter() {
       currency: 'BDT',
       storageAdapter: mmsRepository.load().systemSettings.googleIntegrationMode,
     });
+  });
+
+  // Unauthenticated, strictly sanitized public website data (ZERO fees, ZERO private batches, ZERO PII)
+  router.get('/public/website', (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const payload = mmsService.getPublicWebsiteData();
+      sendOk(areq, res, 'Public institutional website data retrieved', payload);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  // In-memory sliding-window rate limiter for public admission inquiries (max 10 / 15 min per IP)
+  const inquiryRateMap = new Map<string, number[]>();
+  const INQUIRY_WINDOW_MS = 15 * 60 * 1000;
+  const INQUIRY_MAX_PER_WINDOW = 10;
+
+  const publicInquirySchema = z.object({
+    studentName: z.string().trim().min(2, 'Enter student name (at least 2 characters)').max(100),
+    studentClass: z.string().trim().min(1, 'Select or enter student class').max(60),
+    phone: z.string().trim().min(10, 'Enter a valid mobile number').max(24),
+    courseInterest: z.string().trim().max(140).optional().or(z.literal('')),
+    batchInterest: z.string().trim().max(140).optional().or(z.literal('')),
+    message: z.string().trim().max(600).optional().or(z.literal('')),
+    companyTrap: z.string().max(120).optional().or(z.literal('')),
+  });
+
+  router.post('/public/inquiries', async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+      const ipKey = forwarded || req.ip || 'unknown';
+      const nowMs = Date.now();
+      const recent = (inquiryRateMap.get(ipKey) || []).filter((ts) => nowMs - ts < INQUIRY_WINDOW_MS);
+      if (recent.length >= INQUIRY_MAX_PER_WINDOW) {
+        return sendErr(
+          areq,
+          res,
+          429,
+          'RATE_LIMITED',
+          'Too many inquiries submitted recently. Please call our helpline directly or try again shortly.'
+        );
+      }
+      if (inquiryRateMap.size > 500) {
+        inquiryRateMap.clear();
+      }
+      recent.push(nowMs);
+      inquiryRateMap.set(ipKey, recent);
+
+      const parsed = publicInquirySchema.parse(req.body || {});
+      const inquiry = await mmsService.submitPublicInquiry({
+        studentName: parsed.studentName,
+        studentClass: parsed.studentClass,
+        phone: parsed.phone,
+        courseInterest: parsed.courseInterest || undefined,
+        batchInterest: parsed.batchInterest || undefined,
+        message: parsed.message || undefined,
+        companyTrap: parsed.companyTrap || undefined,
+      });
+
+      sendOk(
+        areq,
+        res,
+        'Admission inquiry submitted successfully. Our admissions team will contact you shortly.',
+        {
+          inquiryId: inquiry.inquiryId,
+          studentName: inquiry.studentName,
+          createdAt: inquiry.createdAt,
+        },
+        201
+      );
+    } catch (err) {
+      handleError(areq, res, err);
+    }
   });
 
   router.get('/auth/bootstrap-status', (req, res) => {
@@ -402,9 +477,13 @@ export function createApiRouter() {
     const areq = req as AuthenticatedRequest;
     try {
       const parsed = updateStudentPayloadSchema.parse(req.body);
-      const patch = {
-        ...parsed,
-        monthlyFeeOverride: parsed.monthlyFeeOverride === null ? undefined : parsed.monthlyFeeOverride,
+      const hasOverrideField = Object.prototype.hasOwnProperty.call(req.body || {}, 'monthlyFeeOverride');
+      const { monthlyFeeOverride, ...restParsed } = parsed;
+      const patch: Partial<Omit<Student, 'internalId' | 'studentId' | 'createdAt'>> = {
+        ...restParsed,
+        ...(hasOverrideField
+          ? { monthlyFeeOverride: monthlyFeeOverride === null ? undefined : monthlyFeeOverride }
+          : {}),
       };
       const updated = await mmsService.updateStudent(areq.user!, String(req.params.id), patch, areq.requestId);
       sendOk(areq, res, 'Student profile updated', { student: updated });
@@ -1016,7 +1095,14 @@ export function createApiRouter() {
         billingYear: z.coerce.number().int().min(2024).max(2035),
       }).parse(req.body);
       const result = await mmsService.generateMonthlyObligations(areq.user!, parsed, areq.requestId);
-      sendOk(areq, res, `Generated ${result.createdCount} obligations (${result.skippedCount} existing skipped).`, result, 201);
+      const refreshMsg = result.refreshedCount > 0 ? `, ${result.refreshedCount} unpaid updated` : '';
+      sendOk(
+        areq,
+        res,
+        `Generated ${result.createdCount} obligations${refreshMsg} (${result.skippedCount} existing skipped).`,
+        result,
+        201
+      );
     } catch (err) {
       handleError(areq, res, err);
     }
@@ -1620,6 +1706,87 @@ export function createApiRouter() {
       }).parse(req.body);
       const updated = await mmsService.updateSettings(areq.user!, parsed, areq.requestId);
       sendOk(areq, res, 'System settings updated', { settings: updated });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  // ======================= PUBLIC WEBSITE CMS & ADMISSION INQUIRIES (ADMIN) =======================
+  const admissionOfferSchema = z.object({
+    offerId: z.string().trim().max(40).optional(),
+    titleEn: z.string().trim().min(2, 'English title required').max(140),
+    titleBn: z.string().trim().min(2, 'Bangla title required').max(140),
+    descriptionEn: z.string().trim().min(2, 'English description required').max(500),
+    descriptionBn: z.string().trim().min(2, 'Bangla description required').max(500),
+    labelEn: z.string().trim().max(40).optional().or(z.literal('')),
+    labelBn: z.string().trim().max(40).optional().or(z.literal('')),
+    validUntil: z.string().trim().max(80).optional().or(z.literal('')),
+    active: z.boolean(),
+    createdAt: z.string().optional(),
+  });
+
+  const websiteSettingsPatchSchema = z.object({
+    taglineEn: z.string().trim().min(4).max(240).optional(),
+    taglineBn: z.string().trim().min(4).max(240).optional(),
+    aboutEn: z.string().trim().min(10).max(1200).optional(),
+    aboutBn: z.string().trim().min(10).max(1200).optional(),
+    helplinePhone: z.string().trim().min(6).max(32).optional(),
+    secondaryPhone: z.string().trim().max(32).optional().or(z.literal('')),
+    whatsappNumber: z.string().trim().min(6).max(32).optional(),
+    email: z.string().trim().email('Enter a valid email').optional().or(z.literal('')),
+    addressEn: z.string().trim().min(4).max(240).optional(),
+    addressBn: z.string().trim().min(4).max(240).optional(),
+    officeHoursEn: z.string().trim().min(4).max(160).optional(),
+    officeHoursBn: z.string().trim().min(4).max(160).optional(),
+    noticeBannerEnabled: z.boolean().optional(),
+    noticeBannerEn: z.string().trim().max(260).optional().or(z.literal('')),
+    noticeBannerBn: z.string().trim().max(260).optional().or(z.literal('')),
+    offers: z.array(admissionOfferSchema).max(25).optional(),
+  });
+
+  router.get('/system/website', requireAuth, requirePermission('communication.manage'), (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    sendOk(areq, res, 'Website CMS settings retrieved', { website: mmsService.getWebsiteSettings() });
+  });
+
+  router.patch('/system/website', requireAuth, requirePermission('communication.manage'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = websiteSettingsPatchSchema.parse(req.body || {});
+      const updated = await mmsService.updateWebsiteSettings(areq.user!, parsed, areq.requestId);
+      sendOk(areq, res, 'Public website content & offers updated.', { website: updated });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.get('/inquiries', requireAuth, requirePermission('communication.manage'), (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+    const inquiries = mmsService.listAdmissionInquiries({ status, search });
+    sendOk(areq, res, 'Admission inquiries retrieved', { inquiries });
+  });
+
+  router.patch('/inquiries/:id', requireAuth, requirePermission('communication.manage'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z.object({
+        status: z.enum(['New', 'Contacted', 'Visited', 'Admitted', 'Closed']).optional(),
+        notes: z.string().trim().max(500).optional().or(z.literal('')),
+      }).parse(req.body || {});
+      const inquiry = await mmsService.updateAdmissionInquiry(areq.user!, String(req.params.id), parsed, areq.requestId);
+      sendOk(areq, res, `Inquiry ${inquiry.inquiryId} updated.`, { inquiry });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.delete('/inquiries/:id', requireAuth, requirePermission('communication.manage'), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const result = await mmsService.deleteAdmissionInquiry(areq.user!, String(req.params.id), areq.requestId);
+      sendOk(areq, res, `Inquiry ${result.deletedInquiryId} deleted.`, result);
     } catch (err) {
       handleError(areq, res, err);
     }

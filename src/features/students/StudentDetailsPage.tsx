@@ -355,7 +355,7 @@ export function StudentDetailsPage() {
           title="Student record not found"
           description="The requested institutional student ID could not be located."
           action={
-            <Link to="/students" className="text-[14px] font-semibold text-[#4263EB] hover:underline">
+            <Link to="/mms-administration/students" className="text-[14px] font-semibold text-[#4263EB] hover:underline">
               Back to Students
             </Link>
           }
@@ -367,6 +367,12 @@ export function StudentDetailsPage() {
   const { student, batches, subjects, obligations, payments, fines, applications, attendance, qrToken, auditLogs } =
     data;
   const totalOutstanding = obligations.reduce((s, o) => s + o.totalOutstanding, 0);
+  const totalOutstandingPrincipal = obligations.reduce((s, o) => s + o.outstandingPrincipal, 0);
+  const totalOutstandingFine = obligations.reduce(
+    (s, o) => s + Math.max(0, o.finalFine - o.paidFine),
+    0
+  );
+  const unpaidBillCount = obligations.filter((o) => o.totalOutstanding > 0).length;
   const totalPaid = payments.filter((p) => p.status === 'Completed').reduce((s, p) => s + p.totalAmount, 0);
   const presentDays = attendance.filter((a) => a.status === 'Present' || a.status === 'Late').length;
 
@@ -374,7 +380,7 @@ export function StudentDetailsPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
-          to="/students"
+          to="/mms-administration/students"
           className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#64748B] hover:text-[#172033]"
         >
           <ArrowLeft className="h-4 w-4" />
@@ -478,6 +484,48 @@ export function StudentDetailsPage() {
                   className="text-[18px] font-bold text-[#D94848]"
                 />
               </div>
+              {totalOutstanding > 0 && (
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setActiveTab('fees')}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setActiveTab('fees');
+                    }
+                  }}
+                  className="mt-1 text-left text-[11px] text-[#64748B] hover:text-[#4263EB] transition-colors cursor-pointer flex flex-wrap items-center gap-1"
+                  title="Open Fee History to see monthly fee and late fine breakdown"
+                >
+                  {totalOutstandingFine > 0 ? (
+                    <>
+                      <span>Fee</span>
+                      <span onClick={(e) => e.stopPropagation()}>
+                        <SensitiveAmount
+                          amount={totalOutstandingPrincipal}
+                          size="sm"
+                          label="Outstanding monthly fee principal"
+                          className="font-semibold text-[#243B64]"
+                        />
+                      </span>
+                      <span>+ Fine</span>
+                      <span onClick={(e) => e.stopPropagation()}>
+                        <SensitiveAmount
+                          amount={totalOutstandingFine}
+                          size="sm"
+                          label="Outstanding late fine"
+                          className="font-semibold text-[#D99020]"
+                        />
+                      </span>
+                    </>
+                  ) : (
+                    <span>
+                      {unpaidBillCount} unpaid {unpaidBillCount === 1 ? 'bill' : 'bills'} · View Fee History
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
             <div>
               <div className="text-[11px] font-medium uppercase tracking-wider text-[#94A3B8]">Sessions</div>
@@ -833,7 +881,14 @@ export function StudentDetailsPage() {
                         <div className="text-[11px] text-[#64748B]">Due: {o.dueDate}</div>
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums">
-                        <SensitiveAmount amount={o.netPrincipal} size="sm" label="Net principal" />
+                        <div className="inline-flex flex-col items-end">
+                          <SensitiveAmount amount={o.netPrincipal} size="sm" label="Net principal" />
+                          {(o.discountAmount > 0 || o.waiverAmount > 0) && (
+                            <span className="text-[11px] text-[#64748B] mt-0.5">
+                              Gross {formatBdt(o.principalAmount)} − {formatBdt(o.discountAmount + o.waiverAmount)} off
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums text-[#15966A]">
                         <SensitiveAmount
@@ -851,6 +906,11 @@ export function StudentDetailsPage() {
                             label="Late fine"
                             className="text-[#D99020]"
                           />
+                          {o.chargeableLateDays > 0 && (
+                            <span className="block text-[10.5px] text-[#B7791F] mt-0.5">
+                              {o.chargeableLateDays} late {o.chargeableLateDays === 1 ? 'day' : 'days'}
+                            </span>
+                          )}
                           {o.fineProvisional && <span className="block text-[10px] mt-0.5">Provisional</span>}
                         </div>
                       </td>
@@ -1576,7 +1636,7 @@ export function StudentDetailsPage() {
                 size="sm"
                 variant="outline"
                 onClick={() => {
-                  const link = `${window.location.origin}/portal?id=${encodeURIComponent(student.studentId)}`;
+                  const link = `${window.location.origin}/mms-administration/portal?id=${encodeURIComponent(student.studentId)}`;
                   navigator.clipboard?.writeText(link);
                   notify({ variant: 'success', title: 'Student login link copied to clipboard' });
                 }}
@@ -1586,7 +1646,7 @@ export function StudentDetailsPage() {
               </Button>
             </div>
             <div className="font-mono text-[12px] text-[#4263EB] bg-white px-2.5 py-1.5 rounded-[6px] border border-[#D8E1FB] break-all select-all">
-              {`${window.location.origin}/portal?id=${encodeURIComponent(student.studentId)}`}
+              {`${window.location.origin}/mms-administration/portal?id=${encodeURIComponent(student.studentId)}`}
             </div>
             <p className="text-[11px] text-[#64748B]">
               Opening this link automatically opens the Student Portal login tab with {student.studentId} pre-filled.
@@ -1606,7 +1666,7 @@ export function StudentDetailsPage() {
                   size="sm"
                   variant="outline"
                   onClick={() => {
-                    const link = `${window.location.origin}/portal?id=${encodeURIComponent(student.studentId)}`;
+                    const link = `${window.location.origin}/mms-administration/portal?id=${encodeURIComponent(student.studentId)}`;
                     navigator.clipboard?.writeText(
                       `Mentorium Student Portal\nLogin Link: ${link}\nStudent ID: ${student.studentId}\nPassword: ${issuedPortalPassword}`
                     );
