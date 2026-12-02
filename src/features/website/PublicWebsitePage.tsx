@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { AnimatePresence, motion, useScroll, useSpring } from 'motion/react';
@@ -29,8 +29,10 @@ import {
 } from '../../lib/publicWebsite';
 import { AcademicHero3D } from './AcademicHero3D';
 import { CourseCardDiorama } from './CourseCardDiorama';
+import { SkyDash3DGame } from './SkyDash3DGame';
 import { TiltCard3D } from './TiltCard3D';
 import { classifyCourseDioramaTheme } from '../../lib/courseThemes';
+import { buildPublicSeoMetadata } from '../../lib/seoMeta';
 import campusMentorshipImg from '../../assets/images/mentorium_campus_mentorship_1796169835851.jpg';
 import heroStudyImg from '../../assets/images/mentorium_hero_study_1796169834061.jpg';
 
@@ -69,12 +71,16 @@ const CARD_PALETTES = [
 
 const COPY = {
   bn: {
-    brandSub: 'ইনস্টিটিউট অফ এক্সিলেন্স',
+    brandSub: 'সেন্টার অফ এক্সিলেন্স',
+    navGame: '৩ডি গেম',
     navCourses: 'কোর্সসমূহ',
     navBatches: 'ব্যাচ ও সময়সূচি',
     navOffers: 'ভর্তি সুবিধা',
     navContact: 'যোগাযোগ',
     callNow: 'কল করুন',
+    gameKicker: 'ইন্টারেক্টিভ ৩ডি মিনি-গেম',
+    gameHeading: 'মেন্টরিয়াম স্কাই ড্যাশ ৩ডি খেলুন',
+    gameSub: 'বাধা পেরিয়ে সোনালি স্টার ও A+ বই সংগ্রহ করুন — সর্বোচ্চ স্কোর গড়ে বন্ধুদের চ্যালেঞ্জ জানান!',
     heroEyebrow: 'একাডেমিক কোচিং ও মেন্টরশিপ',
     heroTitleTop: 'শেখার প্রতিটি ধাপে',
     heroTitleAccent: 'আত্মবিশ্বাস ও শ্রেষ্ঠত্ব',
@@ -149,12 +155,16 @@ const COPY = {
     waPrefillGeneral: 'আসসালামু আলাইকুম, আমি মেন্টোরিয়ামে ভর্তি ও কোর্স ফি সম্পর্কে জানতে চাই।',
   },
   en: {
-    brandSub: 'Institute of Excellence',
+    brandSub: 'Center of Excellence',
+    navGame: '3D Game',
     navCourses: 'Courses',
     navBatches: 'Batches',
     navOffers: 'Offers',
     navContact: 'Contact',
     callNow: 'Call Now',
+    gameKicker: 'Interactive 3D Mini-Game',
+    gameHeading: 'Play Mentorium Sky Dash 3D',
+    gameSub: 'Glide across lanes, leap over hurdles, collect golden stars & A+ shield books, and beat your high score right here!',
     heroEyebrow: 'Academic Coaching & Mentorship',
     heroTitleTop: 'Where Every Learner Builds',
     heroTitleAccent: 'Clarity & Excellence',
@@ -273,6 +283,17 @@ export function PublicWebsitePage() {
   const contactReady = !isLoading && Boolean(payload);
 
   const t = COPY[lang];
+
+  useEffect(() => {
+    const seo = buildPublicSeoMetadata(website);
+    document.title = seo.title;
+    const descEl = document.querySelector('meta[name="description"]');
+    if (descEl) descEl.setAttribute('content', seo.description);
+    const ogTitleEl = document.querySelector('meta[property="og:title"]');
+    if (ogTitleEl) ogTitleEl.setAttribute('content', seo.ogTitle);
+    const ogDescEl = document.querySelector('meta[property="og:description"]');
+    if (ogDescEl) ogDescEl.setAttribute('content', seo.ogDescription);
+  }, [website.addressBn, website.addressEn, website.helplinePhone, website.email]);
 
   const helplinePhone = website.helplinePhone;
   const whatsappNumber = website.whatsappNumber || helplinePhone;
@@ -421,31 +442,37 @@ export function PublicWebsitePage() {
             </span>
           </a>
 
-          {/* Zone 2: 4 Clean Navigation Links */}
-          <nav className="hidden items-center gap-8 md:flex" aria-label="Primary Navigation">
+          {/* Zone 2: 5 Clean Navigation Links */}
+          <nav className="hidden items-center gap-7 md:flex" aria-label="Primary Navigation">
+            <a
+              href="#play-3d"
+              className="whitespace-nowrap text-sm font-semibold text-[#4B5563] transition-colors hover:text-[#EC4899]"
+            >
+              {t.navGame}
+            </a>
             <a
               href="#courses"
-              className="text-sm font-semibold text-[#4B5563] transition-colors hover:text-[#FF5A36]"
+              className="whitespace-nowrap text-sm font-semibold text-[#4B5563] transition-colors hover:text-[#FF5A36]"
             >
               {t.navCourses}
             </a>
             <a
               href="#batches"
-              className="text-sm font-semibold text-[#4B5563] transition-colors hover:text-[#6366F1]"
+              className="whitespace-nowrap text-sm font-semibold text-[#4B5563] transition-colors hover:text-[#6366F1]"
             >
               {t.navBatches}
             </a>
             {offers.length > 0 && (
               <a
                 href="#offers"
-                className="text-sm font-semibold text-[#4B5563] transition-colors hover:text-[#059669]"
+                className="whitespace-nowrap text-sm font-semibold text-[#4B5563] transition-colors hover:text-[#059669]"
               >
                 {t.navOffers}
               </a>
             )}
             <a
               href="#contact"
-              className="text-sm font-semibold text-[#4B5563] transition-colors hover:text-[#111827]"
+              className="whitespace-nowrap text-sm font-semibold text-[#4B5563] transition-colors hover:text-[#111827]"
             >
               {t.navContact}
             </a>
@@ -511,6 +538,13 @@ export function PublicWebsitePage() {
               className="overflow-hidden border-t border-[#111827]/[0.07] bg-white md:hidden"
             >
               <div className="flex flex-col gap-1 px-4 py-3">
+                <a
+                  href="#play-3d"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="rounded-xl px-3 py-2.5 text-sm font-semibold text-[#1F2937] hover:bg-[#FDF2F8]"
+                >
+                  {t.navGame}
+                </a>
                 <a
                   href="#courses"
                   onClick={() => setMobileMenuOpen(false)}
@@ -718,6 +752,34 @@ export function PublicWebsitePage() {
               className="h-[340px] w-full sm:h-[430px] lg:h-[490px]"
             />
           </motion.div>
+        </div>
+      </section>
+
+      {/* PLAYABLE 3D MINI-GAME ARCADE SECTION (Mentorium Sky Dash 3D) */}
+      <section id="play-3d" className="scroll-mt-20 py-10 sm:py-16">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="mb-6 flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+            <div className="max-w-2xl">
+              <p
+                className={`text-xs font-bold text-[#FF5A36] ${
+                  lang === 'en' ? 'uppercase tracking-[0.18em]' : 'tracking-normal'
+                }`}
+              >
+                {t.gameKicker}
+              </p>
+              <h2
+                className="mt-2 text-3xl font-extrabold tracking-tight text-[#111827] sm:text-4xl"
+                style={{ fontFamily: "'Bricolage Grotesque', 'Hind Siliguri', sans-serif" }}
+              >
+                {t.gameHeading}
+              </h2>
+              <p className="mt-2 text-sm leading-relaxed text-[#4B5563] sm:text-base">
+                {t.gameSub}
+              </p>
+            </div>
+          </div>
+
+          <SkyDash3DGame lang={lang} />
         </div>
       </section>
 
@@ -1642,7 +1704,7 @@ export function PublicWebsitePage() {
               <span className="text-xs font-medium text-[#6B7280]">· {t.brandSub}</span>
             </div>
             <p className="mt-1 text-xs text-[#6B7280]">
-              © {new Date().getFullYear()} Mentorium: Institute of Excellence · {t.footerRights}
+              © {new Date().getFullYear()} Mentorium: Center of Excellence · {t.footerRights}
             </p>
           </div>
 

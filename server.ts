@@ -1,10 +1,12 @@
 import 'dotenv/config';
 import express from 'express';
+import fs from 'node:fs';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
 import { createApiRouter } from './server/controllers/apiRouter';
 import { authService } from './server/services/authService';
 import { mmsRepository } from './server/repositories/mmsRepository';
+import { injectPublicSeoIntoHtml } from './src/lib/seoMeta';
 
 async function startServer() {
   // Initialize repository, hydrate from Google Sheet if configured, and sync env-configured admin
@@ -22,17 +24,42 @@ async function startServer() {
 
   const isProd = process.env.NODE_ENV === 'production';
 
+  const getPublicHtmlWithSeo = (rawHtml: string, req: express.Request): string => {
+    const db = mmsRepository.loadLive();
+    const canonicalBase =
+      process.env.APP_URL?.trim() || `${req.protocol}://${req.get('host') || 'localhost:3000'}`;
+    const canonicalUrl = `${canonicalBase.replace(/\/$/, '')}/`;
+    return injectPublicSeoIntoHtml(rawHtml, db.websiteSettings, canonicalUrl);
+  };
+
   if (!isProd) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
+
+    // Serve dynamically SEO-hydrated HTML for public root link shares (WhatsApp, Facebook, X, crawlers)
+    app.get(['/', '/index.html'], async (req, res, next) => {
+      try {
+        const indexPath = path.resolve(process.cwd(), 'index.html');
+        const rawTemplate = fs.readFileSync(indexPath, 'utf-8');
+        const withSeo = getPublicHtmlWithSeo(rawTemplate, req);
+        const transformed = await vite.transformIndexHtml(req.originalUrl, withSeo);
+        res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(transformed);
+      } catch (err) {
+        next(err);
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+    const distIndexPath = path.join(distDir, 'index.html');
+    app.use(express.static(distDir, { index: false }));
+    app.get('*', (req, res) => {
+      const rawHtml = fs.readFileSync(distIndexPath, 'utf-8');
+      const withSeo = getPublicHtmlWithSeo(rawHtml, req);
+      res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).send(withSeo);
     });
   }
 
