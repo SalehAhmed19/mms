@@ -45,14 +45,14 @@ function matchThemeFromText(text: string): CourseDioramaTheme | null {
   if (/\b(science|physics|chemistry|biology|biochemistry|lab|experiment|পদার্থ|রসায়ন|জীববিজ্ঞান|বিজ্ঞান)\b/.test(text)) {
     return 'science';
   }
-  if (/\b(special|exam|board|preparation|cohort|model test|admission|scholarship|বোর্ড|মডেল টেস্ট|প্রস্তুতি)\b/.test(text)) {
+  if (/\b(special|exam|board|preparation|cohort|model test|admission|scholarship|ssc|hsc|বোর্ড|মডেল টেস্ট|প্রস্তুতি|এসএসসি|এইচএসসি)\b/.test(text)) {
     return 'exam';
+  }
+  if (/\b(humanities|arts|english|bangla|literature|grammar|spoken|language|commerce|মানবিক|ইংরেজি|বাংলা|ব্যবসায়)\b/.test(text)) {
+    return 'language';
   }
   if (/\b(math|mathematics|algebra|geometry|calculus|foundation|গণিত|জ্যামিতি)\b/.test(text)) {
     return 'math';
-  }
-  if (/\b(english|bangla|literature|grammar|spoken|language|humanities|arts|ইংরেজি|বাংলা)\b/.test(text)) {
-    return 'language';
   }
   return null;
 }
@@ -65,17 +65,22 @@ export function classifyCourseDioramaTheme(
   const primaryMatch = matchThemeFromText(primaryText);
   if (primaryMatch) return primaryMatch;
 
-  const secondaryText = [
-    course.academicLevel || '',
-    course.description || '',
-    ...(course.subjectNames || []),
-  ]
-    .join(' ')
-    .toLowerCase();
-  const secondaryMatch = matchThemeFromText(secondaryText);
-  if (secondaryMatch) return secondaryMatch;
+  // Generic all-subject school batches (e.g. "Class 4 Batch 1", "Class 5 Batch 1", "Class 8 Batch 1")
+  // cycle across all 5 colorful 3D/2D dioramas so adjacent cards stay visually diverse and engaging.
+  const isBroadMultiSubject = (course.subjectNames || []).length >= 3;
+  if (!isBroadMultiSubject) {
+    const secondaryText = [
+      course.academicLevel || '',
+      course.description || '',
+      ...(course.subjectNames || []),
+    ]
+      .join(' ')
+      .toLowerCase();
+    const secondaryMatch = matchThemeFromText(secondaryText);
+    if (secondaryMatch) return secondaryMatch;
+  }
 
-  const cycle: CourseDioramaTheme[] = ['science', 'ict', 'exam', 'math', 'language'];
+  const cycle: CourseDioramaTheme[] = ['math', 'language', 'ict', 'science', 'exam'];
   return cycle[Math.abs(fallbackIndex) % cycle.length];
 }
 

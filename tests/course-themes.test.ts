@@ -51,9 +51,38 @@ test('classifyCourseDioramaTheme matches ICT, Science, Exam Prep, Math, and Lang
 });
 
 test('classifyCourseDioramaTheme falls back cleanly across themes when metadata is generic', () => {
-  assert.equal(classifyCourseDioramaTheme({ name: 'General Mentoring' }, 0), 'science');
-  assert.equal(classifyCourseDioramaTheme({ name: 'General Mentoring' }, 1), 'ict');
-  assert.equal(classifyCourseDioramaTheme({ name: 'General Mentoring' }, 2), 'exam');
+  assert.equal(classifyCourseDioramaTheme({ name: 'General Mentoring' }, 0), 'math');
+  assert.equal(classifyCourseDioramaTheme({ name: 'General Mentoring' }, 1), 'language');
+  assert.equal(classifyCourseDioramaTheme({ name: 'General Mentoring' }, 2), 'ict');
+});
+
+test('classifyCourseDioramaTheme gives live multi-subject batches varied 3D/2D themes while matching Science, Humanities, and SSC', () => {
+  const t0 = classifyCourseDioramaTheme(
+    { name: 'Class 4 Batch 1', category: 'Regular Batch', subjectNames: ['Mathematics', 'English', 'Science', 'Bangla'] },
+    0
+  );
+  const t1 = classifyCourseDioramaTheme(
+    { name: 'Class 5 Batch 1', category: 'Regular Batch', subjectNames: ['Mathematics', 'English', 'Science'] },
+    1
+  );
+  const t2 = classifyCourseDioramaTheme(
+    { name: 'Class 8 Batch 1', category: 'Regular Batch', subjectNames: ['Mathematics', 'English', 'Science'] },
+    2
+  );
+  assert.equal(new Set([t0, t1, t2]).size, 3);
+
+  assert.equal(
+    classifyCourseDioramaTheme({ name: 'Class 9 Batch 1 - Science', category: 'Regular Batch' }, 3),
+    'science'
+  );
+  assert.equal(
+    classifyCourseDioramaTheme({ name: 'Class 9 Batch 1 - Humanities', category: 'Regular Batch' }, 4),
+    'language'
+  );
+  assert.equal(
+    classifyCourseDioramaTheme({ name: "SSC'27 - Humanities", category: 'Regular Batch' }, 5),
+    'exam'
+  );
 });
 
 test('createBurstParticles returns bounded, themed burst particle specs', () => {

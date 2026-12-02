@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import { AnimatePresence, motion, useMotionValue, useSpring, useTransform } from 'motion/react';
 import { Sparkles } from 'lucide-react';
 import {
@@ -62,6 +62,10 @@ const STAGE_STYLES: Record<
  * and click/tap physics reactions with themed particle bursts.
  */
 export function CourseCardDiorama({ theme, lang, courseName }: CourseCardDioramaProps) {
+  const uid = useId().replace(/:/g, '');
+  const dotsPatternId = `dots-${theme}-${uid}`;
+  const flaskGradId = `flaskLiquid-${uid}`;
+  const mathWaveGradId = `mathWave-${uid}`;
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [tapCount, setTapCount] = useState(0);
   const [isTurbo, setIsTurbo] = useState(false);
@@ -160,11 +164,11 @@ export function CourseCardDiorama({ theme, lang, courseName }: CourseCardDiorama
       >
         <svg className="h-full w-full" width="100%" height="100%">
           <defs>
-            <pattern id={`dots-${theme}`} width="22" height="22" patternUnits="userSpaceOnUse">
+            <pattern id={dotsPatternId} width="22" height="22" patternUnits="userSpaceOnUse">
               <circle cx="2" cy="2" r="1.2" fill={styleMeta.accent} fillOpacity="0.24" />
             </pattern>
           </defs>
-          <rect width="100%" height="100%" fill={`url(#dots-${theme})`} />
+          <rect width="100%" height="100%" fill={`url(#${dotsPatternId})`} />
         </svg>
       </motion.div>
 
@@ -274,14 +278,14 @@ export function CourseCardDiorama({ theme, lang, courseName }: CourseCardDiorama
               {/* Liquid inside flask */}
               <path
                 d="M23 70 Q36 64 46 70 T69 70 L74 82 C76 87 72 93 66 93 H26 C20 93 16 87 18 82 Z"
-                fill="url(#flaskLiquid)"
+                fill={`url(#${flaskGradId})`}
               />
               {/* Flask rim */}
               <rect x="32" y="16" width="28" height="7" rx="3.5" fill="#1E293B" />
               {/* Shine */}
               <path d="M27 78 L36 56" stroke="#FFFFFF" strokeWidth="3" strokeLinecap="round" opacity="0.7" />
               <defs>
-                <linearGradient id="flaskLiquid" x1="18" y1="68" x2="74" y2="93" gradientUnits="userSpaceOnUse">
+                <linearGradient id={flaskGradId} x1="18" y1="68" x2="74" y2="93" gradientUnits="userSpaceOnUse">
                   <stop offset="0%" stopColor="#10B981" />
                   <stop offset="100%" stopColor="#06B6D4" />
                 </linearGradient>
@@ -408,7 +412,7 @@ export function CourseCardDiorama({ theme, lang, courseName }: CourseCardDiorama
           >
             <motion.path
               d="M-10 86 Q 35 28, 80 86 T 170 86 T 260 86 T 340 86"
-              stroke="url(#mathWave)"
+              stroke={`url(#${mathWaveGradId})`}
               strokeWidth="4"
               strokeLinecap="round"
               style={{ transformOrigin: '160px 86px' }}
@@ -420,7 +424,7 @@ export function CourseCardDiorama({ theme, lang, courseName }: CourseCardDiorama
               transition={{ duration: isTurbo ? 0.65 : 5, repeat: isTurbo ? 0 : Infinity, ease: 'easeInOut' }}
             />
             <defs>
-              <linearGradient id="mathWave" x1="0" y1="0" x2="320" y2="0" gradientUnits="userSpaceOnUse">
+              <linearGradient id={mathWaveGradId} x1="0" y1="0" x2="320" y2="0" gradientUnits="userSpaceOnUse">
                 <stop offset="0%" stopColor="#F59E0B" />
                 <stop offset="50%" stopColor="#FF5A36" />
                 <stop offset="100%" stopColor="#6366F1" />

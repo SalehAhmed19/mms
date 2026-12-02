@@ -1125,6 +1125,16 @@ export function PublicWebsitePage() {
               <AnimatePresence mode="popLayout">
                 {filteredBatches.map((batch, idx) => {
                   const palette = CARD_PALETTES[(idx + 2) % CARD_PALETTES.length];
+                  const batchTheme = classifyCourseDioramaTheme(
+                    {
+                      name: batch.name,
+                      category: batch.category,
+                      academicLevel: batch.className,
+                      description: batch.courseName,
+                      subjectNames: batch.subjectNames,
+                    },
+                    idx
+                  );
                   const batchWaHref = buildSafeWhatsappHref(
                     whatsappNumber,
                     t.waPrefillBatch(batch.name)
@@ -1139,58 +1149,65 @@ export function PublicWebsitePage() {
                       transition={{ duration: 0.3 }}
                     >
                       <TiltCard3D glowColor={palette.glow} maxTilt={5}>
-                        <article className="flex h-full flex-col justify-between rounded-[1.75rem] border border-[#111827]/[0.08] bg-white p-6 shadow-[0_14px_34px_-24px_rgba(17,24,39,0.2)]">
+                        <article className="flex h-full flex-col justify-between overflow-hidden rounded-[1.75rem] border border-[#111827]/[0.08] bg-white shadow-[0_14px_34px_-24px_rgba(17,24,39,0.2)] transition-shadow hover:shadow-[0_22px_50px_-24px_rgba(17,24,39,0.28)]">
                           <div>
-                            <div className="flex items-center justify-between gap-2 text-xs font-bold">
-                              <span className={palette.accentText}>{batch.className}</span>
-                              {batch.category && (
-                                <span className="text-[#6B7280]">{batch.category}</span>
-                              )}
-                            </div>
-
-                            <h3
-                              className="mt-2 text-lg font-extrabold text-[#111827]"
-                              style={{ fontFamily: "'Bricolage Grotesque', 'Hind Siliguri', sans-serif" }}
-                            >
-                              {batch.name}
-                            </h3>
-
-                            {batch.courseName && (
-                              <p className="mt-1 text-xs font-medium text-[#6B7280]">
-                                {batch.courseName}
-                              </p>
-                            )}
-
-                            <div className="mt-4 space-y-2 border-t border-[#111827]/[0.06] pt-4 text-xs text-[#374151]">
-                              <div className="flex items-start gap-2">
-                                <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#6366F1]" />
-                                <span>
-                                  <strong className="font-semibold text-[#111827]">
-                                    {t.scheduleLabel}:
-                                  </strong>{' '}
-                                  {batch.schedule || '—'}
-                                </span>
+                            <CourseCardDiorama
+                              theme={batchTheme}
+                              lang={lang}
+                              courseName={batch.name}
+                            />
+                            <div className="p-6">
+                              <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                                <span className={palette.accentText}>{batch.className}</span>
+                                {batch.category && (
+                                  <span className="text-[#6B7280]">{batch.category}</span>
+                                )}
                               </div>
-                              {batch.startDate && (
-                                <div className="flex items-center gap-2">
-                                  <Calendar className="h-3.5 w-3.5 shrink-0 text-[#059669]" />
-                                  <span>
-                                    <strong className="font-semibold text-[#111827]">
-                                      {t.startLabel}:
-                                    </strong>{' '}
-                                    {batch.startDate}
-                                  </span>
-                                </div>
-                              )}
-                              {batch.subjectNames.length > 0 && (
-                                <p className="pt-1 text-[11px] font-medium text-[#6B7280]">
-                                  {batch.subjectNames.join(' · ')}
+
+                              <h3
+                                className="mt-2 text-lg font-extrabold text-[#111827]"
+                                style={{ fontFamily: "'Bricolage Grotesque', 'Hind Siliguri', sans-serif" }}
+                              >
+                                {batch.name}
+                              </h3>
+
+                              {batch.courseName && (
+                                <p className="mt-1 text-xs font-medium text-[#6B7280]">
+                                  {batch.courseName}
                                 </p>
                               )}
+
+                              <div className="mt-4 space-y-2 border-t border-[#111827]/[0.06] pt-4 text-xs text-[#374151]">
+                                <div className="flex items-start gap-2">
+                                  <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#6366F1]" />
+                                  <span>
+                                    <strong className="font-semibold text-[#111827]">
+                                      {t.scheduleLabel}:
+                                    </strong>{' '}
+                                    {batch.schedule || '—'}
+                                  </span>
+                                </div>
+                                {batch.startDate && (
+                                  <div className="flex items-center gap-2">
+                                    <Calendar className="h-3.5 w-3.5 shrink-0 text-[#059669]" />
+                                    <span>
+                                      <strong className="font-semibold text-[#111827]">
+                                        {t.startLabel}:
+                                      </strong>{' '}
+                                      {batch.startDate}
+                                    </span>
+                                  </div>
+                                )}
+                                {batch.subjectNames.length > 0 && (
+                                  <p className="pt-1 text-[11px] font-medium text-[#6B7280]">
+                                    {batch.subjectNames.join(' · ')}
+                                  </p>
+                                )}
+                              </div>
                             </div>
                           </div>
 
-                          <div className="mt-5 flex items-center gap-2 pt-3">
+                          <div className="flex items-center gap-2 border-t border-[#111827]/[0.06] bg-[#FAFAFC]/70 px-6 py-4">
                             <a
                               href={telHref}
                               className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#FF5A36] px-3 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#E84723]"
