@@ -1,5 +1,6 @@
 import type {
   AcademicSession,
+  AdmissionInquiry,
   AttendanceEvent,
   AttendanceSession,
   AuditLog,
@@ -27,6 +28,7 @@ import type {
   TeacherSalaryRecord,
   TeacherSettlement,
   UserRecord,
+  WebsiteSettings,
 } from '../types/mms';
 
 export interface AppsScriptUrlValidationResult {
@@ -188,6 +190,8 @@ export interface SnapshotSourceData {
   googleSyncLogs: GoogleSyncLog[];
   auditLogs: AuditLog[];
   systemSettings: SystemSettings;
+  websiteSettings?: WebsiteSettings;
+  admissionInquiries?: AdmissionInquiry[];
 }
 
 function cell(v: unknown): string | number | boolean {
@@ -462,6 +466,38 @@ export function buildWorkbookSnapshotPayload(data: SnapshotSourceData): Workbook
         ],
       ],
     },
+    AdmissionInquiries: {
+      headers: [
+        'inquiryId', 'studentName', 'studentClass', 'phone',
+        'courseInterest', 'batchInterest', 'message', 'status', 'notes', 'createdAt', 'updatedAt',
+      ],
+      rows: (data.admissionInquiries || []).map((inq) => [
+        cell(inq.inquiryId), cell(inq.studentName), cell(inq.studentClass), cell(inq.phone),
+        cell(inq.courseInterest), cell(inq.batchInterest), cell(inq.message),
+        cell(inq.status), cell(inq.notes), cell(inq.createdAt), cell(inq.updatedAt),
+      ]),
+    },
+    ...(data.websiteSettings
+      ? {
+          WebsiteSettings: {
+            headers: ['field', 'value'],
+            rows: [
+              ['helplinePhone', cell(data.websiteSettings.helplinePhone)],
+              ['secondaryPhone', cell(data.websiteSettings.secondaryPhone)],
+              ['whatsappNumber', cell(data.websiteSettings.whatsappNumber)],
+              ['email', cell(data.websiteSettings.email)],
+              ['addressBn', cell(data.websiteSettings.addressBn)],
+              ['addressEn', cell(data.websiteSettings.addressEn)],
+              ['officeHoursBn', cell(data.websiteSettings.officeHoursBn)],
+              ['officeHoursEn', cell(data.websiteSettings.officeHoursEn)],
+              ['noticeBannerEnabled', cell(data.websiteSettings.noticeBannerEnabled)],
+              ['noticeBannerBn', cell(data.websiteSettings.noticeBannerBn)],
+              ['noticeBannerEn', cell(data.websiteSettings.noticeBannerEn)],
+              ['offersCount', cell((data.websiteSettings.offers || []).length)],
+            ],
+          },
+        }
+      : {}),
   };
 
   const totalRows = Object.values(sheets).reduce((sum, s) => sum + s.rows.length, 0);

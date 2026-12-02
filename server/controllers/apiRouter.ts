@@ -210,9 +210,11 @@ export function createApiRouter() {
   });
 
   // Unauthenticated, strictly sanitized public website data (ZERO fees, ZERO private batches, ZERO PII)
-  router.get('/public/website', (req, res) => {
+  router.get('/public/website', async (req, res) => {
     const areq = req as AuthenticatedRequest;
     try {
+      await mmsRepository.ensureHydrated({ allowDuringTestingMode: true });
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       const payload = mmsService.getPublicWebsiteData();
       sendOk(areq, res, 'Public institutional website data retrieved', payload);
     } catch (err) {

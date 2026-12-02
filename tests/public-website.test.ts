@@ -130,6 +130,7 @@ test('buildPublicWebsitePayload strictly strips fees, revenue splits, PRIVATE ba
       institutionNameEn: 'Mentorium: Institute of Excellence',
       institutionNameBn: 'মেন্টোরিয়াম: ইনস্টিটিউট অফ এক্সিলেন্স',
       testingModeEnabled: false,
+      demoMode: true,
     },
     websiteSettings: {
       ...DEFAULT_WEBSITE_SETTINGS,
@@ -218,3 +219,32 @@ test('validateAdmissionInquiryInput enforces required fields, phone format, and 
   assert.equal(spam.valid, false);
   assert.equal(spam.spamDetected, true);
 });
+
+test('live production mode omits fake demo offers and preserves legacy active batches missing visibility', () => {
+  const legacyBatch = {
+    ...SAMPLE_BATCHES[0],
+    batchId: 'BAT-LEGACY',
+    name: 'Class 8 Batch 1',
+    visibility: undefined as unknown as 'PUBLIC',
+  };
+  const payload = buildPublicWebsitePayload({
+    systemSettings: {
+      institutionNameEn: 'Mentorium: Institute of Excellence',
+      institutionNameBn: 'মেন্টোরিয়াম: ইনস্টিটিউট অফ এক্সিলেন্স',
+      testingModeEnabled: false,
+      demoMode: false,
+    },
+    websiteSettings: undefined,
+    courses: SAMPLE_COURSES,
+    batches: [legacyBatch, SAMPLE_BATCHES[1]], // legacy active + PRIVATE batch
+    subjects: SAMPLE_SUBJECTS,
+  });
+
+  // Real DB without configured offers must NOT fabricate default demo offers
+  assert.equal(payload.website.offers.length, 0);
+  // Legacy batch without visibility is safely published; PRIVATE batch stays blocked
+  assert.equal(payload.batches.length, 1);
+  assert.equal(payload.batches[0].batchId, 'BAT-LEGACY');
+  assert.equal(payload.batches[0].name, 'Class 8 Batch 1');
+});
+

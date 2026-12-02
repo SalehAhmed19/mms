@@ -279,6 +279,28 @@ export function WebsiteAdminPage() {
         }
       />
 
+      {websiteRes?.meta?.demoData && (
+        <Card className="p-4 border-[#FDE68A] bg-[#FFFBEB] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="text-[13px] text-[#92400E]">
+            <p className="font-semibold text-[#78350F]">
+              {language === 'bn'
+                ? 'এই পরিবেশে এখনো আপনার রিয়েল Google Sheet সংযুক্ত নেই'
+                : 'Your live Google Sheet is not connected in this preview environment'}
+            </p>
+            <p className="mt-0.5">
+              {language === 'bn'
+                ? 'এখন স্টার্টার ডেমো ডেটা দেখাচ্ছে। আপনার আসল কোর্স ও ব্যাচ পাবলিক ওয়েবসাইটে দেখাতে Google Sheets Integration-এ গিয়ে আপনার Apps Script URL সংযুক্ত করে ডেটা Pull করুন (অথবা Netlify-তে ডিপ্লয় করুন যেখানে আপনার Google Sheet ইতিমধ্যে সংযুক্ত আছে)।'
+                : 'Starter demo data is currently active here. Connect your Apps Script URL and pull your real courses & batches from Google Sheets, or deploy to your live Netlify site where Google Sheets is already configured.'}
+            </p>
+          </div>
+          <Link to="/mms-administration/system/google-sheets" className="shrink-0">
+            <Button size="sm" variant="outline">
+              {language === 'bn' ? 'Google Sheet সংযুক্ত করুন' : 'Connect Google Sheet'}
+            </Button>
+          </Link>
+        </Card>
+      )}
+
       {/* Tab Switcher */}
       <div className="flex flex-wrap items-center gap-2 border-b border-[#E7EBF2] pb-3" role="tablist">
         <button

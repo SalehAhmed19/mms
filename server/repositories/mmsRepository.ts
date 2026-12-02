@@ -2181,7 +2181,17 @@ function normalizeDatabaseSchema(db: MmsDatabaseSchema): MmsDatabaseSchema {
   if (!Array.isArray(db.studentPaymentRequests)) db.studentPaymentRequests = [];
   if (!Array.isArray(db.expenses)) db.expenses = [];
   if (!Array.isArray(db.admissionInquiries)) db.admissionInquiries = [];
-  db.websiteSettings = normalizeWebsiteSettings(db.websiteSettings);
+  db.websiteSettings = normalizeWebsiteSettings(db.websiteSettings, {
+    includeDefaultOffers: Boolean(db.systemSettings?.demoMode),
+  });
+
+  if (Array.isArray(db.batches)) {
+    for (const b of db.batches) {
+      if (b && b.visibility !== 'PUBLIC' && b.visibility !== 'PRIVATE') {
+        b.visibility = 'PUBLIC';
+      }
+    }
+  }
 
   const existingIds = new Set(db.studentAccounts.map((a) => a.studentId));
   const nowIso = new Date().toISOString();
@@ -2320,8 +2330,12 @@ class MmsRepository {
    * - Refreshing immediately whenever the caller's `minVersion` exceeds cached `stateVersion`
    * - Refreshing reads automatically when cached state is older than 4 seconds
    */
-  public async ensureHydrated(options?: { force?: boolean; minVersion?: number }): Promise<void> {
-    if (this.isTestingMode()) {
+  public async ensureHydrated(options?: {
+    force?: boolean;
+    minVersion?: number;
+    allowDuringTestingMode?: boolean;
+  }): Promise<void> {
+    if (this.isTestingMode() && !options?.allowDuringTestingMode) {
       return;
     }
     const force = Boolean(options?.force);
@@ -2335,11 +2349,11 @@ class MmsRepository {
     }
 
     const currentVersion = localDb.stateVersion ?? 0;
-    const isStaleOnServerless =
-      isServerlessRuntime() &&
-      (minVersion > currentVersion || Date.now() - this.lastRemoteLoadAt > 4000);
+    const staleThresholdMs = isServerlessRuntime() ? 4000 : 15000;
+    const isStaleRemote =
+      minVersion > currentVersion || Date.now() - this.lastRemoteLoadAt > staleThresholdMs;
 
-    if (!force && this.hydratedFromRemote && !isStaleOnServerless) {
+    if (!force && this.hydratedFromRemote && !isStaleRemote) {
       return;
     }
 
@@ -2421,6 +2435,8 @@ class MmsRepository {
       ...(res.data.ownerEmail ? { connectedGoogleEmail: res.data.ownerEmail } : {}),
     };
     this.db = normalizeDatabaseSchema(parsed);
+    this.hydratedFromRemote = true;
+    this.lastRemoteLoadAt = Date.now();
     this.persistSync();
     return {
       restored: true,

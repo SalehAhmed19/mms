@@ -286,18 +286,19 @@ export function PublicWebsitePage() {
     };
   }, [lang]);
 
-  const { data: res, isLoading } = useQuery({
+  const { data: res, isLoading, isError, refetch } = useQuery({
     queryKey: ['public-website'],
     queryFn: () => apiRequest<PublicWebsitePayload>('/public/website'),
-    staleTime: 30_000,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
   });
 
   const payload = res?.data;
-  const website = payload?.website ?? DEFAULT_WEBSITE_SETTINGS;
+  const website = payload?.website ?? { ...DEFAULT_WEBSITE_SETTINGS, offers: [] };
   const courses = payload?.courses ?? [];
   const batches = payload?.batches ?? [];
   const availableClasses = payload?.availableClasses ?? [];
-  const offers = website.offers ?? [];
+  const offers = payload?.website?.offers ?? [];
 
   const helplinePhone = website.helplinePhone || DEFAULT_WEBSITE_SETTINGS.helplinePhone;
   const whatsappNumber = website.whatsappNumber || helplinePhone;
@@ -448,12 +449,14 @@ export function PublicWebsitePage() {
             >
               {t.nav.batches}
             </a>
-            <a
-              href="#offers"
-              className="text-[14px] font-medium text-[#475569] hover:text-[#1B2E52] transition-colors whitespace-nowrap"
-            >
-              {t.nav.offers}
-            </a>
+            {offers.length > 0 && (
+              <a
+                href="#offers"
+                className="text-[14px] font-medium text-[#475569] hover:text-[#1B2E52] transition-colors whitespace-nowrap"
+              >
+                {t.nav.offers}
+              </a>
+            )}
             <a
               href="#contact"
               className="text-[14px] font-medium text-[#475569] hover:text-[#1B2E52] transition-colors whitespace-nowrap"
@@ -489,7 +492,7 @@ export function PublicWebsitePage() {
             {[
               { href: '#courses', label: t.nav.courses },
               { href: '#batches', label: t.nav.batches },
-              { href: '#offers', label: t.nav.offers },
+              ...(offers.length > 0 ? [{ href: '#offers', label: t.nav.offers }] : []),
               { href: '#contact', label: t.nav.contact },
             ].map((item) => (
               <a
@@ -506,6 +509,24 @@ export function PublicWebsitePage() {
       </header>
 
       <main id="top" className="flex-1">
+        {isError && (
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-4">
+            <div className="rounded-[10px] border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-[13.5px] text-[#991B1B]">
+              <span>
+                {lang === 'bn'
+                  ? 'লাইভ কোর্স ও ব্যাচের তথ্য লোড করতে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।'
+                  : 'Unable to load live course and batch data. Please try again.'}
+              </span>
+              <button
+                type="button"
+                onClick={() => refetch()}
+                className="px-3 py-1 rounded-[6px] bg-[#991B1B] text-white text-[12.5px] font-semibold cursor-pointer"
+              >
+                {lang === 'bn' ? 'আবার চেষ্টা করুন' : 'Retry'}
+              </button>
+            </div>
+          </div>
+        )}
         {/* HERO SECTION — Asymmetric 2-Column Editorial Split */}
         <section className="bg-white border-b border-[#E2E8F0]">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 py-10 sm:py-14 lg:py-16">
@@ -1316,9 +1337,11 @@ export function PublicWebsitePage() {
             <a href="#batches" className="hover:text-[#0F172A]">
               {t.nav.batches}
             </a>
-            <a href="#offers" className="hover:text-[#0F172A]">
-              {t.nav.offers}
-            </a>
+            {offers.length > 0 && (
+              <a href="#offers" className="hover:text-[#0F172A]">
+                {t.nav.offers}
+              </a>
+            )}
             <a href="#contact" className="hover:text-[#0F172A]">
               {t.nav.contact}
             </a>

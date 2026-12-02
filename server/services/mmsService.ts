@@ -5209,14 +5209,16 @@ export const mmsService = {
 
   // ======================= PUBLIC WEBSITE & ADMISSION INQUIRIES =======================
   getPublicWebsiteData(): PublicWebsitePayload {
-    const db = mmsRepository.load();
+    // Always read live institutional data for public visitors so Testing Mode _Demo never leaks publicly
+    const db = mmsRepository.loadLive();
     return buildPublicWebsitePayload({
       systemSettings: db.systemSettings,
       websiteSettings: db.websiteSettings,
       courses: db.courses,
       batches: db.batches,
       subjects: db.subjects,
-      testingMode: mmsRepository.isTestingMode(),
+      testingMode: false,
+      includeDefaultOffers: Boolean(db.systemSettings.demoMode),
     });
   },
 
@@ -5262,7 +5264,9 @@ export const mmsService = {
 
   getWebsiteSettings(): WebsiteSettings {
     const db = mmsRepository.load();
-    return normalizeWebsiteSettings(db.websiteSettings);
+    return normalizeWebsiteSettings(db.websiteSettings, {
+      includeDefaultOffers: Boolean(db.systemSettings.demoMode),
+    });
   },
 
   async updateWebsiteSettings(

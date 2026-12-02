@@ -76,11 +76,17 @@ export const DEFAULT_WEBSITE_SETTINGS: WebsiteSettings = {
   offers: DEFAULT_ADMISSION_OFFERS,
 };
 
-export function normalizeWebsiteSettings(raw?: Partial<WebsiteSettings> | null): WebsiteSettings {
+export function normalizeWebsiteSettings(
+  raw?: Partial<WebsiteSettings> | null,
+  options?: { includeDefaultOffers?: boolean }
+): WebsiteSettings {
+  const defaultOffers = options?.includeDefaultOffers
+    ? DEFAULT_ADMISSION_OFFERS.map((o) => ({ ...o }))
+    : [];
   if (!raw || typeof raw !== 'object') {
     return {
       ...DEFAULT_WEBSITE_SETTINGS,
-      offers: DEFAULT_ADMISSION_OFFERS.map((o) => ({ ...o })),
+      offers: defaultOffers,
     };
   }
   return {
@@ -153,7 +159,7 @@ export function normalizeWebsiteSettings(raw?: Partial<WebsiteSettings> | null):
             active: Boolean(o.active),
             createdAt: o.createdAt || new Date().toISOString(),
           }))
-      : DEFAULT_ADMISSION_OFFERS.map((o) => ({ ...o })),
+      : defaultOffers,
     updatedAt: raw.updatedAt,
   };
 }
@@ -202,14 +208,17 @@ export function buildSafeWhatsappHref(
  *  - ZERO student, guardian, teacher, staff, payment, or ledger PII
  */
 export function buildPublicWebsitePayload(input: {
-  systemSettings: Pick<SystemSettings, 'institutionNameEn' | 'institutionNameBn' | 'testingModeEnabled'>;
+  systemSettings: Pick<SystemSettings, 'institutionNameEn' | 'institutionNameBn' | 'testingModeEnabled' | 'demoMode'>;
   websiteSettings?: Partial<WebsiteSettings> | null;
   courses: Course[];
   batches: Batch[];
   subjects: Subject[];
   testingMode?: boolean;
+  includeDefaultOffers?: boolean;
 }): PublicWebsitePayload {
-  const website = normalizeWebsiteSettings(input.websiteSettings);
+  const includeDefaultOffers =
+    input.includeDefaultOffers ?? Boolean(input.systemSettings.demoMode);
+  const website = normalizeWebsiteSettings(input.websiteSettings, { includeDefaultOffers });
   const subjectNameById = new Map<string, string>();
   for (const sub of input.subjects || []) {
     if (sub && sub.subjectId && sub.name) {
@@ -217,14 +226,20 @@ export function buildPublicWebsitePayload(input: {
     }
   }
 
-  const activeCourses = (input.courses || []).filter((c) => c.status === 'Active');
+  const activeCourses = (input.courses || []).filter(
+    (c) => String(c.status || '').trim().toLowerCase() === 'active'
+  );
   const courseNameById = new Map<string, string>();
   for (const c of activeCourses) {
     courseNameById.set(c.courseId, c.name);
   }
 
+  // Include active non-PRIVATE batches (defaulting legacy batches with missing visibility to PUBLIC,
+  // while strictly excluding PRIVATE or non-Active batches).
   const publicActiveBatches = (input.batches || []).filter(
-    (b) => b.status === 'Active' && b.visibility === 'PUBLIC'
+    (b) =>
+      String(b.status || '').trim().toLowerCase() === 'active' &&
+      String(b.visibility || 'PUBLIC').trim().toUpperCase() !== 'PRIVATE'
   );
 
   const batchCountByCourse = new Map<string, number>();
