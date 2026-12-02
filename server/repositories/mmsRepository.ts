@@ -41,7 +41,11 @@ import type {
   UserRecord,
   WebsiteSettings,
 } from '../../src/types/mms';
-import { DEFAULT_WEBSITE_SETTINGS, normalizeWebsiteSettings } from '../../src/lib/publicWebsite';
+import {
+  DEFAULT_WEBSITE_SETTINGS,
+  normalizeWebsiteSettings,
+  shouldAcceptRemoteSnapshot,
+} from '../../src/lib/publicWebsite';
 import {
   calculateMonthlyFineAndStatus,
   calculateRevenueDistribution,
@@ -2292,7 +2296,7 @@ class MmsRepository {
   }
 
   private async fetchAndApplyRemoteState(remoteUrl: string): Promise<void> {
-    const localDb = this.load();
+    const localDb = this.loadLive();
     const res = await invokeAppsScript<RemoteStateLoadData>(
       remoteUrl,
       'state.load',
@@ -2303,6 +2307,33 @@ class MmsRepository {
       const rawJson = reassembleChunks(res.data.chunks);
       const parsed = JSON.parse(rawJson) as MmsDatabaseSchema;
       if (parsed && Array.isArray(parsed.students) && Array.isArray(parsed.users)) {
+        const remoteVer = typeof parsed.stateVersion === 'number' ? parsed.stateVersion : 1;
+        const localVer = typeof localDb.stateVersion === 'number' ? localDb.stateVersion : 0;
+        const replacingLocalDemoWithReal =
+          Boolean(localDb.systemSettings?.demoMode) && !Boolean(parsed.systemSettings?.demoMode);
+
+        // Never overwrite a newer local mutation with a stale remote snapshot
+        if (
+          !replacingLocalDemoWithReal &&
+          !shouldAcceptRemoteSnapshot({
+            hasHydratedBefore: this.hydratedFromRemote,
+            localStateVersion: localVer,
+            remoteStateVersion: remoteVer,
+            localWebsiteUpdatedAt: localDb.websiteSettings?.updatedAt,
+            remoteWebsiteUpdatedAt: parsed.websiteSettings?.updatedAt,
+          })
+        ) {
+          this.lastRemoteLoadAt = Date.now();
+          return;
+        }
+
+        // Preserve newer local websiteSettings if remote snapshot lags behind a recent CMS save
+        const localSiteUpdatedAt = localDb.websiteSettings?.updatedAt || '';
+        const remoteSiteUpdatedAt = parsed.websiteSettings?.updatedAt || '';
+        if (localSiteUpdatedAt && (!remoteSiteUpdatedAt || localSiteUpdatedAt > remoteSiteUpdatedAt)) {
+          parsed.websiteSettings = localDb.websiteSettings;
+        }
+
         parsed.systemSettings = {
           ...localDb.systemSettings,
           ...parsed.systemSettings,
@@ -2313,9 +2344,7 @@ class MmsRepository {
           ...(res.data.spreadsheetUrl ? { connectedSpreadsheetUrl: res.data.spreadsheetUrl } : {}),
           ...(res.data.ownerEmail ? { connectedGoogleEmail: res.data.ownerEmail } : {}),
         };
-        if (typeof parsed.stateVersion !== 'number') {
-          parsed.stateVersion = 1;
-        }
+        parsed.stateVersion = Math.max(remoteVer, localVer);
         this.db = normalizeDatabaseSchema(parsed);
         this.persistSync();
       }
@@ -2400,6 +2429,7 @@ class MmsRepository {
       { chunks },
       actorName
     );
+    this.hydratedFromRemote = true;
     this.lastRemoteLoadAt = Date.now();
     return res.data;
   }
@@ -2691,11 +2721,9 @@ class MmsRepository {
       this.persistSync();
 
       const remoteUrl = this.getConfiguredRemoteUrl(db);
-      const remoteEnabled =
-        Boolean(remoteUrl && validateAppsScriptWebAppUrl(remoteUrl).valid) &&
-        (isServerlessRuntime() || db.systemSettings.googleSheetsConnected);
+      const remoteEnabled = Boolean(remoteUrl && validateAppsScriptWebAppUrl(remoteUrl).valid);
 
-      if (remoteEnabled) {
+      if (remoteEnabled && remoteUrl) {
         try {
           await this.pushRemoteState(remoteUrl, 'MMS Auto-Sync');
         } catch (err) {

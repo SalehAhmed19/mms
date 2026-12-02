@@ -5277,7 +5277,8 @@ export const mmsService = {
     requestId: string
   ): Promise<WebsiteSettings> {
     return mmsRepository.withWriteLock((db) => {
-      const prev = normalizeWebsiteSettings(db.websiteSettings);
+      const includeDefaultOffers = Boolean(db.systemSettings.demoMode);
+      const prev = normalizeWebsiteSettings(db.websiteSettings, { includeDefaultOffers });
       const nextOffers: AdmissionOffer[] = Array.isArray(input.offers)
         ? input.offers.map((o, idx) => ({
             offerId: (o.offerId || '').trim() || `OFR-${String(idx + 1).padStart(3, '0')}-${Date.now().toString().slice(-3)}`,
@@ -5293,26 +5294,29 @@ export const mmsService = {
           }))
         : prev.offers;
 
-      const updated = normalizeWebsiteSettings({
-        ...prev,
-        ...(input.taglineEn !== undefined ? { taglineEn: input.taglineEn } : {}),
-        ...(input.taglineBn !== undefined ? { taglineBn: input.taglineBn } : {}),
-        ...(input.aboutEn !== undefined ? { aboutEn: input.aboutEn } : {}),
-        ...(input.aboutBn !== undefined ? { aboutBn: input.aboutBn } : {}),
-        ...(input.helplinePhone !== undefined ? { helplinePhone: input.helplinePhone } : {}),
-        ...(input.secondaryPhone !== undefined ? { secondaryPhone: input.secondaryPhone } : {}),
-        ...(input.whatsappNumber !== undefined ? { whatsappNumber: input.whatsappNumber } : {}),
-        ...(input.email !== undefined ? { email: input.email } : {}),
-        ...(input.addressEn !== undefined ? { addressEn: input.addressEn } : {}),
-        ...(input.addressBn !== undefined ? { addressBn: input.addressBn } : {}),
-        ...(input.officeHoursEn !== undefined ? { officeHoursEn: input.officeHoursEn } : {}),
-        ...(input.officeHoursBn !== undefined ? { officeHoursBn: input.officeHoursBn } : {}),
-        ...(input.noticeBannerEnabled !== undefined ? { noticeBannerEnabled: input.noticeBannerEnabled } : {}),
-        ...(input.noticeBannerEn !== undefined ? { noticeBannerEn: input.noticeBannerEn } : {}),
-        ...(input.noticeBannerBn !== undefined ? { noticeBannerBn: input.noticeBannerBn } : {}),
-        offers: nextOffers,
-        updatedAt: new Date().toISOString(),
-      });
+      const updated = normalizeWebsiteSettings(
+        {
+          ...prev,
+          ...(input.taglineEn !== undefined ? { taglineEn: input.taglineEn } : {}),
+          ...(input.taglineBn !== undefined ? { taglineBn: input.taglineBn } : {}),
+          ...(input.aboutEn !== undefined ? { aboutEn: input.aboutEn } : {}),
+          ...(input.aboutBn !== undefined ? { aboutBn: input.aboutBn } : {}),
+          ...(input.helplinePhone !== undefined ? { helplinePhone: input.helplinePhone } : {}),
+          ...(input.secondaryPhone !== undefined ? { secondaryPhone: input.secondaryPhone } : {}),
+          ...(input.whatsappNumber !== undefined ? { whatsappNumber: input.whatsappNumber } : {}),
+          ...(input.email !== undefined ? { email: input.email } : {}),
+          ...(input.addressEn !== undefined ? { addressEn: input.addressEn } : {}),
+          ...(input.addressBn !== undefined ? { addressBn: input.addressBn } : {}),
+          ...(input.officeHoursEn !== undefined ? { officeHoursEn: input.officeHoursEn } : {}),
+          ...(input.officeHoursBn !== undefined ? { officeHoursBn: input.officeHoursBn } : {}),
+          ...(input.noticeBannerEnabled !== undefined ? { noticeBannerEnabled: input.noticeBannerEnabled } : {}),
+          ...(input.noticeBannerEn !== undefined ? { noticeBannerEn: input.noticeBannerEn } : {}),
+          ...(input.noticeBannerBn !== undefined ? { noticeBannerBn: input.noticeBannerBn } : {}),
+          offers: nextOffers,
+          updatedAt: new Date().toISOString(),
+        },
+        { includeDefaultOffers }
+      );
 
       db.websiteSettings = updated;
       addAudit(db, actor, 'WEBSITE_SETTINGS_UPDATED', 'WebsiteSettings', 'PUBLIC_SITE', requestId, prev, updated);

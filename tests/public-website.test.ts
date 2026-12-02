@@ -5,6 +5,8 @@ import {
   buildSafeTelHref,
   buildSafeWhatsappHref,
   DEFAULT_WEBSITE_SETTINGS,
+  normalizeWebsiteSettings,
+  shouldAcceptRemoteSnapshot,
   validateAdmissionInquiryInput,
 } from '../src/lib/publicWebsite';
 import type { Batch, Course, Subject } from '../src/types/mms';
@@ -247,4 +249,78 @@ test('live production mode omits fake demo offers and preserves legacy active ba
   assert.equal(payload.batches[0].batchId, 'BAT-LEGACY');
   assert.equal(payload.batches[0].name, 'Class 8 Batch 1');
 });
+
+test('DEFAULT_WEBSITE_SETTINGS uses official Mentorium contact info and upgrades legacy placeholders while preserving custom updates', () => {
+  assert.equal(DEFAULT_WEBSITE_SETTINGS.helplinePhone, '01410-419239');
+  assert.equal(DEFAULT_WEBSITE_SETTINGS.whatsappNumber, '01410-419239');
+  assert.equal(DEFAULT_WEBSITE_SETTINGS.email, 'hello.mentorium@gmail.com');
+
+  const migrated = normalizeWebsiteSettings({
+    helplinePhone: '01700-000000',
+    whatsappNumber: '01700-000000',
+    email: 'admissions@mentorium.edu.bd',
+  });
+  assert.equal(migrated.helplinePhone, '01410-419239');
+  assert.equal(migrated.whatsappNumber, '01410-419239');
+  assert.equal(migrated.email, 'hello.mentorium@gmail.com');
+
+  const custom = normalizeWebsiteSettings({
+    helplinePhone: '01811-998877',
+    whatsappNumber: '01811-998877',
+    email: 'office@mentorium.org',
+  });
+  assert.equal(custom.helplinePhone, '01811-998877');
+  const blankEmail = normalizeWebsiteSettings({
+    helplinePhone: '01410-419239',
+    email: '',
+  });
+  assert.equal(blankEmail.email, 'hello.mentorium@gmail.com');
+});
+
+test('shouldAcceptRemoteSnapshot prevents stale remote snapshots from reverting newer local phone/email saves', () => {
+  // Initial cold boot with untouched local state accepts remote snapshot
+  assert.equal(
+    shouldAcceptRemoteSnapshot({
+      hasHydratedBefore: false,
+      localStateVersion: 0,
+      remoteStateVersion: 5,
+    }),
+    true
+  );
+
+  // Older remote stateVersion must NEVER overwrite newer local writes
+  assert.equal(
+    shouldAcceptRemoteSnapshot({
+      hasHydratedBefore: true,
+      localStateVersion: 8,
+      remoteStateVersion: 7,
+    }),
+    false
+  );
+
+  // On version tie, newer local websiteSettings.updatedAt must be preserved
+  assert.equal(
+    shouldAcceptRemoteSnapshot({
+      hasHydratedBefore: true,
+      localStateVersion: 8,
+      remoteStateVersion: 8,
+      localWebsiteUpdatedAt: '2026-12-02T10:05:00.000Z',
+      remoteWebsiteUpdatedAt: '2026-12-02T09:00:00.000Z',
+    }),
+    false
+  );
+
+  // Newer remote version is accepted cleanly
+  assert.equal(
+    shouldAcceptRemoteSnapshot({
+      hasHydratedBefore: true,
+      localStateVersion: 8,
+      remoteStateVersion: 9,
+      localWebsiteUpdatedAt: '2026-12-02T10:05:00.000Z',
+      remoteWebsiteUpdatedAt: '2026-12-02T10:10:00.000Z',
+    }),
+    true
+  );
+});
+
 

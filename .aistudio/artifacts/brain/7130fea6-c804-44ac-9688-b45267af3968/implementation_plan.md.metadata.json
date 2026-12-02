@@ -1,0 +1,6 @@
+{
+  "summary": "Revised implementation plan placing Mentorium's public institutional website on the root route (/) and moving the full MMS Admin & Student Portal workspace under /mms-administration, synced live with MMS courses, public batches, admission offers, and admission inquiries with zero fee exposure.",
+  "updatedAt": "2026-12-01T23:59:15.410250906Z",
+  "requestFeedback": true,
+  "userFacing": true
+}

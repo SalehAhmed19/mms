@@ -65,7 +65,7 @@ export const DEFAULT_WEBSITE_SETTINGS: WebsiteSettings = {
   helplinePhone: '01410-419239',
   secondaryPhone: '',
   whatsappNumber: '01410-419239',
-  email: 'admissions@mentorium.edu.bd',
+  email: 'hello.mentorium@gmail.com',
   addressEn: 'Mentorium Academic Campus, Dhaka, Bangladesh',
   addressBn: 'মেন্টোরিয়াম একাডেমিক ক্যাম্পাস, ঢাকা, বাংলাদেশ',
   officeHoursEn: 'Saturday – Thursday · 09:00 AM – 08:00 PM',
@@ -107,15 +107,24 @@ export function normalizeWebsiteSettings(
         ? raw.aboutBn.trim()
         : DEFAULT_WEBSITE_SETTINGS.aboutBn,
     helplinePhone:
-      typeof raw.helplinePhone === 'string' && raw.helplinePhone.trim()
+      typeof raw.helplinePhone === 'string' &&
+      raw.helplinePhone.trim() &&
+      raw.helplinePhone.trim() !== '01700-000000'
         ? raw.helplinePhone.trim()
         : DEFAULT_WEBSITE_SETTINGS.helplinePhone,
     secondaryPhone: typeof raw.secondaryPhone === 'string' ? raw.secondaryPhone.trim() : '',
     whatsappNumber:
-      typeof raw.whatsappNumber === 'string' && raw.whatsappNumber.trim()
+      typeof raw.whatsappNumber === 'string' &&
+      raw.whatsappNumber.trim() &&
+      raw.whatsappNumber.trim() !== '01700-000000'
         ? raw.whatsappNumber.trim()
         : DEFAULT_WEBSITE_SETTINGS.whatsappNumber,
-    email: typeof raw.email === 'string' ? raw.email.trim() : DEFAULT_WEBSITE_SETTINGS.email,
+    email:
+      typeof raw.email === 'string' &&
+      raw.email.trim() &&
+      raw.email.trim() !== 'admissions@mentorium.edu.bd'
+        ? raw.email.trim()
+        : DEFAULT_WEBSITE_SETTINGS.email,
     addressEn:
       typeof raw.addressEn === 'string' && raw.addressEn.trim()
         ? raw.addressEn.trim()
@@ -369,3 +378,41 @@ export function validateAdmissionInquiryInput(raw: {
     },
   };
 }
+
+/**
+ * Prevents stale remote Google Sheet snapshots from reverting newer local writes
+ * (e.g. phone/email CMS updates that just saved locally while remote Apps Script was still settling).
+ */
+export function shouldAcceptRemoteSnapshot(input: {
+  hasHydratedBefore: boolean;
+  localStateVersion?: number;
+  remoteStateVersion?: number;
+  localWebsiteUpdatedAt?: string;
+  remoteWebsiteUpdatedAt?: string;
+}): boolean {
+  const localVer = typeof input.localStateVersion === 'number' ? input.localStateVersion : 0;
+  const remoteVer = typeof input.remoteStateVersion === 'number' ? input.remoteStateVersion : 0;
+
+  // On initial cold hydration (before any local writes in this process), accept remote if local is untouched (ver 0)
+  if (!input.hasHydratedBefore && localVer === 0) {
+    return true;
+  }
+
+  // Never downgrade to an older stateVersion once local mutations exist
+  if (localVer > 0 && remoteVer < localVer) {
+    return false;
+  }
+
+  // If versions tie, protect a newer websiteSettings edit from being overwritten by an older copy
+  if (
+    localVer > 0 &&
+    remoteVer === localVer &&
+    input.localWebsiteUpdatedAt &&
+    (!input.remoteWebsiteUpdatedAt || input.localWebsiteUpdatedAt > input.remoteWebsiteUpdatedAt)
+  ) {
+    return false;
+  }
+
+  return true;
+}
+

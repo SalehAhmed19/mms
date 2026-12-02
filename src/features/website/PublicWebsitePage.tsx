@@ -1,266 +1,240 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
+import { AnimatePresence, motion, useScroll, useSpring } from 'motion/react';
 import {
   ArrowRight,
+  ArrowUpRight,
   BookOpen,
   Calendar,
-  CheckCircle2,
+  Check,
   Clock,
+  GraduationCap,
   Mail,
   MapPin,
   Menu,
   MessageCircle,
   Phone,
-  Search,
+  ShieldCheck,
   Sparkles,
+  Users,
   X,
 } from 'lucide-react';
 import type { PublicWebsitePayload } from '../../types/mms';
 import { apiRequest } from '../../services/api/apiClient';
 import {
+  DEFAULT_WEBSITE_SETTINGS,
   buildSafeTelHref,
   buildSafeWhatsappHref,
-  DEFAULT_WEBSITE_SETTINGS,
 } from '../../lib/publicWebsite';
-import heroStudyImg from '../../assets/images/mentorium_hero_study_1796169834061.jpg';
+import { AcademicHero3D } from './AcademicHero3D';
+import { CourseCardDiorama } from './CourseCardDiorama';
+import { TiltCard3D } from './TiltCard3D';
+import { classifyCourseDioramaTheme } from '../../lib/courseThemes';
 import campusMentorshipImg from '../../assets/images/mentorium_campus_mentorship_1796169835851.jpg';
+import heroStudyImg from '../../assets/images/mentorium_hero_study_1796169834061.jpg';
 
-type SiteLang = 'bn' | 'en';
+type Lang = 'bn' | 'en';
+
+const CARD_PALETTES = [
+  {
+    bar: 'from-[#FF5A36] to-[#FF8A5B]',
+    glow: 'rgba(255, 90, 54, 0.14)',
+    accentText: 'text-[#E14322]',
+    softBg: 'bg-[#FFF5F2]',
+    iconBg: 'bg-[#FF5A36]/12 text-[#E14322]',
+  },
+  {
+    bar: 'from-[#6366F1] to-[#8B5CF6]',
+    glow: 'rgba(99, 102, 241, 0.14)',
+    accentText: 'text-[#4F46E5]',
+    softBg: 'bg-[#F5F3FF]',
+    iconBg: 'bg-[#6366F1]/12 text-[#4F46E5]',
+  },
+  {
+    bar: 'from-[#059669] to-[#10B981]',
+    glow: 'rgba(16, 185, 129, 0.14)',
+    accentText: 'text-[#047857]',
+    softBg: 'bg-[#ECFDF5]',
+    iconBg: 'bg-[#10B981]/12 text-[#047857]',
+  },
+  {
+    bar: 'from-[#F59E0B] to-[#F97316]',
+    glow: 'rgba(245, 158, 11, 0.15)',
+    accentText: 'text-[#B45309]',
+    softBg: 'bg-[#FFFBEB]',
+    iconBg: 'bg-[#F59E0B]/15 text-[#B45309]',
+  },
+];
 
 const COPY = {
   bn: {
-    nav: {
-      courses: 'কোর্সসমূহ',
-      batches: 'ব্যাচসমূহ',
-      offers: 'ভর্তি সুবিধা',
-      contact: 'যোগাযোগ',
-      callNow: 'কল করুন',
-    },
-    hero: {
-      subtitleTag: 'ইনস্টিটিউট অফ এক্সিলেন্স · ঢাকা',
-      headline: 'নিয়মিত পাঠদান, সঠিক দিকনির্দেশনা ও একাডেমিক উৎকর্ষতা',
-      callForFees: 'ফি জানতে কল করুন',
-      whatsappCta: 'হোয়াটসঅ্যাপে জানুন',
-      inquiryLink: 'ভর্তি অনুসন্ধান ফর্ম পূরণ করুন',
-      feePolicyNote: 'প্রতিটি কোর্স ও ব্যাচের হালনাগাদ ফি জানতে সরাসরি কল বা হোয়াটসঅ্যাপ করুন।',
-    },
-    highlights: [
-      {
-        num: '০১.',
-        title: 'বোর্ড সিলেবাসভিত্তিক সুশৃঙ্খল পাঠদান',
-        desc: 'কনসেপ্ট ক্লিয়ার ক্লাস, সাপ্তাহিক কুইজ ও মাসিক মডেল টেস্টের মাধ্যমে ধারাবাহিক প্রস্তুতি।',
-      },
-      {
-        num: '০২.',
-        title: 'কিউআর উপস্থিতি ও অভিভাবক স্বচ্ছতা',
-        desc: 'ডিজিটাল উপস্থিতি রেকর্ড, পরীক্ষার রিপোর্ট কার্ড এবং অভিভাবকদের সাথে নিয়মিত যোগাযোগ।',
-      },
-      {
-        num: '০৩.',
-        title: 'সীমিত আসনের ফোকাসড ব্যাচ',
-        desc: 'প্রতিটি শিক্ষার্থীর অগ্রগতি ব্যক্তিগতভাবে পর্যবেক্ষণ ও দুর্বল বিষয়ে বিশেষ সহায়তা।',
-      },
-    ],
-    offers: {
-      eyebrow: 'ভর্তি ডিসকাউন্ট ও বৃত্তি',
-      heading: 'ভর্তি সুবিধা ও বিশেষ অফারসমূহ',
-      sub: 'যোগ্যতা ও বিস্তারিত শর্তাবলি জানতে আমাদের হেল্পলাইনে কল করুন।',
-      callBtn: 'বিস্তারিত জানতে কল করুন',
-      inquireBtn: 'অনুসন্ধান করুন',
-    },
-    courses: {
-      eyebrow: 'একাডেমিক প্রোগ্রাম',
-      heading: 'চলমান কোর্সসমূহ',
-      sub: 'আমাদের সক্রিয় একাডেমিক প্রোগ্রামগুলো দেখুন। প্রতিটি কোর্সের ফি জানতে সরাসরি যোগাযোগ করুন।',
-      activeBatches: 'সক্রিয় ব্যাচ',
-      subjectsLabel: 'বিষয়সমূহ:',
-      feeLabel: 'ফি জানতে কল করুন',
-      whatsappBtn: 'হোয়াটসঅ্যাপ',
-      inquireBtn: 'ভর্তি অনুসন্ধান',
-      empty: 'এই মুহূর্তে কোনো সক্রিয় কোর্স প্রকাশিত নেই। নতুন ব্যাচের তথ্যের জন্য কল করুন।',
-    },
-    batches: {
-      eyebrow: 'ক্লাস শিডিউল',
-      heading: 'পাবলিক ব্যাচ ও ক্লাস সময়সূচি',
-      sub: 'শ্রেণি অনুযায়ী আপনার উপযুক্ত ব্যাচ বেছে নিন। আসন ও ফি জানতে কল বা হোয়াটসঅ্যাপ করুন।',
-      allClasses: 'সকল শ্রেণি',
-      searchPlaceholder: 'ব্যাচ, কোর্স বা বিষয় খুঁজুন...',
-      scheduleLabel: 'সময়সূচি',
-      startLabel: 'শুরুর তারিখ',
-      feeNotice: 'ফি জানতে কল করুন',
-      inquireBtn: 'আসন ও ফি জানুন',
-      empty: 'নির্বাচিত ফিল্টারে কোনো পাবলিক ব্যাচ পাওয়া যায়নি।',
-    },
-    about: {
-      eyebrow: 'প্রতিষ্ঠান পরিচিতি',
-      heading: 'কেন মেন্টোরিয়াম?',
-      addressTitle: 'ক্যাম্পাস ঠিকানা',
-      hoursTitle: 'অফিস সময়',
-      helplineTitle: 'হেল্পলাইন নম্বর',
-      emailTitle: 'ইমেইল',
-    },
-    contact: {
-      eyebrow: 'ভর্তি ও ফি অনুসন্ধান',
-      heading: 'ভর্তি বা ফি সংক্রান্ত যেকোনো প্রশ্নে যোগাযোগ করুন',
-      sub: 'ফর্মটি পূরণ করলে আমাদের অ্যাডমিশন টিম শীঘ্রই আপনাকে কল করে ব্যাচ ও ফি সম্পর্কে বিস্তারিত জানাবে।',
-      directCallTitle: 'সরাসরি হেল্পলাইনে কল করুন',
-      directCallSub: 'কোর্স, ব্যাচ ও মাসিক ফি সম্পর্কে তাৎক্ষণিক তথ্য পান।',
-      whatsappTitle: 'হোয়াটসঅ্যাপে মেসেজ দিন',
-      whatsappSub: 'আপনার শ্রেণি ও পছন্দের ব্যাচ লিখে সরাসরি চ্যাট শুরু করুন।',
-      formTitle: 'ভর্তি অনুসন্ধান ফর্ম',
-      nameLabel: 'শিক্ষার্থীর নাম',
-      namePlaceholder: 'যেমন: আরিফুল ইসলাম',
-      classLabel: 'শ্রেণি',
-      classPlaceholder: 'শ্রেণি নির্বাচন করুন',
-      phoneLabel: 'মোবাইল নম্বর (অভিভাবক / শিক্ষার্থী)',
-      phonePlaceholder: '017XXXXXXXX',
-      courseLabel: 'পছন্দের কোর্স / ব্যাচ (ঐচ্ছিক)',
-      coursePlaceholder: 'কোর্স বা ব্যাচ নির্বাচন করুন',
-      messageLabel: 'অতিরিক্ত তথ্য বা প্রশ্ন (ঐচ্ছিক)',
-      messagePlaceholder: 'কোন ব্যাচের সময়সূচি বা ভর্তি ডিসকাউন্ট সম্পর্কে জানতে চান...',
-      submitBtn: 'অনুসন্ধান পাঠান',
-      submittingBtn: 'পাঠানো হচ্ছে...',
-      successTitle: 'আপনার ভর্তি অনুসন্ধান সফলভাবে জমা হয়েছে',
-      successDesc: 'আমাদের অ্যাডমিশন অফিস শীঘ্রই আপনার নম্বরে যোগাযোগ করে বিস্তারিত জানাবে।',
-      refLabel: 'অনুসন্ধান নম্বর:',
-      submitAnother: 'আরেকটি অনুসন্ধান পাঠান',
-    },
-    footer: {
-      portalLink: 'স্টুডেন্ট ও অ্যাডমিন পোর্টাল',
-      rights: 'সর্বস্বত্ব সংরক্ষিত।',
-    },
-    mobileBar: {
-      call: 'কল করুন',
-      whatsapp: 'হোয়াটসঅ্যাপ',
-    },
+    brandSub: 'ইনস্টিটিউট অফ এক্সিলেন্স',
+    navCourses: 'কোর্সসমূহ',
+    navBatches: 'ব্যাচ ও সময়সূচি',
+    navOffers: 'ভর্তি সুবিধা',
+    navContact: 'যোগাযোগ',
+    callNow: 'কল করুন',
+    heroEyebrow: 'একাডেমিক কোচিং ও মেন্টরশিপ',
+    heroTitleTop: 'শেখার প্রতিটি ধাপে',
+    heroTitleAccent: 'আত্মবিশ্বাস ও শ্রেষ্ঠত্ব',
+    heroPrimaryCta: 'ফি ও ভর্তির জন্য কল করুন',
+    heroSecondaryCta: 'ভর্তি অনুসন্ধান করুন',
+    statCourses: 'সক্রিয় কোর্স',
+    statBatches: 'চলমান ব্যাচ',
+    statClasses: 'শ্রেণি কার্যক্রম',
+    feeNote: 'কোর্স ফি ও আসন সংখ্যা জানতে সরাসরি কল বা হোয়াটসঅ্যাপ করুন',
+    studioKicker: 'কেন মেন্টোরিয়াম',
+    studioHeading: 'আধুনিক পাঠদান, নিবিড় তত্ত্বাবধান আর আনন্দময় একাডেমিক পরিবেশ',
+    studioPhotoCaption: 'ছোট ব্যাচে সরাসরি মেন্টরশিপ ও ব্যক্তিগত গাইডলাইন',
+    bento1Title: 'সাপ্তাহিক মূল্যায়ন ও প্রগ্রেস ট্র্যাকিং',
+    bento1Desc: 'প্রতি সপ্তাহের পরীক্ষা ও বিশ্লেষণধর্মী ফিডব্যাকে শিক্ষার্থীর দুর্বলতা দ্রুত কাটিয়ে ওঠা হয়।',
+    bento2Title: 'কিউআর উপস্থিতি ও অভিভাবক আপডেট',
+    bento2Desc: 'ডিজিটাল উপস্থিতি ও নিয়মিত একাডেমিক রিপোর্ট অভিভাবকদের পূর্ণ নিশ্চিন্ততা দেয়।',
+    bento3Title: 'বোর্ড-কেন্দ্রিক স্টাডি প্ল্যান',
+    bento3Desc: '৬ষ্ঠ–১২শ, এসএসসি ও এইচএসসি সিলেবাসের প্রতিটি অধ্যায় কনসেপ্ট-প্রথম পদ্ধতিতে পড়ানো হয়।',
+    coursesKicker: 'একাডেমিক প্রোগ্রাম',
+    coursesTitle: 'চলমান কোর্সসমূহ',
+    coursesSub: 'আমাদের সকল সক্রিয় কোর্স সরাসরি একাডেমিক সিস্টেম থেকে হালনাগাদ হয়।',
+    coursesEmpty: 'বর্তমানে নতুন সেশনের কোর্স হালনাগাদ করা হচ্ছে — বিস্তারিত জানতে সরাসরি কল করুন।',
+    activeBatchesUnit: 'টি সক্রিয় ব্যাচ',
+    callForFees: 'ফি জানতে কল করুন',
+    inquireBtn: 'অনুসন্ধান',
+    offersKicker: 'বিশেষ ভর্তি সুবিধা',
+    offersTitle: 'ডিসকাউন্ট ও মেধাবৃত্তি',
+    offersSub: 'ভর্তি ছাড় ও বৃত্তির শর্তাবলী জানতে অফিসে যোগাযোগ করুন।',
+    callForOffer: 'সুবিধা জানতে কল করুন',
+    batchesKicker: 'লাইভ ব্যাচ শিডিউল',
+    batchesTitle: 'ব্যাচ ও ক্লাস সময়সূচি',
+    batchesSub: 'শ্রেণি অনুযায়ী চলমান ব্যাচ ও ক্লাসের সময় দেখে নিন।',
+    allClasses: 'সব শ্রেণি',
+    batchesEmpty: 'এই শ্রেণির জন্য বর্তমানে কোনো পাবলিক ব্যাচ তালিকাভুক্ত নেই — নতুন ব্যাচের জন্য কল করুন।',
+    scheduleLabel: 'সময়সূচি',
+    startLabel: 'শুরু',
+    whatsappFee: 'হোয়াটসঅ্যাপ',
+    contactKicker: 'সরাসরি যোগাযোগ ও ভর্তি অনুসন্ধান',
+    contactTitle: 'আসন নিশ্চিত করতে আজই কথা বলুন',
+    contactSub: 'ফর্মটি পূরণ করলে আমাদের একাডেমিক কাউন্সিলর দ্রুত আপনার সাথে যোগাযোগ করবেন।',
+    helplineLabel: 'ভর্তি হেল্পলাইন',
+    whatsappLabel: 'হোয়াটসঅ্যাপ সাপোর্ট',
+    emailLabel: 'ইমেইল',
+    addressLabel: 'ক্যাম্পাস ঠিকানা',
+    hoursLabel: 'অফিস সময়',
+    formTitle: 'ভর্তি অনুসন্ধান ফর্ম',
+    formDesc: 'ফি, ব্যাচ সময়সূচি বা ভর্তির নিয়ম জানতে নিচের তথ্য দিন।',
+    studentName: 'শিক্ষার্থীর নাম',
+    studentNamePh: 'যেমন: তানভীর আহমেদ',
+    studentClass: 'শ্রেণি',
+    studentClassPh: 'যেমন: Class 10 / HSC 1st Year',
+    phone: 'মোবাইল নম্বর',
+    phonePh: '01XXXXXXXXX',
+    courseInterest: 'পছন্দের কোর্স (ঐচ্ছিক)',
+    batchInterest: 'পছন্দের ব্যাচ (ঐচ্ছিক)',
+    selectOptional: 'নির্বাচন করুন (ঐচ্ছিক)',
+    message: 'আপনার প্রশ্ন বা বার্তা (ঐচ্ছিক)',
+    messagePh: 'ফি, সময়সূচি বা ভর্তি সংক্রান্ত যেকোনো প্রশ্ন লিখুন...',
+    submitInquiry: 'অনুসন্ধান পাঠান',
+    submitting: 'পাঠানো হচ্ছে...',
+    successTitle: 'আপনার অনুসন্ধান গৃহীত হয়েছে!',
+    successSub: 'আমাদের একাডেমিক টিম শীঘ্রই কল করে বিস্তারিত জানাবে।',
+    refCode: 'রেফারেন্স আইডি',
+    sendAnother: 'আরেকটি অনুসন্ধান পাঠান',
+    footerRights: 'সর্বস্বত্ব সংরক্ষিত',
+    adminPortalLink: 'অ্যাডমিন / পোর্টাল',
+    noticeDismiss: 'বন্ধ করুন',
+    waPrefillCourse: (name: string) =>
+      `আসসালামু আলাইকুম, আমি মেন্টোরিয়ামের "${name}" কোর্সের ফি ও ব্যাচ সম্পর্কে জানতে চাই।`,
+    waPrefillBatch: (name: string) =>
+      `আসসালামু আলাইকুম, আমি মেন্টোরিয়ামের "${name}" ব্যাচের ফি ও ভর্তি সম্পর্কে জানতে চাই।`,
+    waPrefillGeneral: 'আসসালামু আলাইকুম, আমি মেন্টোরিয়ামে ভর্তি ও কোর্স ফি সম্পর্কে জানতে চাই।',
   },
   en: {
-    nav: {
-      courses: 'Courses',
-      batches: 'Batches',
-      offers: 'Offers',
-      contact: 'Contact',
-      callNow: 'Call Now',
-    },
-    hero: {
-      subtitleTag: 'Institute of Excellence · Dhaka',
-      headline: 'Structured Academic Mentorship Built for Excellence',
-      callForFees: 'Call for Fees',
-      whatsappCta: 'Chat on WhatsApp',
-      inquiryLink: 'Submit an admission inquiry',
-      feePolicyNote: 'Call or message us on WhatsApp for updated course & batch fee details.',
-    },
-    highlights: [
-      {
-        num: '01.',
-        title: 'Board-Aligned Conceptual Teaching',
-        desc: 'Disciplined syllabus coverage reinforced by weekly quizzes and monthly model tests.',
-      },
-      {
-        num: '02.',
-        title: 'QR Attendance & Guardian Clarity',
-        desc: 'Digital campus attendance tracking, performance reports, and direct parent updates.',
-      },
-      {
-        num: '03.',
-        title: 'Focused Small-Cohort Batches',
-        desc: 'Individual progress monitoring and targeted academic support for every student.',
-      },
-    ],
-    offers: {
-      eyebrow: 'Scholarships & Concessions',
-      heading: 'Admission Offers & Discounts',
-      sub: 'Call our admissions office to verify eligibility and current concession terms.',
-      callBtn: 'Call for Details',
-      inquireBtn: 'Inquire',
-    },
-    courses: {
-      eyebrow: 'Academic Programs',
-      heading: 'Active Courses',
-      sub: 'Explore our live academic tracks. Contact our admissions helpline for fee details.',
-      activeBatches: 'Active Batches',
-      subjectsLabel: 'Subjects:',
-      feeLabel: 'Call for Fees',
-      whatsappBtn: 'WhatsApp',
-      inquireBtn: 'Inquire',
-      empty: 'No active courses are currently listed. Call our helpline for upcoming intake details.',
-    },
-    batches: {
-      eyebrow: 'Class Schedules',
-      heading: 'Public Batches & Timings',
-      sub: 'Filter open cohorts by class. Call or WhatsApp us for seat availability and tuition fees.',
-      allClasses: 'All Classes',
-      searchPlaceholder: 'Search batch, course, or subject...',
-      scheduleLabel: 'Schedule',
-      startLabel: 'Starts',
-      feeNotice: 'Call for Fees',
-      inquireBtn: 'Ask About Batch',
-      empty: 'No public batches match the current filter.',
-    },
-    about: {
-      eyebrow: 'About Mentorium',
-      heading: 'Why Families Trust Mentorium',
-      addressTitle: 'Campus Address',
-      hoursTitle: 'Office Hours',
-      helplineTitle: 'Admissions Helpline',
-      emailTitle: 'Email',
-    },
-    contact: {
-      eyebrow: 'Admissions & Fee Desk',
-      heading: 'Get in Touch for Admission & Fee Details',
-      sub: 'Submit the form below and our academic office will call you back with batch timings, fee structure, and concession details.',
-      directCallTitle: 'Call Admissions Directly',
-      directCallSub: 'Speak with our coordinator for immediate fee and seat information.',
-      whatsappTitle: 'Message on WhatsApp',
-      whatsappSub: 'Share your class and preferred subject for a quick reply.',
-      formTitle: 'Admission Inquiry Form',
-      nameLabel: 'Student Name',
-      namePlaceholder: 'e.g. Ariful Islam',
-      classLabel: 'Class',
-      classPlaceholder: 'Select class',
-      phoneLabel: 'Mobile Number (Guardian / Student)',
-      phonePlaceholder: '017XXXXXXXX',
-      courseLabel: 'Preferred Course / Batch (Optional)',
-      coursePlaceholder: 'Choose a course or batch',
-      messageLabel: 'Additional Questions (Optional)',
-      messagePlaceholder: 'Ask about batch schedule, scholarship eligibility, or campus visit...',
-      submitBtn: 'Submit Inquiry',
-      submittingBtn: 'Submitting...',
-      successTitle: 'Admission Inquiry Received',
-      successDesc: 'Our admissions team will reach out to your phone number shortly with full fee and batch details.',
-      refLabel: 'Reference ID:',
-      submitAnother: 'Submit another inquiry',
-    },
-    footer: {
-      portalLink: 'Student & Admin Portal',
-      rights: 'All rights reserved.',
-    },
-    mobileBar: {
-      call: 'Call Now',
-      whatsapp: 'WhatsApp',
-    },
+    brandSub: 'Institute of Excellence',
+    navCourses: 'Courses',
+    navBatches: 'Batches',
+    navOffers: 'Offers',
+    navContact: 'Contact',
+    callNow: 'Call Now',
+    heroEyebrow: 'Academic Coaching & Mentorship',
+    heroTitleTop: 'Where Every Learner Builds',
+    heroTitleAccent: 'Clarity & Excellence',
+    heroPrimaryCta: 'Call for Fees & Admission',
+    heroSecondaryCta: 'Admission Inquiry',
+    statCourses: 'Active Courses',
+    statBatches: 'Live Batches',
+    statClasses: 'Class Levels',
+    feeNote: 'Call or WhatsApp our academic desk directly for fee structures & seat availability',
+    studioKicker: 'Why Mentorium',
+    studioHeading: 'Modern teaching, focused batches, and structured personal mentorship',
+    studioPhotoCaption: 'Small-group mentorship with guided conceptual problem solving',
+    bento1Title: 'Weekly Evaluation & Feedback',
+    bento1Desc: 'Regular chapter assessments and individual reviews turn weak areas into core strengths.',
+    bento2Title: 'QR Attendance & Guardian Sync',
+    bento2Desc: 'Verified classroom attendance and clear progress updates keep families informed.',
+    bento3Title: 'Board-Focused Study Plans',
+    bento3Desc: 'Concept-first academic coaching tailored for Class 6–12, SSC, and HSC milestones.',
+    coursesKicker: 'Academic Programs',
+    coursesTitle: 'Active Courses',
+    coursesSub: 'Every program below syncs live from our academic management system.',
+    coursesEmpty: 'Courses for the upcoming session are being finalized — call our helpline for details.',
+    activeBatchesUnit: 'active batches',
+    callForFees: 'Call for Fees',
+    inquireBtn: 'Inquire',
+    offersKicker: 'Admission Benefits',
+    offersTitle: 'Discounts & Scholarships',
+    offersSub: 'Reach out to our admissions desk to check eligibility and seat availability.',
+    callForOffer: 'Call for Details',
+    batchesKicker: 'Live Class Schedule',
+    batchesTitle: 'Public Batches & Timings',
+    batchesSub: 'Filter active classroom batches by class level and call directly for fee info.',
+    allClasses: 'All Classes',
+    batchesEmpty: 'No public batches are listed for this class yet — call us for upcoming schedules.',
+    scheduleLabel: 'Schedule',
+    startLabel: 'Starts',
+    whatsappFee: 'WhatsApp',
+    contactKicker: 'Admissions & Campus Desk',
+    contactTitle: 'Talk to Us to Reserve Your Seat',
+    contactSub: 'Submit an inquiry below and our admissions counselor will call you with batch & fee details.',
+    helplineLabel: 'Admission Helpline',
+    whatsappLabel: 'WhatsApp Support',
+    emailLabel: 'Email',
+    addressLabel: 'Campus Address',
+    hoursLabel: 'Office Hours',
+    formTitle: 'Admission Inquiry Form',
+    formDesc: 'Share your details and we will reach out with batch timings and fee information.',
+    studentName: 'Student Name',
+    studentNamePh: 'e.g., Tanvir Ahmed',
+    studentClass: 'Class / Level',
+    studentClassPh: 'e.g., Class 10 / HSC 1st Year',
+    phone: 'Mobile Number',
+    phonePh: '01XXXXXXXXX',
+    courseInterest: 'Preferred Course (Optional)',
+    batchInterest: 'Preferred Batch (Optional)',
+    selectOptional: 'Select (Optional)',
+    message: 'Questions or Notes (Optional)',
+    messagePh: 'Ask about batch seats, timings, or fee details...',
+    submitInquiry: 'Send Inquiry',
+    submitting: 'Sending...',
+    successTitle: 'Inquiry Submitted!',
+    successSub: 'Our academic team will call you shortly with batch & fee details.',
+    refCode: 'Reference ID',
+    sendAnother: 'Submit Another Inquiry',
+    footerRights: 'All rights reserved',
+    adminPortalLink: 'Admin / Portal',
+    noticeDismiss: 'Dismiss',
+    waPrefillCourse: (name: string) =>
+      `Hello Mentorium, I would like to know the fee and batch details for "${name}".`,
+    waPrefillBatch: (name: string) =>
+      `Hello Mentorium, I would like to know the fee and admission details for batch "${name}".`,
+    waPrefillGeneral: 'Hello Mentorium, I would like to know about admission, batches, and fees.',
   },
 } as const;
 
-const CLASS_OPTIONS = [
-  'Class 6',
-  'Class 7',
-  'Class 8',
-  'Class 9',
-  'Class 10',
-  'SSC Candidate',
-  'Class 11',
-  'Class 12',
-  'HSC Candidate',
-];
-
 export function PublicWebsitePage() {
-  const [lang, setLang] = useState<SiteLang>('bn');
-  const [noticeDismissed, setNoticeDismissed] = useState(false);
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [lang, setLang] = useState<Lang>('bn');
   const [selectedClass, setSelectedClass] = useState<string>('ALL');
-  const [batchSearch, setBatchSearch] = useState('');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [noticeDismissed, setNoticeDismissed] = useState(false);
 
   // Inquiry form state
   const [studentName, setStudentName] = useState('');
@@ -271,80 +245,62 @@ export function PublicWebsitePage() {
   const [message, setMessage] = useState('');
   const [companyTrap, setCompanyTrap] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
-  const [submittedRef, setSubmittedRef] = useState<{ inquiryId: string; studentName: string } | null>(null);
+  const [submittedRef, setSubmittedRef] = useState<string | null>(null);
 
-  const t = COPY[lang];
+  const contactRef = useRef<HTMLElement | null>(null);
 
-  useEffect(() => {
-    const prevTitle = document.title;
-    document.title =
-      lang === 'bn'
-        ? 'মেন্টোরিয়াম: ইনস্টিটিউট অফ এক্সিলেন্স'
-        : 'Mentorium: Institute of Excellence';
-    return () => {
-      document.title = prevTitle;
-    };
-  }, [lang]);
+  const { scrollYProgress } = useScroll();
+  const progressScaleX = useSpring(scrollYProgress, {
+    stiffness: 180,
+    damping: 30,
+    restDelta: 0.001,
+  });
 
-  const { data: res, isLoading, isError, refetch } = useQuery({
+  const { data: apiRes, isLoading } = useQuery({
     queryKey: ['public-website'],
     queryFn: () => apiRequest<PublicWebsitePayload>('/public/website'),
     staleTime: 0,
+    refetchOnMount: 'always',
     refetchOnWindowFocus: true,
   });
 
-  const payload = res?.data;
-  const website = payload?.website ?? { ...DEFAULT_WEBSITE_SETTINGS, offers: [] };
+  const payload = apiRes?.data;
+  const website = payload?.website ?? DEFAULT_WEBSITE_SETTINGS;
   const courses = payload?.courses ?? [];
   const batches = payload?.batches ?? [];
   const availableClasses = payload?.availableClasses ?? [];
-  const offers = payload?.website?.offers ?? [];
+  const offers = website.offers ?? [];
+  const contactReady = !isLoading && Boolean(payload);
 
-  const helplinePhone = website.helplinePhone || DEFAULT_WEBSITE_SETTINGS.helplinePhone;
+  const t = COPY[lang];
+
+  const helplinePhone = website.helplinePhone;
   const whatsappNumber = website.whatsappNumber || helplinePhone;
   const telHref = buildSafeTelHref(helplinePhone);
-  const genericWaMessage =
-    lang === 'bn'
-      ? 'আসসালামু আলাইকুম, আমি মেন্টোরিয়ামের কোর্স ও ফি সম্পর্কে জানতে চাই।'
-      : 'Hello Mentorium, I would like to inquire about courses, batch timings, and tuition fees.';
-  const genericWaHref = buildSafeWhatsappHref(whatsappNumber, genericWaMessage);
+  const generalWaHref = buildSafeWhatsappHref(whatsappNumber, t.waPrefillGeneral);
 
   const filteredBatches = useMemo(() => {
-    const q = batchSearch.trim().toLowerCase();
-    return batches.filter((b) => {
-      if (selectedClass !== 'ALL' && b.className !== selectedClass) return false;
-      if (q) {
-        const hay = [b.name, b.className, b.courseName, b.category, b.schedule, ...b.subjectNames]
-          .join(' ')
-          .toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [batches, selectedClass, batchSearch]);
+    if (selectedClass === 'ALL') return batches;
+    return batches.filter((b) => b.className === selectedClass);
+  }, [batches, selectedClass]);
 
   const inquiryMutation = useMutation({
-    mutationFn: () =>
-      apiRequest<{ inquiryId: string; studentName: string; createdAt: string }>('/public/inquiries', {
+    mutationFn: (body: {
+      studentName: string;
+      studentClass: string;
+      phone: string;
+      courseInterest?: string;
+      batchInterest?: string;
+      message?: string;
+      companyTrap?: string;
+    }) =>
+      apiRequest<{ inquiryId: string; status: string; createdAt: string }>('/public/inquiries', {
         method: 'POST',
-        body: {
-          studentName: studentName.trim(),
-          studentClass: studentClass.trim(),
-          phone: phone.trim(),
-          courseInterest: courseInterest.trim() || undefined,
-          batchInterest: batchInterest.trim() || undefined,
-          message: message.trim() || undefined,
-          companyTrap,
-        },
+        body,
       }),
-    onSuccess: (response) => {
-      if (response.data) {
-        setSubmittedRef({
-          inquiryId: response.data.inquiryId,
-          studentName: response.data.studentName,
-        });
-      }
+    onSuccess: (res) => {
       setFormError(null);
+      setSubmittedRef(res.data?.inquiryId || 'INQ-OK');
       setStudentName('');
       setStudentClass('');
       setPhone('');
@@ -353,1026 +309,1365 @@ export function PublicWebsitePage() {
       setMessage('');
     },
     onError: (err: Error) => {
-      setFormError(err.message || (lang === 'bn' ? 'অনুসন্ধান পাঠানো যায়নি। আবার চেষ্টা করুন।' : 'Could not submit inquiry. Please try again.'));
+      setFormError(err.message || 'Unable to submit inquiry. Please call our helpline directly.');
     },
   });
+
+  const scrollToInquiry = (prefill?: { course?: string; batch?: string; className?: string }) => {
+    if (prefill?.course) setCourseInterest(prefill.course);
+    if (prefill?.batch) setBatchInterest(prefill.batch);
+    if (prefill?.className) setStudentClass(prefill.className);
+    setSubmittedRef(null);
+    contactRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const handleInquirySubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
     if (studentName.trim().length < 2) {
-      setFormError(lang === 'bn' ? 'শিক্ষার্থীর পূর্ণ নাম লিখুন।' : 'Please enter the student full name.');
+      setFormError(
+        lang === 'bn'
+          ? 'অনুগ্রহ করে শিক্ষার্থীর সঠিক নাম লিখুন।'
+          : 'Please enter the student name (at least 2 characters).'
+      );
       return;
     }
     if (!studentClass.trim()) {
-      setFormError(lang === 'bn' ? 'শ্রেণি নির্বাচন করুন।' : 'Please select the student class.');
+      setFormError(
+        lang === 'bn' ? 'অনুগ্রহ করে শিক্ষার্থীর শ্রেণি লিখুন।' : 'Please enter the student class.'
+      );
       return;
     }
-    const digits = phone.replace(/\D/g, '');
-    if (digits.length < 10) {
-      setFormError(lang === 'bn' ? 'একটি সঠিক মোবাইল নম্বর দিন (যেমন: 017XXXXXXXX)।' : 'Please enter a valid mobile number (e.g. 017XXXXXXXX).');
+    if (phone.replace(/\D/g, '').length < 10) {
+      setFormError(
+        lang === 'bn'
+          ? 'অনুগ্রহ করে সঠিক ১১ সংখ্যার মোবাইল নম্বর দিন।'
+          : 'Please enter a valid mobile number (e.g., 017XXXXXXXX).'
+      );
       return;
     }
-    inquiryMutation.mutate();
-  };
 
-  const jumpToInquiry = (opts?: { course?: string; batch?: string; className?: string }) => {
-    if (opts?.course) setCourseInterest(opts.course);
-    if (opts?.batch) setBatchInterest(opts.batch);
-    if (opts?.className) setStudentClass(opts.className);
-    setSubmittedRef(null);
-    const el = document.getElementById('contact');
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
+    inquiryMutation.mutate({
+      studentName: studentName.trim(),
+      studentClass: studentClass.trim(),
+      phone: phone.trim(),
+      courseInterest: courseInterest.trim() || undefined,
+      batchInterest: batchInterest.trim() || undefined,
+      message: message.trim() || undefined,
+      companyTrap,
+    });
   };
 
   const noticeText = lang === 'bn' ? website.noticeBannerBn : website.noticeBannerEn;
-  const showNotice = website.noticeBannerEnabled && Boolean(noticeText?.trim()) && !noticeDismissed;
-
-  const fontStackStyle = {
-    fontFamily: "'Plus Jakarta Sans', 'Hind Siliguri', 'Inter', system-ui, sans-serif",
-  };
+  const showNotice = Boolean(website.noticeBannerEnabled && noticeText?.trim() && !noticeDismissed);
 
   return (
     <div
-      style={fontStackStyle}
-      className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col pb-16 md:pb-0"
+      className="min-h-screen overflow-x-clip bg-[#FFFDF8] text-[#111827] pb-20 md:pb-0 selection:bg-[#FF5A36]/20 selection:text-[#111827]"
+      style={{ fontFamily: "'Plus Jakarta Sans', 'Hind Siliguri', sans-serif" }}
     >
-      {/* Optional Dismissible Notice Strip */}
-      {showNotice && (
-        <div
-          data-testid="public-notice-banner"
-          className="bg-[#1B2E52] text-[#F8FAFC] border-b border-white/10"
-        >
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2 flex items-center justify-between gap-3 text-[13px] leading-snug">
-            <div className="flex items-center gap-2 min-w-0">
-              <Sparkles className="h-3.5 w-3.5 text-[#FBBF24] shrink-0" />
-              <p className="truncate sm:whitespace-normal">{noticeText}</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setNoticeDismissed(true)}
-              aria-label="Dismiss announcement"
-              className="p-1 text-white/70 hover:text-white shrink-0 cursor-pointer"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
+      {/* Top 2D Scroll Reading Progress Accent */}
+      <motion.div
+        aria-hidden="true"
+        style={{ scaleX: progressScaleX }}
+        className="fixed left-0 right-0 top-0 z-50 h-[3px] origin-left bg-gradient-to-r from-[#FF5A36] via-[#F59E0B] via-[#10B981] to-[#6366F1]"
+      />
 
-      {/* 3-Zone Top Bar (Wordmark — 4 Links — 1 Primary CTA) */}
-      <header className="sticky top-0 z-30 h-[60px] bg-white/95 backdrop-blur-sm border-b border-[#E2E8F0]">
-        <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4">
-          {/* Left: Single-line Wordmark */}
-          <a href="#top" className="flex items-center gap-2.5 shrink-0">
-            <span className="h-8 w-8 rounded-[8px] bg-[#1B2E52] text-white font-bold text-[15px] flex items-center justify-center">
-              M
-            </span>
-            <span className="text-[17px] font-bold tracking-[-0.02em] text-[#1B2E52] whitespace-nowrap">
-              {lang === 'bn' ? 'মেন্টোরিয়াম' : 'Mentorium'}
+      {/* Slim Notice Strip (Zero pulsing dots) */}
+      <AnimatePresence>
+        {showNotice && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.25 }}
+            className="overflow-hidden border-b border-[#FF5A36]/15 bg-gradient-to-r from-[#FFF3EC] via-[#FFFBEB] to-[#F5F3FF]"
+          >
+            <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-2 sm:px-6 lg:px-8">
+              <div className="flex items-center gap-2.5 text-xs font-medium text-[#1F2937] sm:text-sm">
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#FF5A36]" />
+                <span>{noticeText}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNoticeDismissed(true)}
+                aria-label={t.noticeDismiss}
+                className="shrink-0 rounded-full p-1 text-[#6B7280] transition-colors hover:bg-black/5 hover:text-[#111827]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Minimal 3-Zone Top Bar (Wordmark — 4 Clean Links — Lang Switch + 1 Primary Coral CTA) */}
+      <header className="sticky top-0 z-40 border-b border-[#111827]/[0.07] bg-[#FFFDF8]/92 backdrop-blur-md">
+        <div className="mx-auto flex h-[68px] max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+          {/* Zone 1: Brand Wordmark */}
+          <a href="#top" className="group flex shrink-0 items-center gap-2.5">
+            <div className="relative flex h-9 w-9 items-center justify-center rounded-xl bg-[#111827] text-white shadow-sm transition-transform duration-300 group-hover:-rotate-6">
+              <GraduationCap className="h-5 w-5 text-[#FF7A59]" />
+              <span
+                aria-hidden="true"
+                className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-[#10B981] ring-2 ring-[#FFFDF8]"
+              />
+            </div>
+            <span
+              className="text-lg font-extrabold tracking-tight text-[#111827] sm:text-xl"
+              style={{ fontFamily: "'Bricolage Grotesque', 'Hind Siliguri', sans-serif" }}
+            >
+              Mentorium
             </span>
           </a>
 
-          {/* Center: 4 Single-line Anchors */}
-          <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-7">
+          {/* Zone 2: 4 Clean Navigation Links */}
+          <nav className="hidden items-center gap-8 md:flex" aria-label="Primary Navigation">
             <a
               href="#courses"
-              className="text-[14px] font-medium text-[#475569] hover:text-[#1B2E52] transition-colors whitespace-nowrap"
+              className="text-sm font-semibold text-[#4B5563] transition-colors hover:text-[#FF5A36]"
             >
-              {t.nav.courses}
+              {t.navCourses}
             </a>
             <a
               href="#batches"
-              className="text-[14px] font-medium text-[#475569] hover:text-[#1B2E52] transition-colors whitespace-nowrap"
+              className="text-sm font-semibold text-[#4B5563] transition-colors hover:text-[#6366F1]"
             >
-              {t.nav.batches}
+              {t.navBatches}
             </a>
             {offers.length > 0 && (
               <a
                 href="#offers"
-                className="text-[14px] font-medium text-[#475569] hover:text-[#1B2E52] transition-colors whitespace-nowrap"
+                className="text-sm font-semibold text-[#4B5563] transition-colors hover:text-[#059669]"
               >
-                {t.nav.offers}
+                {t.navOffers}
               </a>
             )}
             <a
               href="#contact"
-              className="text-[14px] font-medium text-[#475569] hover:text-[#1B2E52] transition-colors whitespace-nowrap"
+              className="text-sm font-semibold text-[#4B5563] transition-colors hover:text-[#111827]"
             >
-              {t.nav.contact}
+              {t.navContact}
             </a>
           </nav>
 
-          {/* Right: 1 Primary CTA + Mobile Menu Button */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Zone 3: Compact Language Toggle + Single Primary CTA */}
+          <div className="flex items-center gap-2.5">
+            <div
+              role="group"
+              aria-label="Language switcher"
+              className="relative inline-flex rounded-full border border-[#111827]/12 bg-white p-0.5 text-xs font-semibold"
+            >
+              {(['bn', 'en'] as const).map((code) => {
+                const active = lang === code;
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    onClick={() => setLang(code)}
+                    className={`relative z-10 rounded-full px-2.5 py-1 transition-colors ${
+                      active ? 'text-white' : 'text-[#4B5563] hover:text-[#111827]'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="public-lang-pill"
+                        transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                        className="absolute inset-0 -z-10 rounded-full bg-[#111827]"
+                      />
+                    )}
+                    {code === 'bn' ? 'বাংলা' : 'EN'}
+                  </button>
+                );
+              })}
+            </div>
+
             <a
               href={telHref}
-              className="h-9 px-3.5 sm:px-4 rounded-[8px] bg-[#1B2E52] hover:bg-[#152440] text-white text-[13.5px] font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+              className="hidden items-center gap-2 rounded-full bg-[#FF5A36] px-4 py-2 text-sm font-bold text-white shadow-[0_8px_20px_-6px_rgba(255,90,54,0.55)] transition-all hover:-translate-y-0.5 hover:bg-[#E84723] sm:inline-flex"
             >
-              <Phone className="h-3.5 w-3.5 shrink-0" />
-              <span>{t.nav.callNow}</span>
+              <Phone className="h-4 w-4" />
+              <span>{t.callNow}</span>
             </a>
+
             <button
               type="button"
-              onClick={() => setMobileNavOpen((prev) => !prev)}
-              aria-label={mobileNavOpen ? 'Close navigation menu' : 'Open navigation menu'}
-              aria-expanded={mobileNavOpen}
-              className="md:hidden h-9 w-9 rounded-[8px] border border-[#E2E8F0] bg-white text-[#1B2E52] flex items-center justify-center cursor-pointer"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              aria-label="Toggle Menu"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#111827]/12 bg-white text-[#111827] md:hidden"
             >
-              {mobileNavOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+              {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
             </button>
           </div>
         </div>
 
-        {/* Compact Mobile Dropdown Menu */}
-        {mobileNavOpen && (
-          <div className="md:hidden bg-white border-b border-[#E2E8F0] px-4 py-3 space-y-1 shadow-sm">
-            {[
-              { href: '#courses', label: t.nav.courses },
-              { href: '#batches', label: t.nav.batches },
-              ...(offers.length > 0 ? [{ href: '#offers', label: t.nav.offers }] : []),
-              { href: '#contact', label: t.nav.contact },
-            ].map((item) => (
-              <a
-                key={item.href}
-                href={item.href}
-                onClick={() => setMobileNavOpen(false)}
-                className="block px-3 py-2 rounded-[8px] text-[14px] font-medium text-[#1E293B] hover:bg-[#F8FAFC]"
-              >
-                {item.label}
-              </a>
-            ))}
-          </div>
-        )}
+        {/* Mobile Drawer */}
+        <AnimatePresence>
+          {mobileMenuOpen && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              className="overflow-hidden border-t border-[#111827]/[0.07] bg-white md:hidden"
+            >
+              <div className="flex flex-col gap-1 px-4 py-3">
+                <a
+                  href="#courses"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="rounded-xl px-3 py-2.5 text-sm font-semibold text-[#1F2937] hover:bg-[#FFF5F2]"
+                >
+                  {t.navCourses}
+                </a>
+                <a
+                  href="#batches"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="rounded-xl px-3 py-2.5 text-sm font-semibold text-[#1F2937] hover:bg-[#F5F3FF]"
+                >
+                  {t.navBatches}
+                </a>
+                {offers.length > 0 && (
+                  <a
+                    href="#offers"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="rounded-xl px-3 py-2.5 text-sm font-semibold text-[#1F2937] hover:bg-[#ECFDF5]"
+                  >
+                    {t.navOffers}
+                  </a>
+                )}
+                <a
+                  href="#contact"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="rounded-xl px-3 py-2.5 text-sm font-semibold text-[#1F2937] hover:bg-[#FFFBEB]"
+                >
+                  {t.navContact}
+                </a>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </header>
 
-      <main id="top" className="flex-1">
-        {isError && (
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-4">
-            <div className="rounded-[10px] border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-[13.5px] text-[#991B1B]">
-              <span>
-                {lang === 'bn'
-                  ? 'লাইভ কোর্স ও ব্যাচের তথ্য লোড করতে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।'
-                  : 'Unable to load live course and batch data. Please try again.'}
+      {/* HERO SECTION: Expressive Editorial Typography + Interactive 3D Academic Sculpture */}
+      <section id="top" className="relative overflow-hidden pt-8 pb-16 sm:pt-12 sm:pb-24">
+        {/* Animated 2D Geometric Background Arcs */}
+        <motion.svg
+          aria-hidden="true"
+          viewBox="0 0 1200 600"
+          fill="none"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.9 }}
+          className="pointer-events-none absolute -top-12 left-1/2 -z-10 h-[560px] w-[1240px] -translate-x-1/2 opacity-65"
+        >
+          <motion.path
+            d="M-60 440 C 210 180, 560 520, 890 140 C 1020 -10, 1140 60, 1260 120"
+            stroke="url(#heroRibbonA)"
+            strokeWidth="2.5"
+            strokeDasharray="10 10"
+            animate={{ strokeDashoffset: [0, -80] }}
+            transition={{ duration: 16, repeat: Infinity, ease: 'linear' }}
+          />
+          <motion.circle
+            cx="140"
+            cy="120"
+            r="62"
+            stroke="#FF5A36"
+            strokeOpacity="0.16"
+            strokeWidth="2"
+            animate={{ y: [0, -10, 0] }}
+            transition={{ duration: 7, repeat: Infinity, ease: 'easeInOut' }}
+          />
+          <motion.circle
+            cx="1090"
+            cy="460"
+            r="84"
+            stroke="#6366F1"
+            strokeOpacity="0.14"
+            strokeWidth="2"
+            animate={{ y: [0, 12, 0] }}
+            transition={{ duration: 8.5, repeat: Infinity, ease: 'easeInOut' }}
+          />
+          <defs>
+            <linearGradient id="heroRibbonA" x1="0" y1="0" x2="1200" y2="0" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#FF5A36" stopOpacity="0.35" />
+              <stop offset="48%" stopColor="#F59E0B" stopOpacity="0.3" />
+              <stop offset="100%" stopColor="#6366F1" stopOpacity="0.32" />
+            </linearGradient>
+          </defs>
+        </motion.svg>
+
+        <div className="mx-auto grid max-w-7xl items-center gap-10 px-4 sm:px-6 lg:grid-cols-12 lg:gap-8 lg:px-8">
+          {/* Left Editorial Column */}
+          <div className="lg:col-span-6">
+            <motion.p
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.45 }}
+              className={`mb-4 text-xs font-bold text-[#FF5A36] ${
+                lang === 'en' ? 'uppercase tracking-[0.18em]' : 'tracking-normal'
+              }`}
+            >
+              {t.heroEyebrow} · {t.brandSub}
+            </motion.p>
+
+            <motion.h1
+              initial={{ opacity: 0, y: 18 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.55, delay: 0.06 }}
+              className="text-4xl font-extrabold leading-[1.12] tracking-tight text-[#111827] sm:text-5xl lg:text-[3.55rem]"
+              style={{ fontFamily: "'Bricolage Grotesque', 'Hind Siliguri', sans-serif" }}
+            >
+              {t.heroTitleTop}{' '}
+              <span className="bg-gradient-to-r from-[#FF5A36] via-[#EC4899] to-[#6366F1] bg-clip-text text-transparent">
+                {t.heroTitleAccent}
               </span>
-              <button
-                type="button"
-                onClick={() => refetch()}
-                className="px-3 py-1 rounded-[6px] bg-[#991B1B] text-white text-[12.5px] font-semibold cursor-pointer"
-              >
-                {lang === 'bn' ? 'আবার চেষ্টা করুন' : 'Retry'}
-              </button>
-            </div>
-          </div>
-        )}
-        {/* HERO SECTION — Asymmetric 2-Column Editorial Split */}
-        <section className="bg-white border-b border-[#E2E8F0]">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-10 sm:py-14 lg:py-16">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
-              {/* Left Copy Column */}
-              <div className="lg:col-span-6 flex flex-col justify-between">
-                <div>
-                  {/* Language Switcher + Plain Unboxed Institutional Subtitle */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-                    <span className="text-[12.5px] font-semibold tracking-[0.04em] uppercase text-[#2563EB]">
-                      {t.hero.subtitleTag}
-                    </span>
-                    <div
-                      role="group"
-                      aria-label="Website language switcher"
-                      className="inline-flex items-center bg-[#F1F5F9] border border-[#E2E8F0] rounded-[8px] p-0.5"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setLang('bn')}
-                        className={`h-7 px-2.5 rounded-[6px] text-[12px] font-semibold transition-colors cursor-pointer ${
-                          lang === 'bn' ? 'bg-[#1B2E52] text-white' : 'text-[#475569] hover:text-[#0F172A]'
-                        }`}
-                      >
-                        বাংলা
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setLang('en')}
-                        className={`h-7 px-2.5 rounded-[6px] text-[12px] font-semibold transition-colors cursor-pointer ${
-                          lang === 'en' ? 'bg-[#1B2E52] text-white' : 'text-[#475569] hover:text-[#0F172A]'
-                        }`}
-                      >
-                        EN
-                      </button>
-                    </div>
-                  </div>
+            </motion.h1>
 
-                  <h1 className="text-[clamp(1.95rem,3.6vw,3.05rem)] font-bold text-[#0F172A] leading-[1.15] tracking-[-0.025em] [text-wrap:balance]">
-                    {t.hero.headline}
-                  </h1>
+            <motion.p
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.55, delay: 0.14 }}
+              className="mt-5 max-w-xl text-base leading-relaxed text-[#4B5563] sm:text-lg"
+            >
+              {lang === 'bn' ? website.taglineBn : website.taglineEn}
+            </motion.p>
 
-                  <p className="mt-4 text-[16px] sm:text-[17px] text-[#475569] leading-[1.65] max-w-[56ch]">
-                    {lang === 'bn' ? website.taglineBn : website.taglineEn}
-                  </p>
-                </div>
-
-                <div className="mt-7 pt-6 border-t border-[#E2E8F0]">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <a
-                      href={telHref}
-                      className="h-11 px-5 rounded-[10px] bg-[#1B2E52] hover:bg-[#152440] text-white text-[14.5px] font-semibold inline-flex items-center gap-2.5 transition-colors"
-                    >
-                      <Phone className="h-4 w-4 shrink-0" />
-                      <span>{t.hero.callForFees}</span>
-                      <span className="font-mono text-[13px] opacity-90">{helplinePhone}</span>
-                    </a>
-                    <a
-                      href={genericWaHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="h-11 px-5 rounded-[10px] bg-[#15803D] hover:bg-[#166534] text-white text-[14.5px] font-semibold inline-flex items-center gap-2 transition-colors"
-                    >
-                      <MessageCircle className="h-4 w-4 shrink-0" />
-                      <span>{t.hero.whatsappCta}</span>
-                    </a>
-                  </div>
-
-                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-[13px] text-[#64748B]">
-                    <span>{t.hero.feePolicyNote}</span>
-                    <button
-                      type="button"
-                      onClick={() => jumpToInquiry()}
-                      className="font-semibold text-[#2563EB] hover:underline inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <span>{t.hero.inquiryLink}</span>
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Right Visual Frame */}
-              <div className="lg:col-span-6 flex">
-                <div className="w-full rounded-[16px] overflow-hidden border border-[#E2E8F0] bg-gradient-to-br from-[#1B2E52] to-[#334E7B] aspect-[16/10] lg:aspect-auto lg:min-h-[360px]">
-                  <img
-                    src={heroStudyImg}
-                    alt={
-                      lang === 'bn'
-                        ? 'মেন্টোরিয়াম একাডেমিক শ্রেণিকক্ষ ও পাঠদান পরিবেশ'
-                        : 'Mentorium focused academic study classroom environment'
-                    }
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover object-center"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Editorial Numbered Institutional Highlights Strip */}
-            <div className="mt-10 pt-8 border-t border-[#E2E8F0] grid grid-cols-1 md:grid-cols-3 gap-6 lg:gap-8">
-              {t.highlights.map((item) => (
-                <div key={item.num} className="space-y-1.5">
-                  <p className="font-mono text-[13px] font-bold text-[#2563EB]">{item.num}</p>
-                  <h2 className="text-[16px] font-bold text-[#0F172A] leading-snug">{item.title}</h2>
-                  <p className="text-[13.5px] text-[#475569] leading-relaxed">{item.desc}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* ADMISSION OFFERS & DISCOUNTS SECTION */}
-        {offers.length > 0 && (
-          <section id="offers" className="py-12 sm:py-16 border-b border-[#E2E8F0] bg-[#F8FAFC]">
-            <div className="max-w-6xl mx-auto px-4 sm:px-6">
-              <div className="max-w-2xl mb-8">
-                <p className="text-[12.5px] font-semibold uppercase tracking-[0.05em] text-[#B45309]">
-                  {t.offers.eyebrow}
-                </p>
-                <h2 className="mt-1.5 text-[24px] sm:text-[28px] font-bold text-[#0F172A] tracking-[-0.02em]">
-                  {t.offers.heading}
-                </h2>
-                <p className="mt-2 text-[14.5px] text-[#475569]">{t.offers.sub}</p>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                {offers.map((offer) => (
-                  <article
-                    key={offer.offerId}
-                    className="bg-white border border-[#E2E8F0] rounded-[14px] p-5 sm:p-6 flex flex-col justify-between"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between gap-2 text-[12px] font-semibold text-[#B45309]">
-                        <span>{(lang === 'bn' ? offer.labelBn : offer.labelEn) || t.offers.eyebrow}</span>
-                        {offer.validUntil && (
-                          <span className="text-[#64748B] font-normal">{offer.validUntil}</span>
-                        )}
-                      </div>
-                      <h3 className="mt-2.5 text-[18px] font-bold text-[#0F172A] leading-snug">
-                        {lang === 'bn' ? offer.titleBn : offer.titleEn}
-                      </h3>
-                      <p className="mt-2 text-[14px] text-[#475569] leading-relaxed">
-                        {lang === 'bn' ? offer.descriptionBn : offer.descriptionEn}
-                      </p>
-                    </div>
-
-                    <div className="mt-5 pt-4 border-t border-[#E2E8F0] flex items-center justify-between gap-3">
-                      <a
-                        href={telHref}
-                        className="text-[13px] font-semibold text-[#1B2E52] hover:text-[#2563EB] inline-flex items-center gap-1.5"
-                      >
-                        <Phone className="h-3.5 w-3.5" />
-                        <span>{t.offers.callBtn}</span>
-                      </a>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          jumpToInquiry({
-                            course: lang === 'bn' ? offer.titleBn : offer.titleEn,
-                          })
-                        }
-                        className="text-[13px] font-semibold text-[#2563EB] hover:underline cursor-pointer"
-                      >
-                        {t.offers.inquireBtn} →
-                      </button>
-                    </div>
-                  </article>
-                ))}
-              </div>
-            </div>
-          </section>
-        )}
-
-        {/* ACTIVE COURSES SECTION */}
-        <section id="courses" className="py-12 sm:py-16 border-b border-[#E2E8F0] bg-white">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
-              <div className="max-w-2xl">
-                <p className="text-[12.5px] font-semibold uppercase tracking-[0.05em] text-[#2563EB]">
-                  {t.courses.eyebrow}
-                </p>
-                <h2 className="mt-1.5 text-[24px] sm:text-[28px] font-bold text-[#0F172A] tracking-[-0.02em]">
-                  {t.courses.heading}
-                </h2>
-                <p className="mt-2 text-[14.5px] text-[#475569]">{t.courses.sub}</p>
-              </div>
+            {/* Primary & Secondary Action Pair */}
+            <motion.div
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.55, delay: 0.22 }}
+              className="mt-8 flex flex-wrap items-center gap-3.5"
+            >
               <a
                 href={telHref}
-                className="text-[13.5px] font-semibold text-[#1B2E52] hover:text-[#2563EB] inline-flex items-center gap-1.5 shrink-0"
+                className="inline-flex items-center gap-2.5 rounded-2xl bg-[#FF5A36] px-6 py-3.5 text-sm font-bold text-white shadow-[0_14px_28px_-10px_rgba(255,90,54,0.62)] transition-all hover:-translate-y-0.5 hover:bg-[#E84723] sm:text-base"
               >
-                <Phone className="h-4 w-4" />
+                <Phone className="h-4 w-4 shrink-0" />
                 <span>
-                  {t.courses.feeLabel}: <span className="font-mono">{helplinePhone}</span>
+                  {contactReady ? (
+                    <>
+                      {t.callNow} · <span className="font-mono tracking-tight">{helplinePhone}</span>
+                    </>
+                  ) : (
+                    t.heroPrimaryCta
+                  )}
                 </span>
               </a>
+
+              <button
+                type="button"
+                onClick={() => scrollToInquiry()}
+                className="inline-flex items-center gap-2 rounded-2xl border border-[#111827]/15 bg-white px-6 py-3.5 text-sm font-bold text-[#111827] shadow-xs transition-all hover:-translate-y-0.5 hover:border-[#6366F1]/40 hover:bg-[#F5F3FF] sm:text-base"
+              >
+                <span>{t.heroSecondaryCta}</span>
+                <ArrowRight className="h-4 w-4 text-[#6366F1]" />
+              </button>
+            </motion.div>
+
+            {/* Clean Unboxed Live Metrics Strip (Zero Pills!) */}
+            <motion.div
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.55, delay: 0.3 }}
+              className="mt-9 flex flex-wrap items-center gap-x-7 gap-y-3 border-t border-[#111827]/10 pt-6"
+            >
+              <div>
+                <div
+                  className="text-2xl font-extrabold text-[#111827] sm:text-3xl"
+                  style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}
+                >
+                  {isLoading ? '—' : courses.length}
+                </div>
+                <div className="text-xs font-medium text-[#6B7280]">{t.statCourses}</div>
+              </div>
+              <div className="h-8 w-px bg-[#111827]/10" aria-hidden="true" />
+              <div>
+                <div
+                  className="text-2xl font-extrabold text-[#6366F1] sm:text-3xl"
+                  style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}
+                >
+                  {isLoading ? '—' : batches.length}
+                </div>
+                <div className="text-xs font-medium text-[#6B7280]">{t.statBatches}</div>
+              </div>
+              <div className="h-8 w-px bg-[#111827]/10" aria-hidden="true" />
+              <div>
+                <div
+                  className="text-2xl font-extrabold text-[#059669] sm:text-3xl"
+                  style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}
+                >
+                  {isLoading ? '—' : availableClasses.length || courses.length}
+                </div>
+                <div className="text-xs font-medium text-[#6B7280]">{t.statClasses}</div>
+              </div>
+            </motion.div>
+
+            <p className="mt-4 text-xs font-medium text-[#6B7280]">{t.feeNote}</p>
+          </div>
+
+          {/* Right Interactive Three.js 3D Academic Sculpture Column */}
+          <motion.div
+            initial={{ opacity: 0, scale: 0.94 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
+            className="lg:col-span-6"
+          >
+            <AcademicHero3D
+              lang={lang}
+              className="h-[340px] w-full sm:h-[430px] lg:h-[490px]"
+            />
+          </motion.div>
+        </div>
+      </section>
+
+      {/* ASYMMETRIC COLORFUL MINIMAL STUDIO BENTO (Why Mentorium) */}
+      <section className="py-14 sm:py-20">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.2 }}
+            transition={{ duration: 0.5 }}
+            className="max-w-2xl"
+          >
+            <p
+              className={`text-xs font-bold text-[#6366F1] ${
+                lang === 'en' ? 'uppercase tracking-[0.18em]' : 'tracking-normal'
+              }`}
+            >
+              {t.studioKicker}
+            </p>
+            <h2
+              className="mt-2.5 text-3xl font-extrabold tracking-tight text-[#111827] sm:text-4xl"
+              style={{ fontFamily: "'Bricolage Grotesque', 'Hind Siliguri', sans-serif" }}
+            >
+              {t.studioHeading}
+            </h2>
+          </motion.div>
+
+          <div className="mt-10 grid gap-5 lg:grid-cols-12">
+            {/* Large Asymmetric Feature Photo Frame (7 cols) */}
+            <motion.div
+              initial={{ opacity: 0, y: 24 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.15 }}
+              transition={{ duration: 0.55 }}
+              className="lg:col-span-7"
+            >
+              <TiltCard3D glowColor="rgba(99, 102, 241, 0.14)" maxTilt={4}>
+                <div className="group relative flex h-full flex-col justify-between overflow-hidden rounded-[2rem] border border-[#111827]/[0.08] bg-white p-5 shadow-[0_18px_45px_-28px_rgba(17,24,39,0.22)] sm:p-6">
+                  <div className="overflow-hidden rounded-[1.45rem]">
+                    <img
+                      src={campusMentorshipImg}
+                      alt={t.studioPhotoCaption}
+                      className="h-64 w-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.04] sm:h-80"
+                    />
+                  </div>
+                  <div className="mt-5 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+                    <div>
+                      <p className="text-base font-bold text-[#111827] sm:text-lg">
+                        {t.studioPhotoCaption}
+                      </p>
+                      <p className="mt-1.5 max-w-xl text-sm leading-relaxed text-[#4B5563]">
+                        {lang === 'bn' ? website.aboutBn : website.aboutEn}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </TiltCard3D>
+            </motion.div>
+
+            {/* Right Colorful Minimal Stack (5 cols) */}
+            <div className="flex flex-col gap-5 lg:col-span-5">
+              <motion.div
+                initial={{ opacity: 0, y: 20 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 0.15 }}
+                transition={{ duration: 0.45, delay: 0.06 }}
+              >
+                <TiltCard3D glowColor="rgba(255, 90, 54, 0.15)" maxTilt={5}>
+                  <div className="rounded-[1.75rem] border border-[#FF5A36]/15 bg-[#FFF5F2] p-6">
+                    <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#FF5A36] text-white shadow-sm">
+                      <BookOpen className="h-5 w-5" />
+                    </div>
+                    <h3 className="mt-4 text-lg font-bold text-[#111827]">{t.bento1Title}</h3>
+                    <p className="mt-1.5 text-sm leading-relaxed text-[#4B5563]">{t.bento1Desc}</p>
+                  </div>
+                </TiltCard3D>
+              </motion.div>
+
+              <motion.div
+                initial={{ opacity: 0, y: 20 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 0.15 }}
+                transition={{ duration: 0.45, delay: 0.14 }}
+              >
+                <TiltCard3D glowColor="rgba(16, 185, 129, 0.15)" maxTilt={5}>
+                  <div className="rounded-[1.75rem] border border-[#10B981]/20 bg-[#ECFDF5] p-6">
+                    <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#059669] text-white shadow-sm">
+                      <ShieldCheck className="h-5 w-5" />
+                    </div>
+                    <h3 className="mt-4 text-lg font-bold text-[#111827]">{t.bento2Title}</h3>
+                    <p className="mt-1.5 text-sm leading-relaxed text-[#4B5563]">{t.bento2Desc}</p>
+                  </div>
+                </TiltCard3D>
+              </motion.div>
+
+              <motion.div
+                initial={{ opacity: 0, y: 20 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 0.15 }}
+                transition={{ duration: 0.45, delay: 0.22 }}
+              >
+                <TiltCard3D glowColor="rgba(99, 102, 241, 0.16)" maxTilt={5}>
+                  <div className="rounded-[1.75rem] border border-[#6366F1]/20 bg-[#F5F3FF] p-6">
+                    <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#6366F1] text-white shadow-sm">
+                      <Users className="h-5 w-5" />
+                    </div>
+                    <h3 className="mt-4 text-lg font-bold text-[#111827]">{t.bento3Title}</h3>
+                    <p className="mt-1.5 text-sm leading-relaxed text-[#4B5563]">{t.bento3Desc}</p>
+                  </div>
+                </TiltCard3D>
+              </motion.div>
             </div>
+          </div>
+        </div>
+      </section>
 
-            {isLoading ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {[1, 2, 3, 4].map((n) => (
-                  <div key={n} className="h-52 rounded-[14px] bg-[#F1F5F9] animate-pulse" />
-                ))}
+      {/* ACTIVE COURSES SECTION (Live-synced from MMS, ZERO fees) */}
+      <section id="courses" className="scroll-mt-20 py-14 sm:py-20">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+            <div>
+              <p
+                className={`text-xs font-bold text-[#FF5A36] ${
+                  lang === 'en' ? 'uppercase tracking-[0.18em]' : 'tracking-normal'
+                }`}
+              >
+                {t.coursesKicker}
+              </p>
+              <h2
+                className="mt-2 text-3xl font-extrabold tracking-tight text-[#111827] sm:text-4xl"
+                style={{ fontFamily: "'Bricolage Grotesque', 'Hind Siliguri', sans-serif" }}
+              >
+                {t.coursesTitle}
+              </h2>
+              <p className="mt-2 max-w-xl text-sm text-[#4B5563] sm:text-base">{t.coursesSub}</p>
+            </div>
+            <a
+              href={telHref}
+              className="inline-flex items-center gap-1.5 text-sm font-bold text-[#FF5A36] transition-colors hover:text-[#111827]"
+            >
+              <span>{t.callForFees}</span>
+              <ArrowUpRight className="h-4 w-4" />
+            </a>
+          </div>
+
+          {isLoading ? (
+            <div className="mt-10 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+              {[0, 1, 2].map((i) => (
+                <div
+                  key={i}
+                  className="h-64 animate-pulse rounded-[1.75rem] border border-[#111827]/[0.06] bg-white p-6"
+                />
+              ))}
+            </div>
+          ) : courses.length === 0 ? (
+            <div className="mt-10 rounded-[1.75rem] border border-[#111827]/[0.08] bg-white p-10 text-center">
+              <p className="text-sm font-medium text-[#4B5563]">{t.coursesEmpty}</p>
+              <a
+                href={telHref}
+                className="mt-4 inline-flex items-center gap-2 rounded-full bg-[#FF5A36] px-5 py-2.5 text-sm font-bold text-white"
+              >
+                <Phone className="h-4 w-4" />
+                <span>{helplinePhone}</span>
+              </a>
+            </div>
+          ) : (
+            <div className="mt-10 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+              {courses.map((course, idx) => {
+                const palette = CARD_PALETTES[idx % CARD_PALETTES.length];
+                const dioramaTheme = classifyCourseDioramaTheme(course, idx);
+                return (
+                  <motion.div
+                    key={course.courseId}
+                    initial={{ opacity: 0, y: 24 }}
+                    whileInView={{ opacity: 1, y: 0 }}
+                    viewport={{ once: true, amount: 0.12 }}
+                    transition={{ duration: 0.45, delay: (idx % 3) * 0.07 }}
+                  >
+                    <TiltCard3D glowColor={palette.glow} maxTilt={6}>
+                      <article className="flex h-full flex-col justify-between overflow-hidden rounded-[1.75rem] border border-[#111827]/[0.08] bg-white shadow-[0_16px_38px_-26px_rgba(17,24,39,0.22)] transition-shadow hover:shadow-[0_22px_50px_-24px_rgba(17,24,39,0.28)]">
+                        <div>
+                          <CourseCardDiorama
+                            theme={dioramaTheme}
+                            lang={lang}
+                            courseName={course.name}
+                          />
+                          <div className="p-6">
+                            <p className={`text-xs font-bold uppercase tracking-wider ${palette.accentText}`}>
+                              {course.category} · {course.academicLevel}
+                            </p>
+                            <h3
+                              className="mt-2 text-xl font-extrabold leading-snug text-[#111827]"
+                              style={{ fontFamily: "'Bricolage Grotesque', 'Hind Siliguri', sans-serif" }}
+                            >
+                              {course.name}
+                            </h3>
+                            {course.description && (
+                              <p className="mt-2.5 line-clamp-3 text-sm leading-relaxed text-[#4B5563]">
+                                {course.description}
+                              </p>
+                            )}
+                            {course.subjectNames.length > 0 && (
+                              <p className="mt-4 text-xs font-medium leading-relaxed text-[#6B7280]">
+                                {course.subjectNames.join(' · ')}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="border-t border-[#111827]/[0.06] bg-[#FAFAFC]/70 px-6 py-4">
+                          <div className="mb-3 flex items-center justify-between text-xs font-semibold text-[#4B5563]">
+                            <span>
+                              {course.activeBatchCount} {t.activeBatchesUnit}
+                            </span>
+                            <span className="font-mono text-[#6B7280]">
+                              {contactReady ? helplinePhone : '···'}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2.5">
+                            <a
+                              href={telHref}
+                              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#111827] px-3.5 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#FF5A36]"
+                            >
+                              <Phone className="h-3.5 w-3.5" />
+                              <span>{t.callForFees}</span>
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => scrollToInquiry({ course: course.name })}
+                              className="inline-flex items-center justify-center rounded-xl border border-[#111827]/12 bg-white px-3.5 py-2.5 text-xs font-bold text-[#111827] transition-colors hover:border-[#6366F1]/40 hover:text-[#4F46E5]"
+                            >
+                              {t.inquireBtn}
+                            </button>
+                          </div>
+                        </div>
+                      </article>
+                    </TiltCard3D>
+                  </motion.div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* ADMISSION OFFERS & SCHOLARSHIPS (Only shown when real active offers exist in MMS) */}
+      {offers.length > 0 && (
+        <section id="offers" className="scroll-mt-20 py-14 sm:py-20">
+          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+            <div className="relative overflow-hidden rounded-[2.5rem] border border-[#111827]/[0.07] bg-gradient-to-br from-[#FFF4ED] via-[#FFFFFF] to-[#F4F2FF] p-7 sm:p-11">
+              <div className="max-w-2xl">
+                <p
+                  className={`text-xs font-bold text-[#059669] ${
+                    lang === 'en' ? 'uppercase tracking-[0.18em]' : 'tracking-normal'
+                  }`}
+                >
+                  {t.offersKicker}
+                </p>
+                <h2
+                  className="mt-2 text-3xl font-extrabold tracking-tight text-[#111827] sm:text-4xl"
+                  style={{ fontFamily: "'Bricolage Grotesque', 'Hind Siliguri', sans-serif" }}
+                >
+                  {t.offersTitle}
+                </h2>
+                <p className="mt-2 text-sm text-[#4B5563] sm:text-base">{t.offersSub}</p>
               </div>
-            ) : courses.length === 0 ? (
-              <div className="rounded-[14px] border border-[#E2E8F0] bg-[#F8FAFC] p-8 text-center text-[14.5px] text-[#475569]">
-                {t.courses.empty}
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {courses.map((course) => {
-                  const courseWaMsg =
-                    lang === 'bn'
-                      ? `আসসালামু আলাইকুম, আমি "${course.name}" কোর্সটির ব্যাচ ও ফি সম্পর্কে জানতে চাই।`
-                      : `Hello Mentorium, I would like to know the batch timings and fee details for "${course.name}".`;
+
+              <div className="mt-9 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+                {offers.map((offer, idx) => {
+                  const palette = CARD_PALETTES[(idx + 1) % CARD_PALETTES.length];
                   return (
-                    <article
-                      key={course.courseId}
-                      data-testid={`public-course-${course.courseId}`}
-                      className="rounded-[14px] border border-[#E2E8F0] bg-[#F8FAFC] p-5 sm:p-6 flex flex-col justify-between hover:border-[#CBD5E1] transition-colors"
+                    <motion.div
+                      key={offer.offerId}
+                      initial={{ opacity: 0, y: 20 }}
+                      whileInView={{ opacity: 1, y: 0 }}
+                      viewport={{ once: true, amount: 0.15 }}
+                      transition={{ duration: 0.45, delay: idx * 0.08 }}
                     >
-                      <div>
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-[#64748B]">
-                          <span className="font-semibold text-[#2563EB]">
-                            {course.category} · {course.academicLevel}
-                          </span>
-                          <span className="tabular-nums font-medium text-[#1E293B]">
-                            {course.activeBatchCount} {t.courses.activeBatches}
-                          </span>
+                      <TiltCard3D glowColor={palette.glow} maxTilt={5}>
+                        <div className="flex h-full flex-col justify-between rounded-[1.75rem] border border-[#111827]/[0.08] bg-white p-6 shadow-xs">
+                          <div>
+                            <div className="flex items-baseline justify-between gap-2">
+                              <span
+                                className={`text-2xl font-extrabold ${palette.accentText}`}
+                                style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}
+                              >
+                                {String(idx + 1).padStart(2, '0')}
+                              </span>
+                              {(lang === 'bn' ? offer.labelBn : offer.labelEn) && (
+                                <span className="text-xs font-semibold text-[#6B7280]">
+                                  {lang === 'bn' ? offer.labelBn : offer.labelEn}
+                                </span>
+                              )}
+                            </div>
+                            <h3 className="mt-3 text-lg font-extrabold text-[#111827]">
+                              {lang === 'bn' ? offer.titleBn : offer.titleEn}
+                            </h3>
+                            <p className="mt-2 text-sm leading-relaxed text-[#4B5563]">
+                              {lang === 'bn' ? offer.descriptionBn : offer.descriptionEn}
+                            </p>
+                          </div>
+
+                          <div className="mt-5 flex items-center justify-between border-t border-[#111827]/[0.06] pt-4">
+                            <span className="text-xs font-medium text-[#6B7280]">
+                              {offer.validUntil || ''}
+                            </span>
+                            <a
+                              href={telHref}
+                              className={`inline-flex items-center gap-1 text-xs font-bold ${palette.accentText} hover:underline`}
+                            >
+                              <span>{t.callForOffer}</span>
+                              <ArrowUpRight className="h-3.5 w-3.5" />
+                            </a>
+                          </div>
                         </div>
-
-                        <h3 className="mt-2 text-[19px] font-bold text-[#0F172A] leading-snug">
-                          {course.name}
-                        </h3>
-
-                        {course.description && (
-                          <p className="mt-2 text-[14px] text-[#475569] leading-relaxed">
-                            {course.description}
-                          </p>
-                        )}
-
-                        {course.subjectNames.length > 0 && (
-                          <p className="mt-3 text-[13px] text-[#334155] leading-relaxed">
-                            <span className="font-semibold text-[#0F172A]">{t.courses.subjectsLabel} </span>
-                            {course.subjectNames.join(' · ')}
-                          </p>
-                        )}
-                      </div>
-
-                      <div className="mt-5 pt-4 border-t border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
-                        <a
-                          href={telHref}
-                          className="text-[13px] font-semibold text-[#1B2E52] hover:text-[#2563EB] inline-flex items-center gap-1.5"
-                        >
-                          <Phone className="h-3.5 w-3.5" />
-                          <span>{t.courses.feeLabel}</span>
-                          <span className="font-mono text-[12.5px] text-[#475569]">{helplinePhone}</span>
-                        </a>
-
-                        <div className="flex items-center gap-2">
-                          <a
-                            href={buildSafeWhatsappHref(whatsappNumber, courseWaMsg)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="h-8 px-3 rounded-[8px] border border-[#BBF7D0] bg-white hover:bg-[#F0FDF4] text-[#15803D] text-[12.5px] font-semibold inline-flex items-center gap-1.5 transition-colors"
-                          >
-                            <MessageCircle className="h-3.5 w-3.5" />
-                            <span>{t.courses.whatsappBtn}</span>
-                          </a>
-                          <button
-                            type="button"
-                            onClick={() => jumpToInquiry({ course: course.name })}
-                            className="h-8 px-3 rounded-[8px] bg-[#1B2E52] hover:bg-[#152440] text-white text-[12.5px] font-semibold cursor-pointer transition-colors"
-                          >
-                            {t.courses.inquireBtn}
-                          </button>
-                        </div>
-                      </div>
-                    </article>
+                      </TiltCard3D>
+                    </motion.div>
                   );
                 })}
               </div>
-            )}
+            </div>
           </div>
         </section>
+      )}
 
-        {/* PUBLIC BATCHES & SCHEDULES SECTION */}
-        <section id="batches" className="py-12 sm:py-16 border-b border-[#E2E8F0] bg-[#F8FAFC]">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6">
-            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-7">
-              <div className="max-w-2xl">
-                <p className="text-[12.5px] font-semibold uppercase tracking-[0.05em] text-[#2563EB]">
-                  {t.batches.eyebrow}
-                </p>
-                <h2 className="mt-1.5 text-[24px] sm:text-[28px] font-bold text-[#0F172A] tracking-[-0.02em]">
-                  {t.batches.heading}
-                </h2>
-                <p className="mt-2 text-[14.5px] text-[#475569]">{t.batches.sub}</p>
-              </div>
-
-              {/* Search Input */}
-              <div className="relative w-full lg:w-72 shrink-0">
-                <Search className="h-4 w-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="search"
-                  value={batchSearch}
-                  onChange={(e) => setBatchSearch(e.target.value)}
-                  placeholder={t.batches.searchPlaceholder}
-                  aria-label={t.batches.searchPlaceholder}
-                  className="w-full h-10 pl-9 pr-3 rounded-[10px] border border-[#CBD5E1] bg-white text-[13.5px] text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15"
-                />
-              </div>
+      {/* PUBLIC BATCHES & CLASS SCHEDULE SECTION */}
+      <section id="batches" className="scroll-mt-20 py-14 sm:py-20">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
+            <div>
+              <p
+                className={`text-xs font-bold text-[#6366F1] ${
+                  lang === 'en' ? 'uppercase tracking-[0.18em]' : 'tracking-normal'
+                }`}
+              >
+                {t.batchesKicker}
+              </p>
+              <h2
+                className="mt-2 text-3xl font-extrabold tracking-tight text-[#111827] sm:text-4xl"
+                style={{ fontFamily: "'Bricolage Grotesque', 'Hind Siliguri', sans-serif" }}
+              >
+                {t.batchesTitle}
+              </h2>
+              <p className="mt-2 max-w-xl text-sm text-[#4B5563] sm:text-base">{t.batchesSub}</p>
             </div>
 
-            {/* Interactive Class Filter Tabs */}
+            {/* Shared-Layout Animated Class Filter Tabs */}
             {availableClasses.length > 0 && (
               <div
                 role="tablist"
                 aria-label="Filter batches by class"
-                className="flex flex-wrap items-center gap-2 mb-6"
+                className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-[#111827]/[0.08] bg-white p-1.5"
               >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={selectedClass === 'ALL'}
-                  onClick={() => setSelectedClass('ALL')}
-                  className={`h-9 px-3.5 rounded-[8px] text-[13px] font-semibold border transition-colors cursor-pointer ${
-                    selectedClass === 'ALL'
-                      ? 'bg-[#1B2E52] text-white border-[#1B2E52]'
-                      : 'bg-white text-[#475569] border-[#E2E8F0] hover:text-[#0F172A]'
-                  }`}
-                >
-                  {t.batches.allClasses} ({batches.length})
-                </button>
-                {availableClasses.map((cls) => {
-                  const count = batches.filter((b) => b.className === cls).length;
+                {['ALL', ...availableClasses].map((cls) => {
+                  const active = selectedClass === cls;
                   return (
                     <button
                       key={cls}
                       type="button"
                       role="tab"
-                      aria-selected={selectedClass === cls}
+                      aria-selected={active}
                       onClick={() => setSelectedClass(cls)}
-                      className={`h-9 px-3.5 rounded-[8px] text-[13px] font-semibold border transition-colors cursor-pointer ${
-                        selectedClass === cls
-                          ? 'bg-[#1B2E52] text-white border-[#1B2E52]'
-                          : 'bg-white text-[#475569] border-[#E2E8F0] hover:text-[#0F172A]'
+                      className={`relative z-10 rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
+                        active ? 'text-white' : 'text-[#4B5563] hover:text-[#111827]'
                       }`}
                     >
-                      {cls} ({count})
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {filteredBatches.length === 0 ? (
-              <div className="rounded-[14px] border border-[#E2E8F0] bg-white p-8 text-center text-[14.5px] text-[#475569]">
-                {t.batches.empty}
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                {filteredBatches.map((batch) => {
-                  const batchWaMsg =
-                    lang === 'bn'
-                      ? `আসসালামু আলাইকুম, আমি "${batch.name}" (${batch.className}) ব্যাচের আসন ও ফি সম্পর্কে জানতে চাই।`
-                      : `Hello Mentorium, I would like to know about seat availability and fees for "${batch.name}" (${batch.className}).`;
-                  return (
-                    <article
-                      key={batch.batchId}
-                      data-testid={`public-batch-${batch.batchId}`}
-                      className="rounded-[14px] border border-[#E2E8F0] bg-white p-5 flex flex-col justify-between"
-                    >
-                      <div>
-                        <div className="flex items-center justify-between gap-2 text-[12px] font-semibold text-[#2563EB]">
-                          <span>{batch.className}</span>
-                          <span className="text-[#64748B] font-medium">{batch.category}</span>
-                        </div>
-                        <h3 className="mt-1.5 text-[17px] font-bold text-[#0F172A] leading-snug">
-                          {batch.name}
-                        </h3>
-                        {batch.courseName && (
-                          <p className="mt-1 text-[13px] text-[#475569] inline-flex items-center gap-1.5">
-                            <BookOpen className="h-3.5 w-3.5 text-[#64748B] shrink-0" />
-                            <span>{batch.courseName}</span>
-                          </p>
-                        )}
-
-                        <div className="mt-4 space-y-2 text-[13px] text-[#334155]">
-                          <div className="flex items-start gap-2">
-                            <Clock className="h-4 w-4 text-[#64748B] shrink-0 mt-0.5" />
-                            <span>{batch.schedule}</span>
-                          </div>
-                          {batch.startDate && (
-                            <div className="flex items-center gap-2 text-[#64748B]">
-                              <Calendar className="h-4 w-4 shrink-0" />
-                              <span>
-                                {t.batches.startLabel}: {batch.startDate}
-                              </span>
-                            </div>
-                          )}
-                          {batch.subjectNames.length > 0 && (
-                            <p className="text-[12.5px] text-[#475569] pt-1">
-                              {batch.subjectNames.join(' · ')}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="mt-5 pt-4 border-t border-[#E2E8F0] space-y-2.5">
-                        <div className="flex items-center justify-between text-[12.5px]">
-                          <span className="text-[#64748B]">{t.batches.feeNotice}</span>
-                          <a
-                            href={telHref}
-                            className="font-mono font-semibold text-[#1B2E52] hover:text-[#2563EB]"
-                          >
-                            {helplinePhone}
-                          </a>
-                        </div>
-                        <div className="grid grid-cols-2 gap-2">
-                          <a
-                            href={buildSafeWhatsappHref(whatsappNumber, batchWaMsg)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="h-9 rounded-[8px] border border-[#BBF7D0] bg-[#F0FDF4] hover:bg-[#DCFCE7] text-[#15803D] text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
-                          >
-                            <MessageCircle className="h-3.5 w-3.5" />
-                            <span>{t.courses.whatsappBtn}</span>
-                          </a>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              jumpToInquiry({
-                                course: batch.courseName || batch.name,
-                                batch: batch.name,
-                                className: batch.className,
-                              })
-                            }
-                            className="h-9 rounded-[8px] bg-[#1B2E52] hover:bg-[#152440] text-white text-[12.5px] font-semibold cursor-pointer transition-colors"
-                          >
-                            {t.batches.inquireBtn}
-                          </button>
-                        </div>
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </section>
-
-        {/* ABOUT MENTORIUM & CAMPUS DETAILS */}
-        <section id="about" className="py-12 sm:py-16 border-b border-[#E2E8F0] bg-white">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
-            <div className="lg:col-span-5">
-              <div className="rounded-[16px] overflow-hidden border border-[#E2E8F0] bg-[#1B2E52] aspect-[4/3]">
-                <img
-                  src={campusMentorshipImg}
-                  alt={
-                    lang === 'bn'
-                      ? 'মেন্টোরিয়াম একাডেমিক মেন্টরশিপ ও পরামর্শ কেন্দ্র'
-                      : 'Mentorium student academic mentorship session'
-                  }
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              </div>
-            </div>
-
-            <div className="lg:col-span-7 space-y-5">
-              <div>
-                <p className="text-[12.5px] font-semibold uppercase tracking-[0.05em] text-[#2563EB]">
-                  {t.about.eyebrow}
-                </p>
-                <h2 className="mt-1.5 text-[24px] sm:text-[28px] font-bold text-[#0F172A] tracking-[-0.02em]">
-                  {t.about.heading}
-                </h2>
-                <p className="mt-3 text-[15px] text-[#475569] leading-[1.7]">
-                  {lang === 'bn' ? website.aboutBn : website.aboutEn}
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-[#E2E8F0]">
-                <div className="flex items-start gap-3">
-                  <MapPin className="h-4 w-4 text-[#2563EB] shrink-0 mt-1" />
-                  <div>
-                    <p className="text-[12px] font-semibold uppercase tracking-wide text-[#64748B]">
-                      {t.about.addressTitle}
-                    </p>
-                    <p className="text-[14px] font-medium text-[#0F172A] mt-0.5">
-                      {lang === 'bn' ? website.addressBn : website.addressEn}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-3">
-                  <Clock className="h-4 w-4 text-[#2563EB] shrink-0 mt-1" />
-                  <div>
-                    <p className="text-[12px] font-semibold uppercase tracking-wide text-[#64748B]">
-                      {t.about.hoursTitle}
-                    </p>
-                    <p className="text-[14px] font-medium text-[#0F172A] mt-0.5">
-                      {lang === 'bn' ? website.officeHoursBn : website.officeHoursEn}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-3">
-                  <Phone className="h-4 w-4 text-[#2563EB] shrink-0 mt-1" />
-                  <div>
-                    <p className="text-[12px] font-semibold uppercase tracking-wide text-[#64748B]">
-                      {t.about.helplineTitle}
-                    </p>
-                    <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5">
-                      <a href={telHref} className="font-mono text-[14px] font-semibold text-[#1B2E52] hover:text-[#2563EB]">
-                        {helplinePhone}
-                      </a>
-                      {website.secondaryPhone && (
-                        <a
-                          href={buildSafeTelHref(website.secondaryPhone)}
-                          className="font-mono text-[14px] font-medium text-[#475569] hover:text-[#2563EB]"
-                        >
-                          {website.secondaryPhone}
-                        </a>
+                      {active && (
+                        <motion.span
+                          layoutId="active-class-tab"
+                          transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                          className="absolute inset-0 -z-10 rounded-xl bg-[#6366F1] shadow-sm"
+                        />
                       )}
-                    </div>
-                  </div>
-                </div>
-
-                {website.email && (
-                  <div className="flex items-start gap-3">
-                    <Mail className="h-4 w-4 text-[#2563EB] shrink-0 mt-1" />
-                    <div>
-                      <p className="text-[12px] font-semibold uppercase tracking-wide text-[#64748B]">
-                        {t.about.emailTitle}
-                      </p>
-                      <a
-                        href={`mailto:${website.email}`}
-                        className="text-[14px] font-medium text-[#0F172A] hover:text-[#2563EB] mt-0.5 inline-block"
-                      >
-                        {website.email}
-                      </a>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* CONTACT & ADMISSION INQUIRY FORM SECTION */}
-        <section id="contact" className="py-12 sm:py-16 bg-[#F8FAFC]">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
-            {/* Left Direct Contact Channels */}
-            <div className="lg:col-span-5 space-y-5">
-              <div>
-                <p className="text-[12.5px] font-semibold uppercase tracking-[0.05em] text-[#2563EB]">
-                  {t.contact.eyebrow}
-                </p>
-                <h2 className="mt-1.5 text-[24px] sm:text-[28px] font-bold text-[#0F172A] tracking-[-0.02em]">
-                  {t.contact.heading}
-                </h2>
-                <p className="mt-2.5 text-[14.5px] text-[#475569] leading-relaxed">
-                  {t.contact.sub}
-                </p>
-              </div>
-
-              <div className="space-y-3">
-                <a
-                  href={telHref}
-                  className="block rounded-[14px] border border-[#E2E8F0] bg-white p-5 hover:border-[#1B2E52] transition-colors"
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="h-10 w-10 rounded-[10px] bg-[#EFF6FF] text-[#1B2E52] flex items-center justify-center shrink-0">
-                      <Phone className="h-5 w-5" />
-                    </div>
-                    <div>
-                      <p className="text-[14.5px] font-bold text-[#0F172A]">{t.contact.directCallTitle}</p>
-                      <p className="font-mono text-[15px] font-bold text-[#2563EB] mt-0.5">{helplinePhone}</p>
-                    </div>
-                  </div>
-                  <p className="mt-2.5 text-[13px] text-[#475569]">{t.contact.directCallSub}</p>
-                </a>
-
-                <a
-                  href={genericWaHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="block rounded-[14px] border border-[#BBF7D0] bg-white p-5 hover:border-[#15803D] transition-colors"
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="h-10 w-10 rounded-[10px] bg-[#F0FDF4] text-[#15803D] flex items-center justify-center shrink-0">
-                      <MessageCircle className="h-5 w-5" />
-                    </div>
-                    <div>
-                      <p className="text-[14.5px] font-bold text-[#0F172A]">{t.contact.whatsappTitle}</p>
-                      <p className="font-mono text-[14.5px] font-semibold text-[#15803D] mt-0.5">
-                        {whatsappNumber}
-                      </p>
-                    </div>
-                  </div>
-                  <p className="mt-2.5 text-[13px] text-[#475569]">{t.contact.whatsappSub}</p>
-                </a>
-              </div>
-            </div>
-
-            {/* Right Admission Inquiry Form */}
-            <div className="lg:col-span-7 bg-white border border-[#E2E8F0] rounded-[16px] p-6 sm:p-8">
-              <h3 className="text-[19px] font-bold text-[#0F172A]">{t.contact.formTitle}</h3>
-
-              {submittedRef ? (
-                <div
-                  data-testid="inquiry-confirmation"
-                  className="mt-5 rounded-[12px] border border-[#BBF7D0] bg-[#F0FDF4] p-6 space-y-3"
-                >
-                  <div className="flex items-center gap-2.5 text-[#15803D]">
-                    <CheckCircle2 className="h-5 w-5 shrink-0" />
-                    <p className="text-[16px] font-bold">{t.contact.successTitle}</p>
-                  </div>
-                  <p className="text-[14px] text-[#166534] leading-relaxed">{t.contact.successDesc}</p>
-                  <p className="text-[13.5px] font-semibold text-[#0F172A]">
-                    {t.contact.refLabel}{' '}
-                    <span className="font-mono text-[#15803D]">{submittedRef.inquiryId}</span>
-                  </p>
-                  <div className="pt-2 flex flex-wrap items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setSubmittedRef(null)}
-                      className="h-9 px-4 rounded-[8px] bg-[#1B2E52] text-white text-[13px] font-semibold cursor-pointer"
-                    >
-                      {t.contact.submitAnother}
+                      {cls === 'ALL' ? t.allClasses : cls}
                     </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {isLoading ? (
+            <div className="mt-10 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+              {[0, 1, 2].map((i) => (
+                <div
+                  key={i}
+                  className="h-56 animate-pulse rounded-[1.75rem] border border-[#111827]/[0.06] bg-white p-6"
+                />
+              ))}
+            </div>
+          ) : filteredBatches.length === 0 ? (
+            <div className="mt-10 rounded-[1.75rem] border border-[#111827]/[0.08] bg-white p-10 text-center">
+              <p className="text-sm font-medium text-[#4B5563]">{t.batchesEmpty}</p>
+              <a
+                href={telHref}
+                className="mt-4 inline-flex items-center gap-2 rounded-full bg-[#111827] px-5 py-2.5 text-sm font-bold text-white"
+              >
+                <Phone className="h-4 w-4" />
+                <span>{helplinePhone}</span>
+              </a>
+            </div>
+          ) : (
+            <motion.div layout className="mt-10 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+              <AnimatePresence mode="popLayout">
+                {filteredBatches.map((batch, idx) => {
+                  const palette = CARD_PALETTES[(idx + 2) % CARD_PALETTES.length];
+                  const batchWaHref = buildSafeWhatsappHref(
+                    whatsappNumber,
+                    t.waPrefillBatch(batch.name)
+                  );
+                  return (
+                    <motion.div
+                      key={batch.batchId}
+                      layout
+                      initial={{ opacity: 0, scale: 0.96, y: 12 }}
+                      animate={{ opacity: 1, scale: 1, y: 0 }}
+                      exit={{ opacity: 0, scale: 0.95 }}
+                      transition={{ duration: 0.3 }}
+                    >
+                      <TiltCard3D glowColor={palette.glow} maxTilt={5}>
+                        <article className="flex h-full flex-col justify-between rounded-[1.75rem] border border-[#111827]/[0.08] bg-white p-6 shadow-[0_14px_34px_-24px_rgba(17,24,39,0.2)]">
+                          <div>
+                            <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                              <span className={palette.accentText}>{batch.className}</span>
+                              {batch.category && (
+                                <span className="text-[#6B7280]">{batch.category}</span>
+                              )}
+                            </div>
+
+                            <h3
+                              className="mt-2 text-lg font-extrabold text-[#111827]"
+                              style={{ fontFamily: "'Bricolage Grotesque', 'Hind Siliguri', sans-serif" }}
+                            >
+                              {batch.name}
+                            </h3>
+
+                            {batch.courseName && (
+                              <p className="mt-1 text-xs font-medium text-[#6B7280]">
+                                {batch.courseName}
+                              </p>
+                            )}
+
+                            <div className="mt-4 space-y-2 border-t border-[#111827]/[0.06] pt-4 text-xs text-[#374151]">
+                              <div className="flex items-start gap-2">
+                                <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#6366F1]" />
+                                <span>
+                                  <strong className="font-semibold text-[#111827]">
+                                    {t.scheduleLabel}:
+                                  </strong>{' '}
+                                  {batch.schedule || '—'}
+                                </span>
+                              </div>
+                              {batch.startDate && (
+                                <div className="flex items-center gap-2">
+                                  <Calendar className="h-3.5 w-3.5 shrink-0 text-[#059669]" />
+                                  <span>
+                                    <strong className="font-semibold text-[#111827]">
+                                      {t.startLabel}:
+                                    </strong>{' '}
+                                    {batch.startDate}
+                                  </span>
+                                </div>
+                              )}
+                              {batch.subjectNames.length > 0 && (
+                                <p className="pt-1 text-[11px] font-medium text-[#6B7280]">
+                                  {batch.subjectNames.join(' · ')}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="mt-5 flex items-center gap-2 pt-3">
+                            <a
+                              href={telHref}
+                              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#FF5A36] px-3 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#E84723]"
+                            >
+                              <Phone className="h-3.5 w-3.5" />
+                              <span>{t.callForFees}</span>
+                            </a>
+                            <a
+                              href={batchWaHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              aria-label={t.whatsappFee}
+                              className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#10B981]/30 bg-[#ECFDF5] px-3 py-2.5 text-xs font-bold text-[#047857] transition-colors hover:bg-[#059669] hover:text-white"
+                            >
+                              <MessageCircle className="h-3.5 w-3.5" />
+                              <span className="hidden sm:inline">{t.whatsappFee}</span>
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                scrollToInquiry({
+                                  course: batch.courseName || undefined,
+                                  batch: batch.name,
+                                  className: batch.className,
+                                })
+                              }
+                              className="inline-flex items-center justify-center rounded-xl border border-[#111827]/12 bg-white px-3 py-2.5 text-xs font-bold text-[#111827] transition-colors hover:border-[#6366F1]/40 hover:text-[#4F46E5]"
+                            >
+                              {t.inquireBtn}
+                            </button>
+                          </div>
+                        </article>
+                      </TiltCard3D>
+                    </motion.div>
+                  );
+                })}
+              </AnimatePresence>
+            </motion.div>
+          )}
+        </div>
+      </section>
+
+      {/* CONTACT & ADMISSION INQUIRY SPLIT STUDIO SECTION */}
+      <section id="contact" ref={contactRef} className="scroll-mt-20 py-14 sm:py-24">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="grid gap-8 lg:grid-cols-12">
+            {/* Left Dark Ink-Studio Contact Card */}
+            <motion.div
+              initial={{ opacity: 0, y: 24 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.15 }}
+              transition={{ duration: 0.55 }}
+              className="relative overflow-hidden rounded-[2.25rem] bg-[#141229] p-7 text-white sm:p-9 lg:col-span-5"
+            >
+              {/* Soft colorful studio glow accents */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full opacity-40 blur-3xl"
+                style={{ background: 'radial-gradient(circle, #FF5A36, transparent 70%)' }}
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -bottom-16 -left-12 h-56 w-56 rounded-full opacity-35 blur-3xl"
+                style={{ background: 'radial-gradient(circle, #6366F1, transparent 70%)' }}
+              />
+
+              <div className="relative z-10 flex h-full flex-col justify-between gap-8">
+                <div>
+                  <p
+                    className={`text-xs font-bold text-[#FF8A5B] ${
+                      lang === 'en' ? 'uppercase tracking-[0.18em]' : 'tracking-normal'
+                    }`}
+                  >
+                    {t.contactKicker}
+                  </p>
+                  <h2
+                    className="mt-2.5 text-3xl font-extrabold leading-tight text-white"
+                    style={{ fontFamily: "'Bricolage Grotesque', 'Hind Siliguri', sans-serif" }}
+                  >
+                    {t.contactTitle}
+                  </h2>
+                  <p className="mt-3 text-sm leading-relaxed text-[#CBD5E1]">{t.contactSub}</p>
+
+                  <div className="mt-7 space-y-4">
                     <a
                       href={telHref}
-                      className="h-9 px-4 rounded-[8px] border border-[#CBD5E1] bg-white text-[#0F172A] text-[13px] font-semibold inline-flex items-center gap-1.5"
+                      className="group flex items-center gap-3.5 rounded-2xl border border-white/10 bg-white/[0.05] p-3.5 transition-colors hover:border-[#FF5A36]/50 hover:bg-white/[0.09]"
                     >
-                      <Phone className="h-3.5 w-3.5" />
-                      <span>{helplinePhone}</span>
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FF5A36] text-white">
+                        <Phone className="h-4 w-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8]">
+                          {t.helplineLabel}
+                        </div>
+                        <div className="mt-0.5 font-mono text-base font-bold text-white">
+                          {contactReady ? helplinePhone : '···········'}
+                        </div>
+                      </div>
                     </a>
+
+                    <a
+                      href={generalWaHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="group flex items-center gap-3.5 rounded-2xl border border-white/10 bg-white/[0.05] p-3.5 transition-colors hover:border-[#10B981]/50 hover:bg-white/[0.09]"
+                    >
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#059669] text-white">
+                        <MessageCircle className="h-4 w-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8]">
+                          {t.whatsappLabel}
+                        </div>
+                        <div className="mt-0.5 font-mono text-base font-bold text-white">
+                          {contactReady ? whatsappNumber : '···········'}
+                        </div>
+                      </div>
+                    </a>
+
+                    {website.email && (
+                      <a
+                        href={`mailto:${website.email}`}
+                        className="group flex items-center gap-3.5 rounded-2xl border border-white/10 bg-white/[0.05] p-3.5 transition-colors hover:border-[#8B5CF6]/50 hover:bg-white/[0.09]"
+                      >
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#6366F1] text-white">
+                          <Mail className="h-4 w-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8]">
+                            {t.emailLabel}
+                          </div>
+                          <div className="mt-0.5 truncate text-sm font-semibold text-white">
+                            {contactReady ? website.email : '···················'}
+                          </div>
+                        </div>
+                      </a>
+                    )}
+
+                    <div className="space-y-2.5 pt-2 text-xs text-[#CBD5E1]">
+                      <div className="flex items-start gap-2.5">
+                        <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#F59E0B]" />
+                        <span>{lang === 'bn' ? website.addressBn : website.addressEn}</span>
+                      </div>
+                      <div className="flex items-start gap-2.5">
+                        <Clock className="mt-0.5 h-4 w-4 shrink-0 text-[#10B981]" />
+                        <span>{lang === 'bn' ? website.officeHoursBn : website.officeHoursEn}</span>
+                      </div>
+                    </div>
                   </div>
                 </div>
-              ) : (
-                <form onSubmit={handleInquirySubmit} className="mt-5 space-y-4" noValidate>
-                  {formError && (
-                    <div
-                      role="alert"
-                      className="rounded-[8px] border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-[13px] text-[#B91C1C]"
+
+                <div className="overflow-hidden rounded-2xl border border-white/10">
+                  <img
+                    src={heroStudyImg}
+                    alt={lang === 'bn' ? 'মেন্টোরিয়াম ক্যাম্পাস' : 'Mentorium Campus'}
+                    className="h-32 w-full object-cover opacity-90"
+                  />
+                </div>
+              </div>
+            </motion.div>
+
+            {/* Right Clean Sunlit Admission Inquiry Form */}
+            <motion.div
+              initial={{ opacity: 0, y: 24 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.15 }}
+              transition={{ duration: 0.55, delay: 0.08 }}
+              className="rounded-[2.25rem] border border-[#111827]/[0.08] bg-white p-7 shadow-[0_20px_50px_-30px_rgba(17,24,39,0.2)] sm:p-9 lg:col-span-7"
+            >
+              <AnimatePresence mode="wait">
+                {submittedRef ? (
+                  <motion.div
+                    key="inquiry-success"
+                    initial={{ opacity: 0, scale: 0.94 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.95 }}
+                    className="flex h-full min-h-[380px] flex-col items-center justify-center text-center"
+                  >
+                    <div className="flex h-20 w-20 items-center justify-center rounded-full bg-[#ECFDF5]">
+                      <svg viewBox="0 0 52 52" className="h-12 w-12" fill="none">
+                        <motion.circle
+                          cx="26"
+                          cy="26"
+                          r="23"
+                          stroke="#10B981"
+                          strokeWidth="3"
+                          initial={{ pathLength: 0 }}
+                          animate={{ pathLength: 1 }}
+                          transition={{ duration: 0.45 }}
+                        />
+                        <motion.path
+                          d="M16 26.5 L23 33.5 L36.5 19"
+                          stroke="#059669"
+                          strokeWidth="3.5"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          initial={{ pathLength: 0 }}
+                          animate={{ pathLength: 1 }}
+                          transition={{ duration: 0.4, delay: 0.25 }}
+                        />
+                      </svg>
+                    </div>
+
+                    <h3
+                      className="mt-5 text-2xl font-extrabold text-[#111827]"
+                      style={{ fontFamily: "'Bricolage Grotesque', 'Hind Siliguri', sans-serif" }}
                     >
-                      {formError}
-                    </div>
-                  )}
+                      {t.successTitle}
+                    </h3>
+                    <p className="mt-2 max-w-md text-sm text-[#4B5563]">{t.successSub}</p>
 
-                  {/* Invisible Honeypot Anti-Spam Field */}
-                  <div className="sr-only" aria-hidden="true">
-                    <label htmlFor="inq-company-trap">Company</label>
-                    <input
-                      id="inq-company-trap"
-                      type="text"
-                      tabIndex={-1}
-                      autoComplete="off"
-                      value={companyTrap}
-                      onChange={(e) => setCompanyTrap(e.target.value)}
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label htmlFor="inq-student-name" className="block text-[13px] font-semibold text-[#1E293B] mb-1.5">
-                        {t.contact.nameLabel} <span className="text-[#DC2626]">*</span>
-                      </label>
-                      <input
-                        id="inq-student-name"
-                        type="text"
-                        required
-                        value={studentName}
-                        onChange={(e) => setStudentName(e.target.value)}
-                        placeholder={t.contact.namePlaceholder}
-                        className="w-full h-10 px-3.5 rounded-[8px] border border-[#CBD5E1] bg-white text-[14px] text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15"
-                      />
-                    </div>
-
-                    <div>
-                      <label htmlFor="inq-student-class" className="block text-[13px] font-semibold text-[#1E293B] mb-1.5">
-                        {t.contact.classLabel} <span className="text-[#DC2626]">*</span>
-                      </label>
-                      <select
-                        id="inq-student-class"
-                        required
-                        value={studentClass}
-                        onChange={(e) => setStudentClass(e.target.value)}
-                        className="w-full h-10 px-3 rounded-[8px] border border-[#CBD5E1] bg-white text-[14px] text-[#0F172A] focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15"
-                      >
-                        <option value="">{t.contact.classPlaceholder}</option>
-                        {Array.from(new Set([...availableClasses, ...CLASS_OPTIONS])).map((cls) => (
-                          <option key={cls} value={cls}>
-                            {cls}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label htmlFor="inq-phone" className="block text-[13px] font-semibold text-[#1E293B] mb-1.5">
-                        {t.contact.phoneLabel} <span className="text-[#DC2626]">*</span>
-                      </label>
-                      <input
-                        id="inq-phone"
-                        type="tel"
-                        required
-                        value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
-                        placeholder={t.contact.phonePlaceholder}
-                        className="w-full h-10 px-3.5 rounded-[8px] border border-[#CBD5E1] bg-white text-[14px] text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15"
-                      />
-                    </div>
-
-                    <div>
-                      <label htmlFor="inq-course" className="block text-[13px] font-semibold text-[#1E293B] mb-1.5">
-                        {t.contact.courseLabel}
-                      </label>
-                      <select
-                        id="inq-course"
-                        value={courseInterest}
-                        onChange={(e) => setCourseInterest(e.target.value)}
-                        className="w-full h-10 px-3 rounded-[8px] border border-[#CBD5E1] bg-white text-[14px] text-[#0F172A] focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15"
-                      >
-                        <option value="">{t.contact.coursePlaceholder}</option>
-                        {courses.map((c) => (
-                          <option key={c.courseId} value={c.name}>
-                            {c.name}
-                          </option>
-                        ))}
-                        {batches.map((b) => (
-                          <option key={b.batchId} value={`${b.name} (${b.className})`}>
-                            {b.name} ({b.className})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  {batchInterest && (
-                    <div className="text-[12.5px] text-[#334155] flex items-center justify-between bg-[#F8FAFC] border border-[#E2E8F0] rounded-[8px] px-3 py-2">
-                      <span>
-                        {lang === 'bn' ? 'নির্বাচিত ব্যাচ:' : 'Selected batch:'}{' '}
-                        <strong className="text-[#0F172A]">{batchInterest}</strong>
+                    <div className="mt-5 rounded-2xl border border-[#10B981]/25 bg-[#ECFDF5] px-5 py-3">
+                      <span className="text-xs font-semibold text-[#047857]">{t.refCode}: </span>
+                      <span className="font-mono text-base font-extrabold text-[#065F46]">
+                        {submittedRef}
                       </span>
+                    </div>
+
+                    <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
                       <button
                         type="button"
-                        onClick={() => setBatchInterest('')}
-                        className="text-[#64748B] hover:text-[#0F172A] text-[12px] cursor-pointer"
+                        onClick={() => setSubmittedRef(null)}
+                        className="rounded-xl border border-[#111827]/15 bg-white px-5 py-2.5 text-sm font-bold text-[#111827] hover:bg-[#F9FAFB]"
                       >
-                        ✕
+                        {t.sendAnother}
                       </button>
+                      <a
+                        href={telHref}
+                        className="inline-flex items-center gap-2 rounded-xl bg-[#FF5A36] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#E84723]"
+                      >
+                        <Phone className="h-4 w-4" />
+                        <span>{t.callNow}</span>
+                      </a>
                     </div>
-                  )}
-
-                  <div>
-                    <label htmlFor="inq-message" className="block text-[13px] font-semibold text-[#1E293B] mb-1.5">
-                      {t.contact.messageLabel}
-                    </label>
-                    <textarea
-                      id="inq-message"
-                      rows={3}
-                      value={message}
-                      onChange={(e) => setMessage(e.target.value)}
-                      placeholder={t.contact.messagePlaceholder}
-                      className="w-full px-3.5 py-2.5 rounded-[8px] border border-[#CBD5E1] bg-white text-[14px] text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15 resize-none"
-                    />
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={inquiryMutation.isPending}
-                    className="w-full sm:w-auto h-11 px-6 rounded-[10px] bg-[#1B2E52] hover:bg-[#152440] disabled:opacity-60 text-white text-[14.5px] font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  </motion.div>
+                ) : (
+                  <motion.form
+                    key="inquiry-form"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    onSubmit={handleInquirySubmit}
+                    className="space-y-5"
+                    noValidate
                   >
-                    <span>{inquiryMutation.isPending ? t.contact.submittingBtn : t.contact.submitBtn}</span>
-                    <ArrowRight className="h-4 w-4" />
-                  </button>
-                </form>
-              )}
-            </div>
-          </div>
-        </section>
-      </main>
+                    <div>
+                      <h3
+                        className="text-2xl font-extrabold text-[#111827]"
+                        style={{ fontFamily: "'Bricolage Grotesque', 'Hind Siliguri', sans-serif" }}
+                      >
+                        {t.formTitle}
+                      </h3>
+                      <p className="mt-1 text-sm text-[#4B5563]">{t.formDesc}</p>
+                    </div>
 
-      {/* QUIET INSTITUTIONAL FOOTER */}
-      <footer className="bg-white border-t border-[#E2E8F0]">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-[13px] text-[#64748B]">
+                    {/* Honeypot field hidden from human visitors */}
+                    <input
+                      type="text"
+                      name="companyTrap"
+                      value={companyTrap}
+                      onChange={(e) => setCompanyTrap(e.target.value)}
+                      tabIndex={-1}
+                      autoComplete="off"
+                      aria-hidden="true"
+                      className="hidden"
+                    />
+
+                    {formError && (
+                      <div
+                        role="alert"
+                        className="rounded-2xl border border-[#FF5A36]/30 bg-[#FFF5F2] px-4 py-3 text-xs font-semibold text-[#C83516]"
+                      >
+                        {formError}
+                      </div>
+                    )}
+
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div>
+                        <label
+                          htmlFor="pub-student-name"
+                          className="mb-1.5 block text-xs font-bold text-[#374151]"
+                        >
+                          {t.studentName} *
+                        </label>
+                        <input
+                          id="pub-student-name"
+                          type="text"
+                          required
+                          value={studentName}
+                          onChange={(e) => setStudentName(e.target.value)}
+                          placeholder={t.studentNamePh}
+                          className="w-full rounded-xl border border-[#111827]/15 bg-[#FFFDF8] px-4 py-3 text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:border-[#6366F1] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#6366F1]/15"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="pub-student-class"
+                          className="mb-1.5 block text-xs font-bold text-[#374151]"
+                        >
+                          {t.studentClass} *
+                        </label>
+                        <input
+                          id="pub-student-class"
+                          type="text"
+                          required
+                          list="public-class-options"
+                          value={studentClass}
+                          onChange={(e) => setStudentClass(e.target.value)}
+                          placeholder={t.studentClassPh}
+                          className="w-full rounded-xl border border-[#111827]/15 bg-[#FFFDF8] px-4 py-3 text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:border-[#6366F1] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#6366F1]/15"
+                        />
+                        <datalist id="public-class-options">
+                          {availableClasses.map((cls) => (
+                            <option key={cls} value={cls} />
+                          ))}
+                        </datalist>
+                      </div>
+                    </div>
+
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div>
+                        <label
+                          htmlFor="pub-phone"
+                          className="mb-1.5 block text-xs font-bold text-[#374151]"
+                        >
+                          {t.phone} *
+                        </label>
+                        <input
+                          id="pub-phone"
+                          type="tel"
+                          required
+                          value={phone}
+                          onChange={(e) => setPhone(e.target.value)}
+                          placeholder={t.phonePh}
+                          className="w-full rounded-xl border border-[#111827]/15 bg-[#FFFDF8] px-4 py-3 font-mono text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:border-[#6366F1] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#6366F1]/15"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="pub-course"
+                          className="mb-1.5 block text-xs font-bold text-[#374151]"
+                        >
+                          {t.courseInterest}
+                        </label>
+                        <select
+                          id="pub-course"
+                          value={courseInterest}
+                          onChange={(e) => setCourseInterest(e.target.value)}
+                          className="w-full rounded-xl border border-[#111827]/15 bg-[#FFFDF8] px-4 py-3 text-sm text-[#111827] focus:border-[#6366F1] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#6366F1]/15"
+                        >
+                          <option value="">{t.selectOptional}</option>
+                          {courses.map((c) => (
+                            <option key={c.courseId} value={c.name}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    {batches.length > 0 && (
+                      <div>
+                        <label
+                          htmlFor="pub-batch"
+                          className="mb-1.5 block text-xs font-bold text-[#374151]"
+                        >
+                          {t.batchInterest}
+                        </label>
+                        <select
+                          id="pub-batch"
+                          value={batchInterest}
+                          onChange={(e) => setBatchInterest(e.target.value)}
+                          className="w-full rounded-xl border border-[#111827]/15 bg-[#FFFDF8] px-4 py-3 text-sm text-[#111827] focus:border-[#6366F1] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#6366F1]/15"
+                        >
+                          <option value="">{t.selectOptional}</option>
+                          {batches.map((b) => (
+                            <option key={b.batchId} value={b.name}>
+                              {b.name} ({b.className})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    <div>
+                      <label
+                        htmlFor="pub-message"
+                        className="mb-1.5 block text-xs font-bold text-[#374151]"
+                      >
+                        {t.message}
+                      </label>
+                      <textarea
+                        id="pub-message"
+                        rows={3}
+                        value={message}
+                        onChange={(e) => setMessage(e.target.value)}
+                        placeholder={t.messagePh}
+                        className="w-full resize-none rounded-xl border border-[#111827]/15 bg-[#FFFDF8] px-4 py-3 text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:border-[#6366F1] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#6366F1]/15"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={inquiryMutation.isPending}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FF5A36] to-[#F97316] px-6 py-3.5 text-sm font-extrabold text-white shadow-[0_14px_26px_-10px_rgba(255,90,54,0.58)] transition-all hover:-translate-y-0.5 hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60 sm:text-base"
+                    >
+                      <Check className="h-4 w-4" />
+                      <span>{inquiryMutation.isPending ? t.submitting : t.submitInquiry}</span>
+                    </button>
+                  </motion.form>
+                )}
+              </AnimatePresence>
+            </motion.div>
+          </div>
+        </div>
+      </section>
+
+      {/* MINIMAL FOOTER WITH DISCREET MMS PORTAL LINK */}
+      <footer className="border-t border-[#111827]/[0.08] bg-white py-10">
+        <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-6 px-4 sm:flex-row sm:items-center sm:px-6 lg:px-8">
           <div>
-            <p className="font-bold text-[#1B2E52] text-[14.5px]">
-              {lang === 'bn'
-                ? payload?.institutionNameBn || 'মেন্টোরিয়াম: ইনস্টিটিউট অফ এক্সিলেন্স'
-                : payload?.institutionNameEn || 'Mentorium: Institute of Excellence'}
-            </p>
-            <p className="mt-1">
-              © {new Date().getFullYear()} Mentorium. {t.footer.rights}
+            <div className="flex items-center gap-2">
+              <span
+                className="text-lg font-extrabold text-[#111827]"
+                style={{ fontFamily: "'Bricolage Grotesque', 'Hind Siliguri', sans-serif" }}
+              >
+                Mentorium
+              </span>
+              <span className="text-xs font-medium text-[#6B7280]">· {t.brandSub}</span>
+            </div>
+            <p className="mt-1 text-xs text-[#6B7280]">
+              © {new Date().getFullYear()} Mentorium: Institute of Excellence · {t.footerRights}
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-            <a href="#courses" className="hover:text-[#0F172A]">
-              {t.nav.courses}
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs font-semibold text-[#4B5563]">
+            <a href={telHref} className="font-mono hover:text-[#FF5A36]">
+              {contactReady ? helplinePhone : '01410-419239'}
             </a>
-            <a href="#batches" className="hover:text-[#0F172A]">
-              {t.nav.batches}
-            </a>
-            {offers.length > 0 && (
-              <a href="#offers" className="hover:text-[#0F172A]">
-                {t.nav.offers}
+            {website.email && (
+              <a href={`mailto:${website.email}`} className="hover:text-[#6366F1]">
+                {contactReady ? website.email : 'hello.mentorium@gmail.com'}
               </a>
             )}
-            <a href="#contact" className="hover:text-[#0F172A]">
-              {t.nav.contact}
-            </a>
             <Link
               to="/mms-administration"
-              className="text-[#475569] hover:text-[#1B2E52] font-medium border-l border-[#E2E8F0] pl-5"
+              className="text-[#9CA3AF] transition-colors hover:text-[#111827]"
             >
-              {t.footer.portalLink}
+              {t.adminPortalLink}
             </Link>
           </div>
         </div>
       </footer>
 
-      {/* COMPACT MOBILE STICKY CALL / WHATSAPP ACTION BAR (md:hidden) */}
-      <div className="md:hidden fixed bottom-0 inset-x-0 z-30 h-[54px] bg-white border-t border-[#E2E8F0] px-3 py-1.5 grid grid-cols-2 gap-2.5 shadow-[0_-2px_8px_rgba(15,23,42,0.06)]">
-        <a
-          href={telHref}
-          className="h-full rounded-[8px] bg-[#1B2E52] text-white text-[13.5px] font-semibold inline-flex items-center justify-center gap-2"
-        >
-          <Phone className="h-4 w-4 shrink-0" />
-          <span>{t.mobileBar.call}</span>
-        </a>
-        <a
-          href={genericWaHref}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="h-full rounded-[8px] bg-[#15803D] text-white text-[13.5px] font-semibold inline-flex items-center justify-center gap-2"
-        >
-          <MessageCircle className="h-4 w-4 shrink-0" />
-          <span>{t.mobileBar.whatsapp}</span>
-        </a>
+      {/* COMPACT MOBILE STICKY CALL / WHATSAPP ACTION BAR (54px, < 7% viewport height) */}
+      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#111827]/10 bg-[#FFFDF8]/95 px-3 py-2 backdrop-blur-md md:hidden">
+        <div className="mx-auto flex max-w-md items-center gap-2.5">
+          <a
+            href={telHref}
+            className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-[#FF5A36] text-xs font-bold text-white shadow-sm"
+          >
+            <Phone className="h-4 w-4" />
+            <span>{t.callNow}</span>
+          </a>
+          <a
+            href={generalWaHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-[#059669] text-xs font-bold text-white shadow-sm"
+          >
+            <MessageCircle className="h-4 w-4" />
+            <span>{t.whatsappFee}</span>
+          </a>
+        </div>
       </div>
     </div>
   );

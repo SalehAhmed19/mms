@@ -145,13 +145,13 @@ export function WebsiteAdminPage() {
     onSuccess: (res) => {
       if (res.data?.website) {
         setCmsForm(res.data.website);
+        queryClient.setQueryData(['admin-website-settings'], res);
       }
       notify({
         variant: 'success',
         title: language === 'bn' ? 'পাবলিক ওয়েবসাইট আপডেট হয়েছে' : 'Public Website Updated',
         description: res.message,
       });
-      queryClient.invalidateQueries({ queryKey: ['admin-website-settings'] });
       queryClient.invalidateQueries({ queryKey: ['public-website'] });
     },
     onError: (err: Error) =>
