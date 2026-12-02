@@ -10,6 +10,7 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { AppShell } from './components/layout/AppShell';
 import { AccessRestrictedPanel, ToastHost, LoadingSkeleton } from './components/ui/primitives';
 import { PrivacyBlurProvider } from './components/ui/SensitiveAmount';
+import { PlayfulCursor } from './components/cursor/PlayfulCursor';
 import { getDefaultMmsRoute } from './lib/tabAccess';
 import { AuthPage } from './features/auth/AuthPage';
 import { PublicWebsitePage } from './features/website/PublicWebsitePage';
@@ -251,6 +252,7 @@ export default function App() {
               <Route path="*" element={<LegacyRedirectFallback />} />
             </Routes>
             <ToastHost />
+            <PlayfulCursor />
           </BrowserRouter>
         </PrivacyBlurProvider>
       </AuthProvider>
