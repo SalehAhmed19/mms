@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import type { Permission, PublicUser } from '../types/mms';
 import { apiRequest, setAuthToken } from '../services/api/apiClient';
+import { canAccessTab } from '../lib/tabAccess';
 
 export interface ToastItem {
   id: string;
@@ -23,6 +24,7 @@ interface AuthContextValue {
   logout: () => Promise<void>;
   setLanguage: (lang: 'en' | 'bn') => void;
   can: (permission: Permission) => boolean;
+  canTab: (tabId: string) => boolean;
   notify: (toast: Omit<ToastItem, 'id'>) => void;
   dismissToast: (id: string) => void;
 }
@@ -170,6 +172,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [user]
   );
 
+  const canTab = useCallback(
+    (tabId: string) => {
+      return canAccessTab(user, tabId);
+    },
+    [user]
+  );
+
   return (
     <AuthContext.Provider
       value={{
@@ -184,6 +193,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         logout,
         setLanguage,
         can,
+        canTab,
         notify,
         dismissToast,
       }}

@@ -57,6 +57,12 @@ import {
   validateAdmissionInquiryInput,
 } from '../../src/lib/publicWebsite';
 import {
+  applyExpenseDuePayment,
+  deriveExpensePaymentStatus,
+  normalizeExpenseRecord,
+  round2 as roundExpense2,
+} from '../../src/lib/expenseAccounting';
+import {
   calculateMonthlyFineAndStatus,
   calculateNetMonthlyFee,
   canAccessPrivateBatch,
@@ -2902,6 +2908,7 @@ export const mmsService = {
         if (filters?.category && filters.category !== 'ALL' && e.category !== filters.category) return false;
         return true;
       })
+      .map(normalizeExpenseRecord)
       .sort((a, b) => b.expenseDate.localeCompare(a.expenseDate) || b.createdAt.localeCompare(a.createdAt));
   },
 
@@ -2911,6 +2918,7 @@ export const mmsService = {
       title: string;
       category: ExpenseCategory;
       amount: number;
+      paidAmount?: number;
       expenseDate: string;
       billingMonth: number;
       billingYear: number;
@@ -2923,16 +2931,58 @@ export const mmsService = {
   ): Promise<ExpenseRecord> {
     return mmsRepository.withWriteLock((db) => {
       if (!Array.isArray(db.expenses)) db.expenses = [];
+      const amount = roundExpense2(input.amount);
+      if (!Number.isFinite(amount) || amount <= 0) {
+        throw appError('Expense total amount must be greater than zero.', 'VALIDATION_ERROR', 400);
+      }
+
+      const rawPaid = input.paidAmount === undefined ? amount : roundExpense2(input.paidAmount);
+      if (!Number.isFinite(rawPaid) || rawPaid < 0 || rawPaid > amount + 0.005) {
+        throw appError(
+          `Paid amount must be between ৳0 and total expense amount (৳${amount}).`,
+          'VALIDATION_ERROR',
+          400
+        );
+      }
+      const paidAmount = roundExpense2(Math.min(rawPaid, amount));
+      const dueAmount = roundExpense2(Math.max(0, amount - paidAmount));
+      const paymentStatus = deriveExpensePaymentStatus(amount, paidAmount);
+
       const seq = db.expenses.reduce((max, e) => {
         const m = /^EXP-(\d+)$/.exec(e.expenseId);
         return m ? Math.max(max, Number(m[1])) : max;
       }, 0) + 1;
       const nowIso = new Date().toISOString();
+      const expenseId = `EXP-${String(seq).padStart(4, '0')}`;
+      const paymentHistory =
+        paidAmount > 0
+          ? [
+              {
+                paymentId: `EXPPAY-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+                amount: paidAmount,
+                paymentDate: input.expenseDate,
+                paymentMethod: input.paymentMethod,
+                referenceNo: input.referenceNo?.trim() || undefined,
+                notes:
+                  dueAmount > 0
+                    ? 'Initial partial payment at purchase'
+                    : 'Full payment at purchase',
+                recordedBy: actor.fullName,
+                recordedAt: nowIso,
+              },
+            ]
+          : [];
+
       const expense: ExpenseRecord = {
-        expenseId: `EXP-${String(seq).padStart(4, '0')}`,
+        expenseId,
         title: input.title.trim(),
         category: input.category,
-        amount: Math.round(input.amount * 100) / 100,
+        amount,
+        paidAmount,
+        dueAmount,
+        paymentStatus,
+        lastPaymentDate: paidAmount > 0 ? input.expenseDate : undefined,
+        paymentHistory,
         expenseDate: input.expenseDate,
         billingMonth: input.billingMonth,
         billingYear: input.billingYear,
@@ -2957,6 +3007,7 @@ export const mmsService = {
       title: string;
       category: ExpenseCategory;
       amount: number;
+      paidAmount: number;
       expenseDate: string;
       billingMonth: number;
       billingYear: number;
@@ -2971,12 +3022,40 @@ export const mmsService = {
       if (!Array.isArray(db.expenses)) db.expenses = [];
       const idx = db.expenses.findIndex((e) => e.expenseId === expenseId);
       if (idx === -1) throw appError('Expense record not found.', 'RECORD_NOT_FOUND', 404);
-      const prev = { ...db.expenses[idx] };
+      const prev = normalizeExpenseRecord(db.expenses[idx]);
+
+      const nextAmount =
+        input.amount !== undefined ? roundExpense2(input.amount) : prev.amount;
+      if (!Number.isFinite(nextAmount) || nextAmount <= 0) {
+        throw appError('Expense total amount must be greater than zero.', 'VALIDATION_ERROR', 400);
+      }
+
+      const nextPaidRaw =
+        input.paidAmount !== undefined ? roundExpense2(input.paidAmount) : prev.paidAmount;
+      if (!Number.isFinite(nextPaidRaw) || nextPaidRaw < 0 || nextPaidRaw > nextAmount + 0.005) {
+        throw appError(
+          `Paid amount (৳${nextPaidRaw}) must be between ৳0 and total expense amount (৳${nextAmount}).`,
+          'VALIDATION_ERROR',
+          400
+        );
+      }
+      const nextPaid = roundExpense2(Math.min(nextPaidRaw, nextAmount));
+      const nextDue = roundExpense2(Math.max(0, nextAmount - nextPaid));
+      const nextStatus = deriveExpensePaymentStatus(nextAmount, nextPaid);
+      const nowIso = new Date().toISOString();
+
       const updated: ExpenseRecord = {
         ...prev,
         ...(input.title !== undefined ? { title: input.title.trim() } : {}),
         ...(input.category !== undefined ? { category: input.category } : {}),
-        ...(input.amount !== undefined ? { amount: Math.round(input.amount * 100) / 100 } : {}),
+        amount: nextAmount,
+        paidAmount: nextPaid,
+        dueAmount: nextDue,
+        paymentStatus: nextStatus,
+        lastPaymentDate:
+          nextPaid > 0
+            ? prev.lastPaymentDate || input.expenseDate || prev.expenseDate
+            : undefined,
         ...(input.expenseDate !== undefined ? { expenseDate: input.expenseDate } : {}),
         ...(input.billingMonth !== undefined ? { billingMonth: input.billingMonth } : {}),
         ...(input.billingYear !== undefined ? { billingYear: input.billingYear } : {}),
@@ -2984,11 +3063,77 @@ export const mmsService = {
         ...(input.paidTo !== undefined ? { paidTo: input.paidTo.trim() || undefined } : {}),
         ...(input.referenceNo !== undefined ? { referenceNo: input.referenceNo.trim() || undefined } : {}),
         ...(input.notes !== undefined ? { notes: input.notes.trim() || undefined } : {}),
-        updatedAt: new Date().toISOString(),
+        updatedAt: nowIso,
       };
       db.expenses[idx] = updated;
       addAudit(db, actor, 'EXPENSE_UPDATED', 'ExpenseRecord', expenseId, requestId, prev, updated);
       return updated;
+    });
+  },
+
+  async recordExpenseDuePayment(
+    actor: PublicUser,
+    expenseId: string,
+    input: {
+      amount: number;
+      paymentDate: string;
+      paymentMethod: PaymentMethod;
+      referenceNo?: string;
+      notes?: string;
+    },
+    requestId: string
+  ): Promise<{ expense: ExpenseRecord; paymentEntryId: string; appliedAmount: number }> {
+    return mmsRepository.withWriteLock((db) => {
+      if (!Array.isArray(db.expenses)) db.expenses = [];
+      const idx = db.expenses.findIndex((e) => e.expenseId === expenseId);
+      if (idx === -1) throw appError('Expense record not found.', 'RECORD_NOT_FOUND', 404);
+      const prev = normalizeExpenseRecord(db.expenses[idx]);
+
+      let result;
+      try {
+        result = applyExpenseDuePayment(prev, {
+          amount: input.amount,
+          paymentDate: input.paymentDate,
+          paymentMethod: input.paymentMethod,
+          referenceNo: input.referenceNo,
+          notes: input.notes,
+          recordedBy: actor.fullName,
+          paymentId: `EXPPAY-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+        });
+      } catch (err) {
+        throw appError(
+          err instanceof Error ? err.message : 'Invalid expense due payment.',
+          'VALIDATION_ERROR',
+          400
+        );
+      }
+
+      db.expenses[idx] = result.updated;
+      addAudit(
+        db,
+        actor,
+        'EXPENSE_DUE_PAYMENT_RECORDED',
+        'ExpenseRecord',
+        expenseId,
+        requestId,
+        {
+          paidAmount: prev.paidAmount,
+          dueAmount: prev.dueAmount,
+          paymentStatus: prev.paymentStatus,
+        },
+        {
+          paidAmount: result.updated.paidAmount,
+          dueAmount: result.updated.dueAmount,
+          paymentStatus: result.updated.paymentStatus,
+          paymentEntry: result.entry,
+        }
+      );
+
+      return {
+        expense: result.updated,
+        paymentEntryId: result.entry.paymentId,
+        appliedAmount: result.entry.amount,
+      };
     });
   },
 

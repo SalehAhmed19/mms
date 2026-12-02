@@ -2,7 +2,8 @@ import crypto from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import type { ApiResponse, Permission, PublicUser, Student } from '../../src/types/mms';
-import { hasPermission, ROLE_PERMISSIONS } from '../../src/lib/businessRules';
+import { ROLE_PERMISSIONS } from '../../src/lib/businessRules';
+import { isValidTabId } from '../../src/lib/tabAccess';
 import {
   createStudentPayloadSchema,
   normalizeNewStudentInput,
@@ -148,13 +149,32 @@ function requirePermission(permission: Permission) {
     if (!areq.user) {
       return sendErr(areq, res, 401, 'AUTH_REQUIRED', 'Authentication required.');
     }
-    if (!hasPermission(areq.user.role, permission)) {
+    if (!areq.user.permissions.includes(permission)) {
       return sendErr(
         areq,
         res,
         403,
         'ACCESS_DENIED',
-        `Your role (${areq.user.role}) does not have permission for this operation.`
+        `Your account does not have permission for this operation.`
+      );
+    }
+    next();
+  };
+}
+
+function requireAnyPermission(permissions: Permission[]) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const areq = req as AuthenticatedRequest;
+    if (!areq.user) {
+      return sendErr(areq, res, 401, 'AUTH_REQUIRED', 'Authentication required.');
+    }
+    if (!permissions.some((p) => areq.user!.permissions.includes(p))) {
+      return sendErr(
+        areq,
+        res,
+        403,
+        'ACCESS_DENIED',
+        `Your account does not have permission for this operation.`
       );
     }
     next();
@@ -389,15 +409,20 @@ export function createApiRouter() {
   });
 
   // ======================= DASHBOARD =======================
-  router.get('/reports/dashboard', requireAuth, (req, res) => {
-    const areq = req as AuthenticatedRequest;
-    try {
-      const summary = mmsService.getDashboard(areq.user!);
-      sendOk(areq, res, 'Dashboard data retrieved', summary);
-    } catch (err) {
-      handleError(areq, res, err);
+  router.get(
+    '/reports/dashboard',
+    requireAuth,
+    requireAnyPermission(['dashboard.view', 'reports.academic', 'reports.financial', 'reports.attendance']),
+    (req, res) => {
+      const areq = req as AuthenticatedRequest;
+      try {
+        const summary = mmsService.getDashboard(areq.user!);
+        sendOk(areq, res, 'Dashboard data retrieved', summary);
+      } catch (err) {
+        handleError(areq, res, err);
+      }
     }
-  });
+  );
 
   // ======================= STUDENTS =======================
   router.get('/students', requireAuth, requirePermission('students.read'), (req, res) => {
@@ -1356,6 +1381,7 @@ export function createApiRouter() {
       'Other',
     ]),
     amount: z.coerce.number().finite().positive('Amount must be greater than zero').max(100_000_000),
+    paidAmount: z.coerce.number().finite().min(0, 'Paid amount cannot be negative').max(100_000_000).optional(),
     expenseDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD date format'),
     billingMonth: z.coerce.number().int().min(1).max(12),
     billingYear: z.coerce.number().int().min(2020).max(2040),
@@ -1365,7 +1391,15 @@ export function createApiRouter() {
     notes: z.string().trim().max(400).optional().or(z.literal('')),
   });
 
-  router.get('/expenses', requireAuth, requirePermission('finance.read'), (req, res) => {
+  const expenseDuePaymentSchema = z.object({
+    amount: z.coerce.number().finite().positive('Payment amount must be greater than zero').max(100_000_000),
+    paymentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD date format'),
+    paymentMethod: z.enum(['Cash', 'Bank Transfer', 'Mobile Financial Services', 'Other']),
+    referenceNo: z.string().trim().max(80).optional().or(z.literal('')),
+    notes: z.string().trim().max(400).optional().or(z.literal('')),
+  });
+
+  router.get('/expenses', requireAuth, requireAnyPermission(['expenses.read', 'finance.read']), (req, res) => {
     const areq = req as AuthenticatedRequest;
     const billingMonth = req.query.billingMonth ? Number(req.query.billingMonth) : undefined;
     const billingYear = req.query.billingYear ? Number(req.query.billingYear) : undefined;
@@ -1378,7 +1412,7 @@ export function createApiRouter() {
     sendOk(areq, res, 'Institutional expenses retrieved', { expenses });
   });
 
-  router.post('/expenses', requireAuth, requirePermission('finance.write'), async (req, res) => {
+  router.post('/expenses', requireAuth, requireAnyPermission(['expenses.write', 'finance.write']), async (req, res) => {
     const areq = req as AuthenticatedRequest;
     try {
       const parsed = expenseSchema.parse(req.body);
@@ -1392,13 +1426,17 @@ export function createApiRouter() {
         },
         areq.requestId
       );
-      sendOk(areq, res, `Expense "${expense.title}" recorded (৳${expense.amount}).`, { expense }, 201);
+      const dueNote =
+        expense.dueAmount && expense.dueAmount > 0
+          ? ` (Paid ৳${expense.paidAmount ?? 0}, Due ৳${expense.dueAmount})`
+          : '';
+      sendOk(areq, res, `Expense "${expense.title}" recorded (৳${expense.amount})${dueNote}.`, { expense }, 201);
     } catch (err) {
       handleError(areq, res, err);
     }
   });
 
-  router.patch('/expenses/:id', requireAuth, requirePermission('finance.write'), async (req, res) => {
+  router.patch('/expenses/:id', requireAuth, requireAnyPermission(['expenses.write', 'finance.write']), async (req, res) => {
     const areq = req as AuthenticatedRequest;
     try {
       const parsed = expenseSchema.partial().parse(req.body);
@@ -1409,7 +1447,36 @@ export function createApiRouter() {
     }
   });
 
-  router.delete('/expenses/:id', requireAuth, requirePermission('finance.write'), async (req, res) => {
+  router.post('/expenses/:id/payments', requireAuth, requireAnyPermission(['expenses.write', 'finance.write']), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = expenseDuePaymentSchema.parse(req.body);
+      const result = await mmsService.recordExpenseDuePayment(
+        areq.user!,
+        String(req.params.id),
+        {
+          ...parsed,
+          referenceNo: parsed.referenceNo || undefined,
+          notes: parsed.notes || undefined,
+        },
+        areq.requestId
+      );
+      const remaining = result.expense.dueAmount ?? 0;
+      sendOk(
+        areq,
+        res,
+        remaining <= 0
+          ? `Due cleared! Paid ৳${result.appliedAmount} toward "${result.expense.title}".`
+          : `Recorded ৳${result.appliedAmount} due payment for "${result.expense.title}". Remaining due: ৳${remaining}.`,
+        result,
+        201
+      );
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.delete('/expenses/:id', requireAuth, requireAnyPermission(['expenses.write', 'finance.write']), async (req, res) => {
     const areq = req as AuthenticatedRequest;
     try {
       const result = await mmsService.deleteExpense(areq.user!, String(req.params.id), areq.requestId);
@@ -1657,7 +1724,7 @@ export function createApiRouter() {
     sendOk(areq, res, 'System users retrieved', { users: authService.listUsers() });
   });
 
-  router.post('/system/users', requireAuth, requirePermission('users.manage'), async (req, res) => {
+  router.post('/system/users', requireAuth, requireSuperAdmin, async (req, res) => {
     const areq = req as AuthenticatedRequest;
     try {
       const parsed = z.object({
@@ -1665,6 +1732,10 @@ export function createApiRouter() {
         email: z.string().email(),
         password: z.string().min(8),
         role: z.enum(['SUPER_ADMIN', 'ADMIN', 'ATTENDANCE_OPERATOR']),
+        allowedTabs: z
+          .array(z.string().refine((id) => isValidTabId(id), 'Invalid MMS tab identifier'))
+          .max(50)
+          .optional(),
       }).parse(req.body);
       const user = await authService.createUser(areq.user!, parsed, areq.requestId);
       sendOk(areq, res, 'User account created', { user }, 201);
@@ -1673,7 +1744,30 @@ export function createApiRouter() {
     }
   });
 
-  router.patch('/system/users/:id/status', requireAuth, requirePermission('users.manage'), async (req, res) => {
+  router.patch('/system/users/:id/access', requireAuth, requireSuperAdmin, async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z.object({
+        role: z.enum(['SUPER_ADMIN', 'ADMIN', 'ATTENDANCE_OPERATOR']).optional(),
+        allowedTabs: z
+          .array(z.string().refine((id) => isValidTabId(id), 'Invalid MMS tab identifier'))
+          .max(50)
+          .nullable()
+          .optional(),
+      }).parse(req.body);
+      const user = await authService.updateUserAccess(
+        areq.user!,
+        String(req.params.id),
+        parsed,
+        areq.requestId
+      );
+      sendOk(areq, res, 'User tab access updated', { user });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.patch('/system/users/:id/status', requireAuth, requireSuperAdmin, async (req, res) => {
     const areq = req as AuthenticatedRequest;
     try {
       const { status } = z.object({ status: z.enum(['Active', 'Inactive']) }).parse(req.body);

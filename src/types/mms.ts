@@ -13,6 +13,8 @@ export type Permission =
   | 'batches.private'
   | 'finance.read'
   | 'finance.write'
+  | 'expenses.read'
+  | 'expenses.write'
   | 'payments.collect'
   | 'payments.reverse'
   | 'fines.manage'
@@ -79,6 +81,8 @@ export interface UserRecord {
   passwordHash: string;
   passwordSalt: string;
   preferredLanguage: 'en' | 'bn';
+  /** Optional Super-Admin-assigned subset of MMS navigation tab IDs for non-SUPER_ADMIN users */
+  allowedTabs?: string[];
   createdAt: string;
   lastLoginAt?: string;
 }
@@ -543,11 +547,35 @@ export type ExpenseCategory =
   | 'Equipment'
   | 'Other';
 
+export type ExpensePaymentStatus = 'Paid' | 'Partial' | 'Unpaid';
+
+export interface ExpensePaymentEntry {
+  paymentId: string;
+  amount: number;
+  paymentDate: string; // YYYY-MM-DD (Asia/Dhaka)
+  paymentMethod: PaymentMethod;
+  referenceNo?: string;
+  notes?: string;
+  recordedBy: string;
+  recordedAt: string;
+}
+
 export interface ExpenseRecord {
   expenseId: string;
   title: string;
   category: ExpenseCategory;
+  /** Total billed / incurred expense amount (BDT) */
   amount: number;
+  /** Cash paid so far toward this expense (defaults to amount for legacy records) */
+  paidAmount?: number;
+  /** Remaining payable vendor due = max(0, amount - paidAmount) */
+  dueAmount?: number;
+  /** Derived status: Paid | Partial | Unpaid */
+  paymentStatus?: ExpensePaymentStatus;
+  /** Date of the most recent payment / due settlement */
+  lastPaymentDate?: string;
+  /** History of initial payment and subsequent due-settlement installments */
+  paymentHistory?: ExpensePaymentEntry[];
   expenseDate: string; // YYYY-MM-DD (Asia/Dhaka)
   billingMonth: number; // 1-12
   billingYear: number;

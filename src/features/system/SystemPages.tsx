@@ -21,6 +21,7 @@ import {
   AlertTriangle,
   Trash2,
   FlaskConical,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { apiRequest } from '../../services/api/apiClient';
 import { useAuth } from '../../contexts/AuthContext';
@@ -48,38 +49,260 @@ import {
 } from '../../components/ui/primitives';
 import { formatDateTimeDhaka } from '../../lib/utils';
 import { isSafeGoogleDriveUrl, validateAppsScriptWebAppUrl } from '../../lib/googleSheetsSync';
+import {
+  getGroupedTabDefinitions,
+  TAB_DEFINITION_BY_ID,
+} from '../../lib/tabAccess';
+
+const GROUPED_MMS_TABS = getGroupedTabDefinitions();
+
+function TabAccessSelector({
+  role,
+  accessMode,
+  selectedTabs,
+  language,
+  onChangeMode,
+  onChangeTabs,
+}: {
+  role: UserRole;
+  accessMode: 'role_default' | 'custom_tabs';
+  selectedTabs: string[];
+  language: 'en' | 'bn';
+  onChangeMode: (mode: 'role_default' | 'custom_tabs') => void;
+  onChangeTabs: (tabs: string[]) => void;
+}) {
+  if (role === 'SUPER_ADMIN') {
+    return (
+      <div className="rounded-[12px] border border-[#E7EBF2] bg-[#F8FAFC] p-3 text-[12px] text-[#475569]">
+        {language === 'bn'
+          ? 'Super Admin সব ট্যাব ও সিস্টেম কন্ট্রোলের সম্পূর্ণ অ্যাক্সেস রাখেন।'
+          : 'Super Admin always retains unrestricted access to all MMS tabs and system controls.'}
+      </div>
+    );
+  }
+
+  const toggleTab = (tabId: string) => {
+    if (selectedTabs.includes(tabId)) {
+      onChangeTabs(selectedTabs.filter((id) => id !== tabId));
+    } else {
+      onChangeTabs([...selectedTabs, tabId]);
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => onChangeMode('role_default')}
+          className={`rounded-[10px] border px-3 py-2 text-left text-[12px] font-semibold transition-colors ${
+            accessMode === 'role_default'
+              ? 'border-[#4263EB] bg-[#EEF2FF] text-[#2B43B8]'
+              : 'border-[#E7EBF2] bg-white text-[#475569] hover:bg-[#F8FAFC]'
+          }`}
+        >
+          <div>{language === 'bn' ? 'রোল ডিফল্ট অ্যাক্সেস' : 'Standard Role Default'}</div>
+          <div className="font-normal text-[11px] opacity-80">
+            {language === 'bn' ? 'রোলের সব ডিফল্ট ট্যাব' : 'All default tabs for this role'}
+          </div>
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeMode('custom_tabs')}
+          className={`rounded-[10px] border px-3 py-2 text-left text-[12px] font-semibold transition-colors ${
+            accessMode === 'custom_tabs'
+              ? 'border-[#4263EB] bg-[#EEF2FF] text-[#2B43B8]'
+              : 'border-[#E7EBF2] bg-white text-[#475569] hover:bg-[#F8FAFC]'
+          }`}
+        >
+          <div>{language === 'bn' ? 'নির্দিষ্ট ট্যাব অ্যাক্সেস' : 'Specific Tabs Only'}</div>
+          <div className="font-normal text-[11px] opacity-80">
+            {language === 'bn'
+              ? 'শুধু নির্বাচিত ট্যাবগুলো দেখতে পারবে'
+              : 'Restrict strictly to chosen tabs'}
+          </div>
+        </button>
+      </div>
+
+      {accessMode === 'custom_tabs' && (
+        <div className="rounded-[12px] border border-[#E7EBF2] bg-[#FAFBFD] p-3 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#E7EBF2]">
+            <div className="text-[12px] font-semibold text-[#172033]">
+              {language === 'bn'
+                ? `নির্বাচিত ট্যাব (${selectedTabs.length})`
+                : `Selected Tabs (${selectedTabs.length})`}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => onChangeTabs(['expenses'])}
+                className="px-2.5 py-1 rounded-[8px] border border-[#C7D2FE] bg-white text-[11px] font-semibold text-[#3B5BDB] hover:bg-[#EEF2FF]"
+              >
+                {language === 'bn' ? 'শুধু খরচ (Expenses Only)' : 'Expenses Only'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeTabs(['qr-scanner', 'attendance-records', 'daily-attendance'])}
+                className="px-2.5 py-1 rounded-[8px] border border-[#E7EBF2] bg-white text-[11px] font-medium text-[#475569] hover:bg-[#F1F5F9]"
+              >
+                {language === 'bn' ? 'উপস্থিতি ডেস্ক' : 'Attendance Desk'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeTabs([])}
+                className="px-2.5 py-1 rounded-[8px] border border-[#E7EBF2] bg-white text-[11px] font-medium text-[#64748B] hover:bg-[#F1F5F9]"
+              >
+                {language === 'bn' ? 'সব মুছুন' : 'Clear'}
+              </button>
+            </div>
+          </div>
+
+          <div className="max-h-64 overflow-y-auto pr-1 space-y-3">
+            {GROUPED_MMS_TABS.map((group) => (
+              <div key={group.groupId}>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[#64748B] mb-1.5">
+                  {language === 'bn' ? group.groupLabelBn : group.groupLabelEn}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {group.tabs.map((tab) => {
+                    const checked = selectedTabs.includes(tab.id);
+                    return (
+                      <label
+                        key={tab.id}
+                        className={`flex items-center gap-2 rounded-[8px] border px-2.5 py-1.5 text-[12px] cursor-pointer transition-colors ${
+                          checked
+                            ? 'border-[#4263EB] bg-[#EEF2FF] text-[#172033] font-semibold'
+                            : 'border-[#E7EBF2] bg-white text-[#475569] hover:bg-[#F8FAFC]'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleTab(tab.id)}
+                          className="h-3.5 w-3.5 accent-[#4263EB]"
+                        />
+                        <span className="truncate">
+                          {language === 'bn' ? `${tab.labelBn} (${tab.labelEn})` : tab.labelEn}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {selectedTabs.length === 0 && (
+            <p className="text-[11px] text-[#B45309] bg-[#FEF3C7] border border-[#FDE68A] rounded-[8px] px-2.5 py-1.5">
+              {language === 'bn'
+                ? 'অন্তত একটি ট্যাব নির্বাচন করুন (যেমন: প্রতিষ্ঠানের খরচ)।'
+                : 'Select at least one tab to restrict access, or switch back to Standard Role Default.'}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function UserManagementPage() {
-  const { can, notify } = useAuth();
+  const { user: currentUser, can, language, notify } = useAuth();
   const queryClient = useQueryClient();
+
+  // Create modal state
   const [open, setOpen] = useState(false);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<UserRole>('ADMIN');
+  const [createAccessMode, setCreateAccessMode] = useState<'role_default' | 'custom_tabs'>('role_default');
+  const [createSelectedTabs, setCreateSelectedTabs] = useState<string[]>([]);
+
+  // Manage Access modal state
+  const [accessTarget, setAccessTarget] = useState<PublicUser | null>(null);
+  const [editRole, setEditRole] = useState<UserRole>('ADMIN');
+  const [editAccessMode, setEditAccessMode] = useState<'role_default' | 'custom_tabs'>('role_default');
+  const [editSelectedTabs, setEditSelectedTabs] = useState<string[]>([]);
 
   const canManage = can('users.manage');
+  const isSuperAdmin = currentUser?.role === 'SUPER_ADMIN';
   const query = useQuery({
     queryKey: ['system-users'],
     queryFn: async () => (await apiRequest<{ users: PublicUser[] }>('/system/users')).data!.users,
     enabled: canManage,
   });
 
+  const openCreateModal = () => {
+    setFullName('');
+    setEmail('');
+    setPassword('');
+    setRole('ADMIN');
+    setCreateAccessMode('role_default');
+    setCreateSelectedTabs([]);
+    setOpen(true);
+  };
+
+  const openAccessModal = (target: PublicUser) => {
+    setAccessTarget(target);
+    setEditRole(target.role);
+    if (target.role !== 'SUPER_ADMIN' && Array.isArray(target.allowedTabs) && target.allowedTabs.length > 0) {
+      setEditAccessMode('custom_tabs');
+      setEditSelectedTabs([...target.allowedTabs]);
+    } else {
+      setEditAccessMode('role_default');
+      setEditSelectedTabs([]);
+    }
+  };
+
   const createMutation = useMutation({
-    mutationFn: () =>
-      apiRequest('/system/users', {
+    mutationFn: () => {
+      if (role !== 'SUPER_ADMIN' && createAccessMode === 'custom_tabs' && createSelectedTabs.length === 0) {
+        throw new Error('Please select at least one tab for Specific Tabs Only access.');
+      }
+      return apiRequest('/system/users', {
         method: 'POST',
-        body: { fullName, email, password, role },
-      }),
+        body: {
+          fullName,
+          email,
+          password,
+          role,
+          ...(role !== 'SUPER_ADMIN' && createAccessMode === 'custom_tabs'
+            ? { allowedTabs: createSelectedTabs }
+            : {}),
+        },
+      });
+    },
     onSuccess: (res) => {
       notify({ variant: 'success', title: res.message });
       queryClient.invalidateQueries({ queryKey: ['system-users'] });
       setOpen(false);
-      setFullName('');
-      setEmail('');
-      setPassword('');
     },
     onError: (err: Error) => notify({ variant: 'error', title: 'Creation failed', description: err.message }),
+  });
+
+  const updateAccessMutation = useMutation({
+    mutationFn: () => {
+      if (!accessTarget) throw new Error('No user selected');
+      if (editRole !== 'SUPER_ADMIN' && editAccessMode === 'custom_tabs' && editSelectedTabs.length === 0) {
+        throw new Error('Please select at least one tab, or switch to Standard Role Default.');
+      }
+      return apiRequest(`/system/users/${accessTarget.userId}/access`, {
+        method: 'PATCH',
+        body: {
+          role: editRole,
+          allowedTabs:
+            editRole === 'SUPER_ADMIN' || editAccessMode === 'role_default'
+              ? null
+              : editSelectedTabs,
+        },
+      });
+    },
+    onSuccess: (res) => {
+      notify({ variant: 'success', title: res.message });
+      queryClient.invalidateQueries({ queryKey: ['system-users'] });
+      setAccessTarget(null);
+    },
+    onError: (err: Error) => notify({ variant: 'error', title: 'Access update failed', description: err.message }),
   });
 
   const toggleMutation = useMutation({
@@ -98,12 +321,14 @@ export function UserManagementPage() {
     <div>
       <PageHeader
         title="User Management"
-        description="Provision Super Admin, Admin, and Attendance Operator accounts with server-enforced RBAC."
+        description="Provision accounts and grant either full role defaults or specific MMS tabs (e.g., Institutional Expenses only) with server-enforced RBAC."
         actions={
-          <Button size="sm" onClick={() => setOpen(true)}>
-            <Plus className="h-4 w-4" />
-            Add User Account
-          </Button>
+          isSuperAdmin ? (
+            <Button size="sm" onClick={openCreateModal}>
+              <Plus className="h-4 w-4" />
+              Add User Account
+            </Button>
+          ) : null
         }
       />
 
@@ -118,68 +343,189 @@ export function UserManagementPage() {
                   <th className="px-4 py-3">User Name</th>
                   <th className="px-4 py-3">Email</th>
                   <th className="px-4 py-3">Role</th>
+                  <th className="px-4 py-3">Tab Access Scope</th>
                   <th className="px-4 py-3">Last Login</th>
                   <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Action</th>
+                  <th className="px-4 py-3">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E7EBF2]">
-                {(query.data || []).map((u) => (
-                  <tr key={u.userId} className="hover:bg-[#F8FAFC]">
-                    <td className="px-4 py-3 font-semibold text-[#172033]">{u.fullName}</td>
-                    <td className="px-4 py-3 text-[#64748B]">{u.email}</td>
-                    <td className="px-4 py-3">
-                      <span className="font-mono text-[11px] font-semibold px-2 py-0.5 rounded bg-[#EEF2FF] text-[#4263EB]">
-                        {u.role}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-[12px] text-[#64748B]">{formatDateTimeDhaka(u.lastLoginAt)}</td>
-                    <td className="px-4 py-3"><StatusBadge status={u.status} /></td>
-                    <td className="px-4 py-3">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() =>
-                          toggleMutation.mutate({
-                            id: u.userId,
-                            status: u.status === 'Active' ? 'Inactive' : 'Active',
-                          })
-                        }
-                      >
-                        {u.status === 'Active' ? 'Deactivate' : 'Activate'}
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
+                {(query.data || []).map((u) => {
+                  const customTabs =
+                    u.role !== 'SUPER_ADMIN' && Array.isArray(u.allowedTabs) && u.allowedTabs.length > 0
+                      ? u.allowedTabs
+                      : null;
+                  const isSelf = u.userId === currentUser?.userId;
+                  return (
+                    <tr key={u.userId} className="hover:bg-[#F8FAFC]">
+                      <td className="px-4 py-3 font-semibold text-[#172033]">{u.fullName}</td>
+                      <td className="px-4 py-3 text-[#64748B]">{u.email}</td>
+                      <td className="px-4 py-3">
+                        <span className="font-mono text-[11px] font-semibold px-2 py-0.5 rounded bg-[#EEF2FF] text-[#4263EB]">
+                          {u.role}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3">
+                        {customTabs ? (
+                          <div className="space-y-1">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded bg-[#FEF3C7] text-[#92400E] text-[11px] font-semibold">
+                              Custom: {customTabs.length} Tab{customTabs.length > 1 ? 's' : ''}
+                            </span>
+                            <div className="flex flex-wrap gap-1 max-w-[260px]">
+                              {customTabs.slice(0, 3).map((tabId) => {
+                                const def = TAB_DEFINITION_BY_ID.get(tabId);
+                                return (
+                                  <span
+                                    key={tabId}
+                                    className="px-1.5 py-0.5 rounded bg-[#F1F5F9] text-[#334155] text-[10px] font-medium"
+                                  >
+                                    {def ? (language === 'bn' ? def.labelBn : def.labelEn) : tabId}
+                                  </span>
+                                );
+                              })}
+                              {customTabs.length > 3 && (
+                                <span className="text-[10px] text-[#64748B] font-medium">
+                                  +{customTabs.length - 3} more
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-[12px] text-[#475569]">
+                            {u.role === 'SUPER_ADMIN' ? 'All Tabs (Full Access)' : 'Role Default Tabs'}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-[12px] text-[#64748B]">{formatDateTimeDhaka(u.lastLoginAt)}</td>
+                      <td className="px-4 py-3"><StatusBadge status={u.status} /></td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {isSuperAdmin && !isSelf && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => openAccessModal(u)}
+                            >
+                              <SlidersHorizontal className="h-3.5 w-3.5" />
+                              Manage Tabs
+                            </Button>
+                          )}
+                          {isSuperAdmin && !isSelf && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() =>
+                                toggleMutation.mutate({
+                                  id: u.userId,
+                                  status: u.status === 'Active' ? 'Inactive' : 'Active',
+                                })
+                              }
+                            >
+                              {u.status === 'Active' ? 'Deactivate' : 'Activate'}
+                            </Button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         )}
       </Card>
 
-      <Modal open={open} onClose={() => setOpen(false)} title="Create System User">
+      <Modal
+        open={open}
+        onClose={() => setOpen(false)}
+        title="Create System User"
+        description="Assign a standard role or restrict this user strictly to specific MMS tabs."
+        size="lg"
+      >
         <div className="space-y-4">
-          <Field label="Full Name" required>
-            <input value={fullName} onChange={(e) => setFullName(e.target.value)} className={inputClass} />
-          </Field>
-          <Field label="Email Address" required>
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className={inputClass} />
-          </Field>
-          <Field label="Initial Password (min 8 chars)" required>
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className={inputClass} />
-          </Field>
-          <Field label="Role" required>
-            <select value={role} onChange={(e) => setRole(e.target.value as UserRole)} className={selectClass}>
-              <option value="ADMIN">Admin (Operations & Finance)</option>
-              <option value="ATTENDANCE_OPERATOR">Attendance Operator (QR Scanning Only)</option>
-              <option value="SUPER_ADMIN">Super Admin (Full Governance & Private Batches)</option>
-            </select>
-          </Field>
-          <div className="flex justify-end gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Field label="Full Name" required>
+              <input value={fullName} onChange={(e) => setFullName(e.target.value)} className={inputClass} />
+            </Field>
+            <Field label="Email Address" required>
+              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className={inputClass} />
+            </Field>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Field label="Initial Password (min 8 chars)" required>
+              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className={inputClass} />
+            </Field>
+            <Field label="Base Role" required>
+              <select value={role} onChange={(e) => setRole(e.target.value as UserRole)} className={selectClass}>
+                <option value="ADMIN">Admin (Operations & Finance)</option>
+                <option value="ATTENDANCE_OPERATOR">Attendance Operator (QR Scanning Only)</option>
+                <option value="SUPER_ADMIN">Super Admin (Full Governance & Private Batches)</option>
+              </select>
+            </Field>
+          </div>
+
+          <TabAccessSelector
+            role={role}
+            accessMode={createAccessMode}
+            selectedTabs={createSelectedTabs}
+            language={language}
+            onChangeMode={setCreateAccessMode}
+            onChangeTabs={setCreateSelectedTabs}
+          />
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-[#E7EBF2]">
             <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
             <Button onClick={() => createMutation.mutate()} loading={createMutation.isPending}>Create Account</Button>
           </div>
         </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(accessTarget)}
+        onClose={() => setAccessTarget(null)}
+        title={accessTarget ? `Manage Tab Access — ${accessTarget.fullName}` : 'Manage Tab Access'}
+        description="Changes take effect immediately on the user's next request."
+        size="lg"
+      >
+        {accessTarget && (
+          <div className="space-y-4">
+            <div className="rounded-[10px] border border-[#E7EBF2] bg-[#F8FAFC] px-3 py-2 text-[12px] text-[#475569] flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-[#172033]">{accessTarget.email}</span>
+              <span className="font-mono text-[11px]">{accessTarget.userId}</span>
+            </div>
+
+            <Field label="Base Role" required>
+              <select
+                value={editRole}
+                onChange={(e) => setEditRole(e.target.value as UserRole)}
+                className={selectClass}
+              >
+                <option value="ADMIN">Admin (Operations & Finance)</option>
+                <option value="ATTENDANCE_OPERATOR">Attendance Operator (QR Scanning Only)</option>
+                <option value="SUPER_ADMIN">Super Admin (Full Governance & Private Batches)</option>
+              </select>
+            </Field>
+
+            <TabAccessSelector
+              role={editRole}
+              accessMode={editAccessMode}
+              selectedTabs={editSelectedTabs}
+              language={language}
+              onChangeMode={setEditAccessMode}
+              onChangeTabs={setEditSelectedTabs}
+            />
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#E7EBF2]">
+              <Button variant="outline" onClick={() => setAccessTarget(null)}>Cancel</Button>
+              <Button
+                onClick={() => updateAccessMutation.mutate()}
+                loading={updateAccessMutation.isPending}
+              >
+                Save Access Changes
+              </Button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

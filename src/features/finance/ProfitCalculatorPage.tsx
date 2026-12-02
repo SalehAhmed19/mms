@@ -392,11 +392,15 @@ export function ProfitCalculatorPage() {
 
             <Card className="p-4">
               <div className="text-[12px] font-medium text-[#64748B]">
-                Expenses &amp; Charity Reserve
+                {basis === 'projected' ? 'Expenses (Incurred) & Charity' : 'Expenses (Cash Paid) & Charity'}
               </div>
               <div className="mt-2">
                 <SensitiveAmount
-                  amount={totals.totalExpenses + totals.extraSimulatedExpense + totals.totalCharityReserve}
+                  amount={
+                    (basis === 'projected' ? totals.totalExpenses : totals.totalExpensesPaid) +
+                    totals.extraSimulatedExpense +
+                    totals.totalCharityReserve
+                  }
                   withDecimals
                   size="lg"
                   label="Expenses and charity reserve"
@@ -404,7 +408,10 @@ export function ProfitCalculatorPage() {
                 />
               </div>
               <div className="mt-1.5 text-[11.5px] text-[#64748B]">
-                {snapshot.monthlyExpenses.length} logged expense(s) + charity reserve
+                {snapshot.monthlyExpenses.length} expense(s)
+                {totals.totalExpensesDue > 0
+                  ? ` · ৳${totals.totalExpensesDue.toLocaleString()} unpaid due (বাকী)`
+                  : ' + charity reserve'}
               </div>
             </Card>
 
@@ -530,9 +537,17 @@ export function ProfitCalculatorPage() {
                 />
                 <WaterfallRow
                   sign="−"
-                  label="Monthly Institutional Expenses"
-                  sublabel={`${snapshot.monthlyExpenses.length} logged expense(s) in ${periodTitle}`}
-                  amount={totals.totalExpenses}
+                  label={
+                    basis === 'projected'
+                      ? 'Monthly Institutional Expenses (Total Incurred)'
+                      : 'Monthly Institutional Expenses (Cash Paid)'
+                  }
+                  sublabel={
+                    totals.totalExpensesDue > 0
+                      ? `${snapshot.monthlyExpenses.length} expense(s) in ${periodTitle} · Paid ৳${totals.totalExpensesPaid.toLocaleString()}, Unpaid Due ৳${totals.totalExpensesDue.toLocaleString()}`
+                      : `${snapshot.monthlyExpenses.length} logged expense(s) in ${periodTitle}`
+                  }
+                  amount={basis === 'projected' ? totals.totalExpenses : totals.totalExpensesPaid}
                   tone="deduct"
                 />
                 {totals.extraSimulatedExpense > 0 && (

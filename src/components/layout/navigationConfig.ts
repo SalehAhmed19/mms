@@ -87,7 +87,7 @@ export const NAVIGATION_GROUPS: NavGroupConfig[] = [
       { id: 'fine-exemptions', labelKey: 'nav.items.fineExemptions', path: '/mms-administration/fine-exemptions', icon: Scale, permission: 'finance.read' },
       { id: 'teacher-settlements', labelKey: 'nav.items.teacherSettlements', path: '/mms-administration/teacher-settlements', icon: CheckSquare, permission: 'finance.read' },
       { id: 'charity-ledger', labelKey: 'nav.items.charityLedger', path: '/mms-administration/charity-ledger', icon: HeartHandshake, permission: 'finance.read' },
-      { id: 'expenses', labelKey: 'nav.items.expenses', path: '/mms-administration/expenses', icon: TrendingDown, permission: 'finance.read' },
+      { id: 'expenses', labelKey: 'nav.items.expenses', path: '/mms-administration/expenses', icon: TrendingDown, permission: 'expenses.read' },
       { id: 'profit-calculator', labelKey: 'nav.items.profitCalculator', path: '/mms-administration/profit-calculator', icon: Calculator, permission: 'finance.read' },
     ],
   },

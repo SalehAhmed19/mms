@@ -9,6 +9,7 @@ import type {
   Course,
   DiscountRecord,
   Enrollment,
+  ExpenseRecord,
   FeeObligation,
   FeeStructure,
   FinancialLedgerEntry,
@@ -30,6 +31,7 @@ import type {
   UserRecord,
   WebsiteSettings,
 } from '../types/mms';
+import { normalizeExpenseRecord } from './expenseAccounting';
 
 export interface AppsScriptUrlValidationResult {
   valid: boolean;
@@ -183,6 +185,7 @@ export interface SnapshotSourceData {
   revenueAllocations: RevenueAllocation[];
   teacherSettlements: TeacherSettlement[];
   teacherSalaries: TeacherSalaryRecord[];
+  expenses?: ExpenseRecord[];
   charityLedger: CharityLedgerEntry[];
   qrTokens: QRToken[];
   attendanceSessions: AttendanceSession[];
@@ -209,12 +212,13 @@ function cell(v: unknown): string | number | boolean {
 export function buildWorkbookSnapshotPayload(data: SnapshotSourceData): WorkbookSnapshotPayload {
   const sheets: Record<string, SheetTablePayload> = {
     Users: {
-      headers: ['userId', 'email', 'fullName', 'role', 'status', 'preferredLanguage', 'createdAt'],
+      headers: ['userId', 'email', 'fullName', 'role', 'allowedTabs', 'status', 'preferredLanguage', 'createdAt'],
       rows: data.users.map((u) => [
         cell(u.userId),
         cell(u.email),
         cell(u.fullName),
         cell(u.role),
+        cell(u.allowedTabs && u.allowedTabs.length > 0 ? u.allowedTabs : 'ROLE_DEFAULT'),
         cell(u.status),
         cell(u.preferredLanguage),
         cell(u.createdAt),
@@ -418,6 +422,22 @@ export function buildWorkbookSnapshotPayload(data: SnapshotSourceData): Workbook
         cell(c.charityId), cell(c.entryType), cell(c.sourcePaymentId), cell(c.amount), cell(c.balanceAfter),
         cell(c.beneficiary), cell(c.purpose), cell(c.date), cell(c.recordedBy), cell(c.createdAt),
       ]),
+    },
+    Expenses: {
+      headers: [
+        'expenseId', 'title', 'category', 'amount', 'paidAmount', 'dueAmount', 'paymentStatus',
+        'expenseDate', 'lastPaymentDate', 'billingMonth', 'billingYear',
+        'paymentMethod', 'paidTo', 'referenceNo', 'notes', 'recordedBy', 'updatedAt',
+      ],
+      rows: (data.expenses || []).map((raw) => {
+        const e = normalizeExpenseRecord(raw);
+        return [
+          cell(e.expenseId), cell(e.title), cell(e.category), cell(e.amount), cell(e.paidAmount),
+          cell(e.dueAmount), cell(e.paymentStatus), cell(e.expenseDate), cell(e.lastPaymentDate),
+          cell(e.billingMonth), cell(e.billingYear), cell(e.paymentMethod), cell(e.paidTo),
+          cell(e.referenceNo), cell(e.notes), cell(e.recordedBy), cell(e.updatedAt),
+        ];
+      }),
     },
     QRTokens: {
       headers: ['qrTokenId', 'personId', 'personType', 'status', 'issuedAt', 'revokedAt'],

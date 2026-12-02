@@ -46,6 +46,7 @@ import {
   normalizeWebsiteSettings,
   shouldAcceptRemoteSnapshot,
 } from '../../src/lib/publicWebsite';
+import { normalizeExpenseRecord } from '../../src/lib/expenseAccounting';
 import {
   calculateMonthlyFineAndStatus,
   calculateRevenueDistribution,
@@ -2184,6 +2185,7 @@ function normalizeDatabaseSchema(db: MmsDatabaseSchema): MmsDatabaseSchema {
   if (!Array.isArray(db.studentAccounts)) db.studentAccounts = [];
   if (!Array.isArray(db.studentPaymentRequests)) db.studentPaymentRequests = [];
   if (!Array.isArray(db.expenses)) db.expenses = [];
+  else db.expenses = db.expenses.map((e) => normalizeExpenseRecord(e));
   if (!Array.isArray(db.admissionInquiries)) db.admissionInquiries = [];
   db.websiteSettings = normalizeWebsiteSettings(db.websiteSettings, {
     includeDefaultOffers: Boolean(db.systemSettings?.demoMode),

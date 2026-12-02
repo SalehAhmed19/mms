@@ -8,8 +8,9 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { AppShell } from './components/layout/AppShell';
-import { ToastHost, LoadingSkeleton } from './components/ui/primitives';
+import { AccessRestrictedPanel, ToastHost, LoadingSkeleton } from './components/ui/primitives';
 import { PrivacyBlurProvider } from './components/ui/SensitiveAmount';
+import { getDefaultMmsRoute } from './lib/tabAccess';
 import { AuthPage } from './features/auth/AuthPage';
 import { PublicWebsitePage } from './features/website/PublicWebsitePage';
 import { WebsiteAdminPage } from './features/website/WebsiteAdminPage';
@@ -121,8 +122,22 @@ function LegacyRedirectFallback() {
   return <Navigate to="/" replace />;
 }
 
+function TabRouteGuard({
+  tabId,
+  children,
+}: {
+  tabId: string;
+  children: React.ReactNode;
+}) {
+  const { canTab } = useAuth();
+  if (!canTab(tabId)) {
+    return <AccessRestrictedPanel />;
+  }
+  return <>{children}</>;
+}
+
 function MmsAdministrationRoutes() {
-  const { user, loading } = useAuth();
+  const { user, loading, canTab } = useAuth();
 
   if (loading) {
     return (
@@ -148,10 +163,7 @@ function MmsAdministrationRoutes() {
     );
   }
 
-  const defaultRoute =
-    user.role === 'ATTENDANCE_OPERATOR'
-      ? '/mms-administration/attendance/scanner'
-      : '/mms-administration';
+  const defaultRoute = getDefaultMmsRoute(user);
 
   return (
     <Routes>
@@ -159,62 +171,62 @@ function MmsAdministrationRoutes() {
         <Route
           index
           element={
-            user.role === 'ATTENDANCE_OPERATOR' ? (
-              <Navigate to="/mms-administration/attendance/scanner" replace />
-            ) : (
+            canTab('dashboard') ? (
               <DashboardPage />
+            ) : (
+              <Navigate to={defaultRoute} replace />
             )
           }
         />
 
         {/* Academic */}
-        <Route path="students" element={<StudentsPage />} />
-        <Route path="students/:id" element={<StudentDetailsPage />} />
-        <Route path="teachers" element={<TeachersStaffPage defaultTab="teachers" />} />
-        <Route path="teachers/:id" element={<TeacherDetailsPage />} />
-        <Route path="staff" element={<TeachersStaffPage defaultTab="staff" />} />
-        <Route path="courses" element={<CoursesPage />} />
-        <Route path="subjects" element={<SubjectsPage />} />
-        <Route path="batches" element={<BatchesPage />} />
-        <Route path="enrollments" element={<EnrollmentsPage />} />
-        <Route path="academics/reports" element={<AcademicReportsGeneratorPage />} />
-        <Route path="academics/routine" element={<ClassRoutinePage />} />
+        <Route path="students" element={<TabRouteGuard tabId="students"><StudentsPage /></TabRouteGuard>} />
+        <Route path="students/:id" element={<TabRouteGuard tabId="students"><StudentDetailsPage /></TabRouteGuard>} />
+        <Route path="teachers" element={<TabRouteGuard tabId="teachers"><TeachersStaffPage defaultTab="teachers" /></TabRouteGuard>} />
+        <Route path="teachers/:id" element={<TabRouteGuard tabId="teachers"><TeacherDetailsPage /></TabRouteGuard>} />
+        <Route path="staff" element={<TabRouteGuard tabId="teachers"><TeachersStaffPage defaultTab="staff" /></TabRouteGuard>} />
+        <Route path="courses" element={<TabRouteGuard tabId="courses"><CoursesPage /></TabRouteGuard>} />
+        <Route path="subjects" element={<TabRouteGuard tabId="subjects"><SubjectsPage /></TabRouteGuard>} />
+        <Route path="batches" element={<TabRouteGuard tabId="batches"><BatchesPage /></TabRouteGuard>} />
+        <Route path="enrollments" element={<TabRouteGuard tabId="enrollments"><EnrollmentsPage /></TabRouteGuard>} />
+        <Route path="academics/reports" element={<TabRouteGuard tabId="academic-report-generator"><AcademicReportsGeneratorPage /></TabRouteGuard>} />
+        <Route path="academics/routine" element={<TabRouteGuard tabId="class-routine"><ClassRoutinePage /></TabRouteGuard>} />
 
         {/* Finance */}
-        <Route path="fees" element={<FeeManagementPage />} />
-        <Route path="payments" element={<PaymentsPage />} />
-        <Route path="obligations" element={<MonthlyObligationsPage />} />
-        <Route path="late-fines" element={<LateFinesPage />} />
-        <Route path="fee-applications" element={<FeeApplicationsPage />} />
-        <Route path="fine-exemptions" element={<FineExemptionsPage />} />
-        <Route path="teacher-settlements" element={<TeacherSettlementsPage />} />
-        <Route path="charity-ledger" element={<CharityLedgerPage />} />
-        <Route path="expenses" element={<ExpensesPage />} />
-        <Route path="profit-calculator" element={<ProfitCalculatorPage />} />
+        <Route path="fees" element={<TabRouteGuard tabId="fee-management"><FeeManagementPage /></TabRouteGuard>} />
+        <Route path="payments" element={<TabRouteGuard tabId="payments"><PaymentsPage /></TabRouteGuard>} />
+        <Route path="obligations" element={<TabRouteGuard tabId="obligations"><MonthlyObligationsPage /></TabRouteGuard>} />
+        <Route path="late-fines" element={<TabRouteGuard tabId="late-fines"><LateFinesPage /></TabRouteGuard>} />
+        <Route path="fee-applications" element={<TabRouteGuard tabId="fee-applications"><FeeApplicationsPage /></TabRouteGuard>} />
+        <Route path="fine-exemptions" element={<TabRouteGuard tabId="fine-exemptions"><FineExemptionsPage /></TabRouteGuard>} />
+        <Route path="teacher-settlements" element={<TabRouteGuard tabId="teacher-settlements"><TeacherSettlementsPage /></TabRouteGuard>} />
+        <Route path="charity-ledger" element={<TabRouteGuard tabId="charity-ledger"><CharityLedgerPage /></TabRouteGuard>} />
+        <Route path="expenses" element={<TabRouteGuard tabId="expenses"><ExpensesPage /></TabRouteGuard>} />
+        <Route path="profit-calculator" element={<TabRouteGuard tabId="profit-calculator"><ProfitCalculatorPage /></TabRouteGuard>} />
 
         {/* Attendance */}
-        <Route path="attendance/scanner" element={<QrScannerPage />} />
-        <Route path="attendance/records" element={<AttendanceRecordsPage />} />
-        <Route path="attendance/daily" element={<DailyAttendancePage />} />
-        <Route path="attendance/reports" element={<AttendanceReportsPage />} />
+        <Route path="attendance/scanner" element={<TabRouteGuard tabId="qr-scanner"><QrScannerPage /></TabRouteGuard>} />
+        <Route path="attendance/records" element={<TabRouteGuard tabId="attendance-records"><AttendanceRecordsPage /></TabRouteGuard>} />
+        <Route path="attendance/daily" element={<TabRouteGuard tabId="daily-attendance"><DailyAttendancePage /></TabRouteGuard>} />
+        <Route path="attendance/reports" element={<TabRouteGuard tabId="attendance-reports"><AttendanceReportsPage /></TabRouteGuard>} />
 
         {/* Communication & Public Website Admin */}
-        <Route path="website-admin" element={<WebsiteAdminPage />} />
-        <Route path="communication/whatsapp" element={<WhatsAppContactsPage />} />
-        <Route path="communication/reminders" element={<PaymentRemindersPage />} />
+        <Route path="website-admin" element={<TabRouteGuard tabId="website-admin"><WebsiteAdminPage /></TabRouteGuard>} />
+        <Route path="communication/whatsapp" element={<TabRouteGuard tabId="whatsapp-contacts"><WhatsAppContactsPage /></TabRouteGuard>} />
+        <Route path="communication/reminders" element={<TabRouteGuard tabId="payment-reminders"><PaymentRemindersPage /></TabRouteGuard>} />
 
         {/* Reports & Analytics */}
-        <Route path="reports/academic" element={<AcademicReportsPage />} />
-        <Route path="reports/financial" element={<FinancialReportsPage />} />
-        <Route path="reports/collection" element={<CollectionAnalyticsPage />} />
-        <Route path="reports/attendance" element={<AttendanceAnalyticsPage />} />
+        <Route path="reports/academic" element={<TabRouteGuard tabId="academic-reports"><AcademicReportsPage /></TabRouteGuard>} />
+        <Route path="reports/financial" element={<TabRouteGuard tabId="financial-reports"><FinancialReportsPage /></TabRouteGuard>} />
+        <Route path="reports/collection" element={<TabRouteGuard tabId="collection-analytics"><CollectionAnalyticsPage /></TabRouteGuard>} />
+        <Route path="reports/attendance" element={<TabRouteGuard tabId="attendance-analytics"><AttendanceAnalyticsPage /></TabRouteGuard>} />
 
         {/* System */}
-        <Route path="system/users" element={<UserManagementPage />} />
-        <Route path="system/roles" element={<RolesPermissionsPage />} />
-        <Route path="system/audit-logs" element={<AuditLogsPage />} />
-        <Route path="system/google-sheets" element={<GoogleSheetsPage />} />
-        <Route path="system/settings" element={<SystemSettingsPage />} />
+        <Route path="system/users" element={<TabRouteGuard tabId="user-management"><UserManagementPage /></TabRouteGuard>} />
+        <Route path="system/roles" element={<TabRouteGuard tabId="roles-permissions"><RolesPermissionsPage /></TabRouteGuard>} />
+        <Route path="system/audit-logs" element={<TabRouteGuard tabId="audit-logs"><AuditLogsPage /></TabRouteGuard>} />
+        <Route path="system/google-sheets" element={<TabRouteGuard tabId="google-sheets"><GoogleSheetsPage /></TabRouteGuard>} />
+        <Route path="system/settings" element={<TabRouteGuard tabId="system-settings"><SystemSettingsPage /></TabRouteGuard>} />
 
         <Route path="*" element={<Navigate to={defaultRoute} replace />} />
       </Route>

@@ -8,6 +8,10 @@ import type {
   UserRole,
 } from '../../src/types/mms';
 import { ROLE_PERMISSIONS } from '../../src/lib/businessRules';
+import {
+  resolveEffectivePermissions,
+  sanitizeAllowedTabs,
+} from '../../src/lib/tabAccess';
 import { mmsRepository } from '../repositories/mmsRepository';
 import { signSessionToken, verifySessionToken } from './sessionToken';
 
@@ -46,6 +50,7 @@ export function verifyPassword(password: string, storedHash: string, salt: strin
 }
 
 export function toPublicUser(u: UserRecord): PublicUser {
+  const allowedTabs = sanitizeAllowedTabs(u.role, u.allowedTabs);
   return {
     userId: u.userId,
     email: u.email,
@@ -53,9 +58,10 @@ export function toPublicUser(u: UserRecord): PublicUser {
     role: u.role,
     status: u.status,
     preferredLanguage: u.preferredLanguage,
+    ...(allowedTabs ? { allowedTabs } : {}),
     createdAt: u.createdAt,
     lastLoginAt: u.lastLoginAt,
-    permissions: ROLE_PERMISSIONS[u.role] ?? [],
+    permissions: resolveEffectivePermissions({ role: u.role, allowedTabs }),
   };
 }
 
@@ -570,6 +576,7 @@ export const authService = {
       email: string;
       password: string;
       role: UserRole;
+      allowedTabs?: string[];
     },
     requestId: string
   ): Promise<PublicUser> {
@@ -583,6 +590,7 @@ export const authService = {
       }
       const { hash, salt } = hashPassword(input.password);
       const nowIso = new Date().toISOString();
+      const allowedTabs = sanitizeAllowedTabs(input.role, input.allowedTabs);
       const newUser: UserRecord = {
         userId: `USR-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
         email,
@@ -592,6 +600,7 @@ export const authService = {
         passwordHash: hash,
         passwordSalt: salt,
         preferredLanguage: 'en',
+        ...(allowedTabs ? { allowedTabs } : {}),
         createdAt: nowIso,
       };
       db.users.push(newUser);
@@ -603,11 +612,83 @@ export const authService = {
         actionType: 'USER_CREATED',
         affectedEntity: 'User',
         affectedRecordId: newUser.userId,
-        updatedValue: { email: newUser.email, role: newUser.role },
+        updatedValue: {
+          email: newUser.email,
+          role: newUser.role,
+          allowedTabs: allowedTabs ?? null,
+        },
         timestamp: nowIso,
         requestId,
       });
       return toPublicUser(newUser);
+    });
+  },
+
+  async updateUserAccess(
+    actor: PublicUser,
+    targetUserId: string,
+    input: {
+      role?: UserRole;
+      allowedTabs?: string[] | null;
+    },
+    requestId: string
+  ): Promise<PublicUser> {
+    if (actor.role !== 'SUPER_ADMIN') {
+      throw Object.assign(new Error('Only Super Administrator can update user tab access.'), {
+        code: 'ACCESS_DENIED',
+        status: 403,
+      });
+    }
+    return mmsRepository.withWriteLock((db) => {
+      const target = db.users.find((u) => u.userId === targetUserId);
+      if (!target) {
+        throw Object.assign(new Error('User not found.'), { code: 'RECORD_NOT_FOUND', status: 404 });
+      }
+      if (target.userId === actor.userId) {
+        throw Object.assign(
+          new Error('You cannot modify your own Super Admin role or tab access.'),
+          { code: 'CONFLICT_ERROR', status: 409 }
+        );
+      }
+
+      const prevRole = target.role;
+      const prevTabs = target.allowedTabs ?? null;
+      const nextRole = input.role ?? target.role;
+
+      if (nextRole === 'STUDENT') {
+        throw Object.assign(new Error('Cannot assign STUDENT role to a system user.'), {
+          code: 'VALIDATION_ERROR',
+          status: 400,
+        });
+      }
+
+      target.role = nextRole;
+      if (nextRole === 'SUPER_ADMIN') {
+        delete target.allowedTabs;
+      } else if (input.allowedTabs !== undefined) {
+        const sanitized =
+          input.allowedTabs === null ? undefined : sanitizeAllowedTabs(nextRole, input.allowedTabs);
+        if (sanitized && sanitized.length > 0) {
+          target.allowedTabs = sanitized;
+        } else {
+          delete target.allowedTabs;
+        }
+      }
+
+      db.auditLogs.unshift({
+        auditId: `AUD-${Date.now()}`,
+        userId: actor.userId,
+        userName: actor.fullName,
+        userRole: actor.role,
+        actionType: 'USER_ACCESS_UPDATED',
+        affectedEntity: 'User',
+        affectedRecordId: target.userId,
+        previousValue: { role: prevRole, allowedTabs: prevTabs },
+        updatedValue: { role: target.role, allowedTabs: target.allowedTabs ?? null },
+        timestamp: new Date().toISOString(),
+        requestId,
+      });
+      return toPublicUser(target);
     });
   },
 

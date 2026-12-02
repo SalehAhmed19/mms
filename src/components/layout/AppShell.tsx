@@ -30,7 +30,7 @@ import { usePrivacyBlur } from '../ui/SensitiveAmount';
 
 export function AppShell() {
   const { t } = useTranslation();
-  const { user, language, setLanguage, logout, can, notify } = useAuth();
+  const { user, language, setLanguage, logout, can, canTab, notify } = useAuth();
   const queryClient = useQueryClient();
   const { revealedCount, hideAllAmounts } = usePrivacyBlur();
   const location = useLocation();
@@ -101,10 +101,11 @@ export function AppShell() {
     setTourOpen(true);
   };
 
+  const canViewDashboard = can('dashboard.view');
   const { data: dashRes } = useQuery({
     queryKey: ['dashboard-summary-shell'],
     queryFn: () => apiRequest<DashboardSummary>('/reports/dashboard'),
-    enabled: Boolean(user),
+    enabled: Boolean(user) && canViewDashboard,
     staleTime: 30_000,
   });
 
@@ -152,9 +153,9 @@ export function AppShell() {
   const visibleGroups = useMemo(() => {
     return NAVIGATION_GROUPS.map((g) => ({
       ...g,
-      items: g.items.filter((item) => !item.permission || can(item.permission)),
+      items: g.items.filter((item) => canTab(item.id)),
     })).filter((g) => g.items.length > 0);
-  }, [can]);
+  }, [canTab]);
 
   const currentBreadcrumb = useMemo(() => {
     for (const g of NAVIGATION_GROUPS) {
@@ -394,19 +395,21 @@ export function AppShell() {
 
           <div className="flex items-center gap-2 sm:gap-3 shrink-0" data-tour="topbar-tools">
             {/* Global Search */}
-            <HelpTooltip guide={FEATURE_GUIDES['global-search']} placement="bottom">
-              <form onSubmit={handleGlobalSearch} className="hidden lg:block relative w-60 xl:w-72">
-                <Search className="h-4 w-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={t('topbar.searchPlaceholder')}
-                  aria-label={t('topbar.searchPlaceholder')}
-                  className="w-full h-9 pl-9 pr-3 text-[13px] bg-[#F8FAFC] border border-[#E7EBF2] rounded-[8px] text-[#172033] placeholder:text-[#94A3B8] focus:outline-none focus:bg-white focus:border-[#4263EB] focus:ring-2 focus:ring-[#4263EB]/20"
-                />
-              </form>
-            </HelpTooltip>
+            {(can('students.read') || can('attendance.read')) && (
+              <HelpTooltip guide={FEATURE_GUIDES['global-search']} placement="bottom">
+                <form onSubmit={handleGlobalSearch} className="hidden lg:block relative w-60 xl:w-72">
+                  <Search className="h-4 w-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder={t('topbar.searchPlaceholder')}
+                    aria-label={t('topbar.searchPlaceholder')}
+                    className="w-full h-9 pl-9 pr-3 text-[13px] bg-[#F8FAFC] border border-[#E7EBF2] rounded-[8px] text-[#172033] placeholder:text-[#94A3B8] focus:outline-none focus:bg-white focus:border-[#4263EB] focus:ring-2 focus:ring-[#4263EB]/20"
+                  />
+                </form>
+              </HelpTooltip>
+            )}
 
             {/* Replay Guided Tour Button */}
             <HelpTooltip guide={FEATURE_GUIDES['replay-tour']} placement="bottom">
@@ -468,64 +471,66 @@ export function AppShell() {
             )}
 
             {/* Notification Bell */}
-            <div className="relative">
-              <HelpTooltip guide={FEATURE_GUIDES.notifications} placement="bottom">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNotifOpen((o) => !o);
-                    setProfileOpen(false);
-                  }}
-                  aria-label={t('topbar.notifications')}
-                  className="relative h-9 w-9 rounded-[8px] border border-[#E7EBF2] bg-white hover:bg-[#F8FAFC] flex items-center justify-center text-[#64748B] hover:text-[#172033] cursor-pointer"
-                >
-                  <Bell className="h-4 w-4" />
-                  {totalNotifications > 0 && (
-                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#D94848] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
-                      {totalNotifications > 99 ? '99+' : totalNotifications}
-                    </span>
-                  )}
-                </button>
-              </HelpTooltip>
+            {canViewDashboard && (
+              <div className="relative">
+                <HelpTooltip guide={FEATURE_GUIDES.notifications} placement="bottom">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNotifOpen((o) => !o);
+                      setProfileOpen(false);
+                    }}
+                    aria-label={t('topbar.notifications')}
+                    className="relative h-9 w-9 rounded-[8px] border border-[#E7EBF2] bg-white hover:bg-[#F8FAFC] flex items-center justify-center text-[#64748B] hover:text-[#172033] cursor-pointer"
+                  >
+                    <Bell className="h-4 w-4" />
+                    {totalNotifications > 0 && (
+                      <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#D94848] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+                        {totalNotifications > 99 ? '99+' : totalNotifications}
+                      </span>
+                    )}
+                  </button>
+                </HelpTooltip>
 
-              {notifOpen && (
-                <div className="absolute right-0 mt-2 w-80 bg-white border border-[#E7EBF2] rounded-[12px] shadow-lg z-40 p-3">
-                  <div className="flex items-center justify-between pb-2 mb-2 border-b border-[#E7EBF2]">
-                    <span className="text-[13px] font-semibold text-[#243B64]">
-                      {t('dashboard.charts.pendingActions')}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setNotifOpen(false)}
-                      aria-label="Close notifications"
-                      className="text-[#94A3B8] hover:text-[#172033]"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  </div>
-                  <div className="space-y-1">
-                    {pendingActions.map((act) => (
+                {notifOpen && (
+                  <div className="absolute right-0 mt-2 w-80 bg-white border border-[#E7EBF2] rounded-[12px] shadow-lg z-40 p-3">
+                    <div className="flex items-center justify-between pb-2 mb-2 border-b border-[#E7EBF2]">
+                      <span className="text-[13px] font-semibold text-[#243B64]">
+                        {t('dashboard.charts.pendingActions')}
+                      </span>
                       <button
-                        key={act.id}
                         type="button"
-                        onClick={() => {
-                          setNotifOpen(false);
-                          navigate(act.route);
-                        }}
-                        className="w-full flex items-center justify-between px-2.5 py-2 rounded-[8px] hover:bg-[#F8FAFC] text-left cursor-pointer"
+                        onClick={() => setNotifOpen(false)}
+                        aria-label="Close notifications"
+                        className="text-[#94A3B8] hover:text-[#172033]"
                       >
-                        <span className="text-[13px] text-[#172033]">
-                          {t(`dashboard.actions.${act.category}`)}
-                        </span>
-                        <span className="text-[12px] font-semibold tabular-nums px-2 py-0.5 rounded-full bg-[#EEF2FF] text-[#4263EB]">
-                          {act.count}
-                        </span>
+                        <X className="h-4 w-4" />
                       </button>
-                    ))}
+                    </div>
+                    <div className="space-y-1">
+                      {pendingActions.map((act) => (
+                        <button
+                          key={act.id}
+                          type="button"
+                          onClick={() => {
+                            setNotifOpen(false);
+                            navigate(act.route);
+                          }}
+                          className="w-full flex items-center justify-between px-2.5 py-2 rounded-[8px] hover:bg-[#F8FAFC] text-left cursor-pointer"
+                        >
+                          <span className="text-[13px] text-[#172033]">
+                            {t(`dashboard.actions.${act.category}`)}
+                          </span>
+                          <span className="text-[12px] font-semibold tabular-nums px-2 py-0.5 rounded-full bg-[#EEF2FF] text-[#4263EB]">
+                            {act.count}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
+            )}
 
             {/* User Profile Menu */}
             <div className="relative">

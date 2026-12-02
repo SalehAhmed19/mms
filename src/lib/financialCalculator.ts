@@ -15,6 +15,7 @@ import type {
 } from '../types/mms';
 import { allocatePaymentAcrossSubjects, resolveBatchRevenuePercents } from './subjectRevenue';
 import { formatPayrollPeriod } from './teacherPayroll';
+import { normalizeExpenseRecord, type NormalizedExpenseRecord } from './expenseAccounting';
 
 export const EXPENSE_CATEGORIES: ExpenseCategory[] = [
   'Rent',
@@ -80,7 +81,12 @@ export interface WaterfallTotals {
   totalStaffSalaries: number;
   totalAllPayouts: number;
   institutionAfterPayroll: number;
+  /** Total incurred/billed monthly expenses (paid + unpaid due) */
   totalExpenses: number;
+  /** Cash actually paid out for monthly expenses so far */
+  totalExpensesPaid: number;
+  /** Remaining unpaid vendor due across monthly expenses */
+  totalExpensesDue: number;
   extraSimulatedExpense: number;
   institutionFinalNetIncome: number;
 }
@@ -108,8 +114,8 @@ export interface MonthlyFinancialSnapshot {
   batchRows: BatchFinancialRow[];
   teacherRows: TeacherPayoutSummaryRow[];
   staffRows: StaffPayoutSummaryRow[];
-  monthlyExpenses: ExpenseRecord[];
-  expensesByCategory: Array<{ category: ExpenseCategory; total: number; count: number }>;
+  monthlyExpenses: NormalizedExpenseRecord[];
+  expensesByCategory: Array<{ category: ExpenseCategory; total: number; paid: number; due: number; count: number }>;
   ownerVault: OwnerIncomeVaultSummary;
 }
 
@@ -521,17 +527,25 @@ export function computeMonthlyFinancialSnapshot(params: {
       monthlySalary: Math.max(0, round2(s.monthlySalary || 0)),
     }));
 
-  // Monthly expenses
-  const monthlyExpenses = expenses
+  // Monthly expenses (normalized for paid/partial/unpaid tracking)
+  const monthlyExpenses: NormalizedExpenseRecord[] = expenses
     .filter((e) => e.billingYear === billingYear && e.billingMonth === billingMonth)
+    .map(normalizeExpenseRecord)
     .sort((a, b) => b.expenseDate.localeCompare(a.expenseDate) || b.createdAt.localeCompare(a.createdAt));
 
   const totalExpenses = round2(monthlyExpenses.reduce((s, e) => s + Math.max(0, e.amount), 0));
+  const totalExpensesPaid = round2(monthlyExpenses.reduce((s, e) => s + Math.max(0, e.paidAmount), 0));
+  const totalExpensesDue = round2(monthlyExpenses.reduce((s, e) => s + Math.max(0, e.dueAmount), 0));
 
-  const catMap = new Map<ExpenseCategory, { total: number; count: number }>();
+  const catMap = new Map<ExpenseCategory, { total: number; paid: number; due: number; count: number }>();
   for (const e of monthlyExpenses) {
-    const prev = catMap.get(e.category) || { total: 0, count: 0 };
-    catMap.set(e.category, { total: round2(prev.total + e.amount), count: prev.count + 1 });
+    const prev = catMap.get(e.category) || { total: 0, paid: 0, due: 0, count: 0 };
+    catMap.set(e.category, {
+      total: round2(prev.total + e.amount),
+      paid: round2(prev.paid + e.paidAmount),
+      due: round2(prev.due + e.dueAmount),
+      count: prev.count + 1,
+    });
   }
   const expensesByCategory = Array.from(catMap.entries())
     .map(([category, info]) => ({ category, ...info }))
@@ -574,8 +588,11 @@ export function computeMonthlyFinancialSnapshot(params: {
     const institutionAfterPayroll = round2(
       institutionGrossIncome - totalFixedTeacherSalaries - totalStaffSalaries
     );
+    // Projected reflects accrual net after all incurred expenses (paid + due);
+    // Collected reflects cash-basis net after actual cash expenses paid out so far.
+    const expenseDeduction = kind === 'projected' ? totalExpenses : totalExpensesPaid;
     const institutionFinalNetIncome = round2(
-      institutionAfterPayroll - totalExpenses - extraSimulatedExpense
+      institutionAfterPayroll - expenseDeduction - extraSimulatedExpense
     );
 
     return {
@@ -590,6 +607,8 @@ export function computeMonthlyFinancialSnapshot(params: {
       totalAllPayouts,
       institutionAfterPayroll,
       totalExpenses,
+      totalExpensesPaid,
+      totalExpensesDue,
       extraSimulatedExpense,
       institutionFinalNetIncome,
     };
