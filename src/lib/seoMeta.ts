@@ -53,8 +53,8 @@ export function buildPublicSeoMetadata(
 
   const title = `${PUBLIC_BRAND_EN} | ${PUBLIC_BRAND_BN}`;
   const ogTitle = `${PUBLIC_BRAND_EN} — ${PUBLIC_BRAND_BN}`;
-  const description = `${PUBLIC_BRAND_BN} (${PUBLIC_BRAND_EN}) — ৬ষ্ঠ–১২শ শ্রেণি, এসএসসি ও এইচএসসি একাডেমিক কোচিং ও মেন্টরশিপ। ঠিকানা: ${addressBn} (${addressEn})।`;
-  const ogDescription = `${PUBLIC_BRAND_BN} — ঠিকানা: ${addressBn}। ৬ষ্ঠ–১২শ শ্রেণি, এসএসসি ও এইচএসসি একাডেমিক কোচিং ও মেন্টরশিপ।`;
+  const description = `${PUBLIC_BRAND_BN} (${PUBLIC_BRAND_EN}) — ১ম–১২শ শ্রেণি, এসএসসি ও এইচএসসি একাডেমিক কোচিং ও মেন্টরশিপ। ঠিকানা: ${addressBn} (${addressEn})।`;
+  const ogDescription = `${PUBLIC_BRAND_BN} — ঠিকানা: ${addressBn}। ১ম–১২শ শ্রেণি, এসএসসি ও এইচএসসি একাডেমিক কোচিং ও মেন্টরশিপ।`;
 
   const schemaObj: Record<string, unknown> = {
     "@context": "https://schema.org",
@@ -91,7 +91,7 @@ export function buildPublicSeoMetadata(
 /**
  * Replaces the SEO/OpenGraph/Twitter meta tags & JSON-LD block in index.html
  * so social link previews (WhatsApp, Facebook, Messenger, X, Google) always
- * render "Mentorium: Center of Excellence" + the live campus address.
+ * render "Mentorium: Institute of Excellence" + the live campus address.
  */
 export function injectPublicSeoIntoHtml(
   html: string,
