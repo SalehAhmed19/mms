@@ -47,6 +47,7 @@ import {
   shouldAcceptRemoteSnapshot,
 } from '../../src/lib/publicWebsite';
 import { normalizeExpenseRecord } from '../../src/lib/expenseAccounting';
+import type { QuizLeaderboardEntry } from '../../src/lib/academicQuizEngine';
 import {
   calculateMonthlyFineAndStatus,
   calculateRevenueDistribution,
@@ -140,6 +141,8 @@ export interface MmsDatabaseSchema {
   systemSettings: SystemSettings;
   websiteSettings: WebsiteSettings;
   admissionInquiries: AdmissionInquiry[];
+  quizLeaderboard?: QuizLeaderboardEntry[];
+  publicVisitorHashes?: string[];
   backups: BackupRecord[];
 }
 
@@ -2170,6 +2173,8 @@ export function buildDemoSeed(): MmsDatabaseSchema {
         updatedAt: new Date(Date.now() - 86_400_000).toISOString(),
       },
     ],
+    quizLeaderboard: [],
+    publicVisitorHashes: [],
     backups: [],
   };
 }
@@ -2187,6 +2192,8 @@ function normalizeDatabaseSchema(db: MmsDatabaseSchema): MmsDatabaseSchema {
   if (!Array.isArray(db.expenses)) db.expenses = [];
   else db.expenses = db.expenses.map((e) => normalizeExpenseRecord(e));
   if (!Array.isArray(db.admissionInquiries)) db.admissionInquiries = [];
+  if (!Array.isArray(db.quizLeaderboard)) db.quizLeaderboard = [];
+  if (!Array.isArray(db.publicVisitorHashes)) db.publicVisitorHashes = [];
   db.websiteSettings = normalizeWebsiteSettings(db.websiteSettings, {
     includeDefaultOffers: Boolean(db.systemSettings?.demoMode),
   });

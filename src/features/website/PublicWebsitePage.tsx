@@ -210,7 +210,7 @@ const COPY = {
       "Verified classroom attendance and clear progress updates keep families informed.",
     bento3Title: "Board-Focused Study Plans",
     bento3Desc:
-      "Concept-first academic coaching tailored for Class 6–12, SSC, and HSC milestones.",
+      "Concept-first academic coaching tailored for r Class 1–12, SSC, and HSC milestones.",
     coursesKicker: "Academic Programs",
     coursesTitle: "Active Courses",
     coursesSub:

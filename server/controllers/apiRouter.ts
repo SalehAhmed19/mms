@@ -9,6 +9,16 @@ import {
   normalizeNewStudentInput,
   updateStudentPayloadSchema,
 } from '../../src/lib/studentValidation';
+import {
+  VALID_QUIZ_SUBJECT_IDS,
+  sortQuizLeaderboard,
+  validateLeaderboardSubmission,
+  type QuizLeaderboardEntry,
+} from '../../src/lib/academicQuizEngine';
+import {
+  normalizeVisitorToken,
+  recordUniquePublicVisitorHash,
+} from '../../src/lib/publicVisitTracker';
 import { authService } from '../services/authService';
 import {
   buildSessionCookieHeader,
@@ -301,6 +311,160 @@ export function createApiRouter() {
         },
         201
       );
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  // Public 3D Academic Quiz Leaderboard (GET + rate-limited score-validated POST)
+  const quizRateMap = new Map<string, number[]>();
+  const QUIZ_WINDOW_MS = 10 * 60 * 1000;
+  const QUIZ_MAX_PER_WINDOW = 20;
+
+  router.get('/public/quiz/leaderboard', async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      await mmsRepository.ensureHydrated({ allowDuringTestingMode: true });
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const subjectParam = String(req.query.subject || 'ALL').trim().toUpperCase();
+      const subjectFilter = VALID_QUIZ_SUBJECT_IDS.has(subjectParam) ? subjectParam : 'ALL';
+      const db = mmsRepository.loadLive();
+      const all = Array.isArray(db.quizLeaderboard) ? db.quizLeaderboard : [];
+      const filtered =
+        subjectFilter === 'ALL' ? all : all.filter((e) => e.subject === subjectFilter);
+      const sorted = sortQuizLeaderboard(filtered).slice(0, 30);
+      sendOk(areq, res, 'Quiz leaderboard retrieved', {
+        subject: subjectFilter,
+        entries: sorted,
+        totalPlayers: all.length,
+      });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  const quizSubmitSchema = z.object({
+    playerName: z.string().trim().min(2).max(40),
+    className: z.string().trim().max(30).optional().or(z.literal('')),
+    subject: z.string().trim().toUpperCase(),
+    score: z.number().int().min(0).max(3600),
+    correctCount: z.number().int().min(0).max(20),
+    totalQuestions: z.number().int().min(1).max(20),
+    maxStreak: z.number().int().min(0).max(20).optional().default(0),
+  });
+
+  router.post('/public/quiz/leaderboard', async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+      const ipKey = forwarded || req.ip || 'unknown';
+      const nowMs = Date.now();
+      const recent = (quizRateMap.get(ipKey) || []).filter((ts) => nowMs - ts < QUIZ_WINDOW_MS);
+      if (recent.length >= QUIZ_MAX_PER_WINDOW) {
+        return sendErr(
+          areq,
+          res,
+          429,
+          'RATE_LIMITED',
+          'Too many quiz scores submitted right now. Please try again in a few minutes.'
+        );
+      }
+      if (quizRateMap.size > 500) quizRateMap.clear();
+      recent.push(nowMs);
+      quizRateMap.set(ipKey, recent);
+
+      const parsed = quizSubmitSchema.parse(req.body || {});
+      const validated = validateLeaderboardSubmission(parsed);
+      if (!validated.valid) {
+        return sendErr(areq, res, 400, 'VALIDATION_ERROR', validated.error);
+      }
+
+      const result = await mmsRepository.withWriteLock((db) => {
+        if (!Array.isArray(db.quizLeaderboard)) db.quizLeaderboard = [];
+        const entry: QuizLeaderboardEntry = {
+          entryId: `QZ-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+          ...validated.sanitized,
+          createdAt: new Date().toISOString(),
+        };
+        db.quizLeaderboard.push(entry);
+        const sortedAll = sortQuizLeaderboard(db.quizLeaderboard);
+        // Keep top 150 scores persisted
+        db.quizLeaderboard = sortedAll.slice(0, 150);
+        const rank = db.quizLeaderboard.findIndex((e) => e.entryId === entry.entryId) + 1;
+        return {
+          entry,
+          rank: rank > 0 ? rank : db.quizLeaderboard.length,
+          entries: db.quizLeaderboard.slice(0, 30),
+          totalPlayers: db.quizLeaderboard.length,
+        };
+      });
+
+      sendOk(areq, res, 'Quiz score recorded on the leaderboard!', result, 201);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  // Public-Only Unique Website Visit Counter (NEVER counts /mms, /admin, /portal traffic)
+  const visitRateMap = new Map<string, number[]>();
+  const VISIT_WINDOW_MS = 15 * 60 * 1000;
+  const VISIT_MAX_PER_WINDOW = 30;
+
+  router.get('/public/visits', async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      await mmsRepository.ensureHydrated({ allowDuringTestingMode: true });
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const db = mmsRepository.loadLive();
+      const uniqueVisits = Array.isArray(db.publicVisitorHashes) ? db.publicVisitorHashes.length : 0;
+      sendOk(areq, res, 'Public unique visit count retrieved', { uniqueVisits });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  const trackVisitSchema = z.object({
+    visitorId: z.string().trim().min(8).max(80),
+    sourcePath: z.string().trim().max(120).optional().default('/'),
+  });
+
+  router.post('/public/visits/track', async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+      const ipKey = forwarded || req.ip || 'unknown';
+      const nowMs = Date.now();
+      const recent = (visitRateMap.get(ipKey) || []).filter((ts) => nowMs - ts < VISIT_WINDOW_MS);
+      if (recent.length >= VISIT_MAX_PER_WINDOW) {
+        const db = mmsRepository.loadLive();
+        return sendOk(areq, res, 'Visit count retrieved', {
+          uniqueVisits: Array.isArray(db.publicVisitorHashes) ? db.publicVisitorHashes.length : 0,
+          isNewVisitor: false,
+          counted: false,
+        });
+      }
+      if (visitRateMap.size > 800) visitRateMap.clear();
+      recent.push(nowMs);
+      visitRateMap.set(ipKey, recent);
+
+      const parsed = trackVisitSchema.parse(req.body || {});
+      const token = normalizeVisitorToken(parsed.visitorId);
+      if (!token) {
+        return sendErr(areq, res, 400, 'VALIDATION_ERROR', 'Invalid visitor token format.');
+      }
+
+      const visitorHash = crypto
+        .createHash('sha256')
+        .update(`mentorium-public-visit:${token}`)
+        .digest('hex')
+        .slice(0, 32);
+
+      const result = await mmsRepository.withWriteLock((db) => {
+        if (!Array.isArray(db.publicVisitorHashes)) db.publicVisitorHashes = [];
+        return recordUniquePublicVisitorHash(db.publicVisitorHashes, visitorHash, parsed.sourcePath);
+      });
+
+      sendOk(areq, res, 'Public website visit tracked', result);
     } catch (err) {
       handleError(areq, res, err);
     }
