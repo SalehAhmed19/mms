@@ -169,4 +169,88 @@ describe('Mentorium Sky Dash 3D Pure Game Engine', () => {
     stepSkyDash(state, {}, 0.05, () => 0.5);
     assert.ok(Math.abs(state.entities[0].x) > 0.2, 'patrol drone should oscillate laterally');
   });
+
+  it('steers smoothly to left/center/right lanes via mobile tilt targetLane input', () => {
+    const state = createInitialSkyDashState(0, 'playing');
+    const leftRes = stepSkyDash(state, { targetLane: -1 }, 1 / 60, () => 0.5);
+    assert.equal(state.player.lane, -1);
+    assert.ok(leftRes.events.some((e) => e.type === 'lane'));
+
+    const rightRes = stepSkyDash(state, { targetLane: 1 }, 1 / 60, () => 0.5);
+    assert.equal(state.player.lane, 1);
+    assert.ok(rightRes.events.some((e) => e.type === 'lane'));
+
+    const centerRes = stepSkyDash(state, { targetLane: 0 }, 1 / 60, () => 0.5);
+    assert.equal(state.player.lane, 0);
+    assert.ok(centerRes.events.some((e) => e.type === 'lane'));
+  });
 });
+
+import {
+  createInitialTiltFilterState,
+  extractAccelTiltDegrees,
+  extractScreenTiltDegrees,
+  resolveTiltLane,
+  updateTiltSteeringFilter,
+} from '../src/lib/skyDashTilt';
+
+describe('Sky Dash 3D Mobile & Tablet Tilt Steering Math', () => {
+  it('normalizes left/right tilt angles across portrait and landscape tablet orientations', () => {
+    assert.equal(extractScreenTiltDegrees(15, -20, 0), -20);
+    assert.equal(extractScreenTiltDegrees(15, -20, 180), 20);
+    assert.equal(extractScreenTiltDegrees(18, 5, 90), 18);
+    assert.equal(extractScreenTiltDegrees(18, 5, 270), -18);
+    assert.equal(extractScreenTiltDegrees(null, null, 0), null);
+
+    // Accelerometer fallback checks (~30 deg tilt = 4.905 m/s^2)
+    const accelRight = extractAccelTiltDegrees(-4.905, 0, 0);
+    assert.ok(accelRight !== null && accelRight > 28 && accelRight < 32);
+    const accelLeft = extractAccelTiltDegrees(4.905, 0, 0);
+    assert.ok(accelLeft !== null && accelLeft < -28 && accelLeft > -32);
+    const accelLandscape = extractAccelTiltDegrees(0, 4.905, 90);
+    assert.ok(accelLandscape !== null && accelLandscape > 28 && accelLandscape < 32);
+  });
+
+  it('applies deadzone hysteresis so slight hand tremors do not flicker lanes', () => {
+    // Starts in center -> needs >= 12.5 deg to move right
+    assert.equal(resolveTiltLane(10, 0), 0);
+    assert.equal(resolveTiltLane(14, 0), 1);
+
+    // Once in right lane (1), holding at 9 deg stays in lane 1 (above exit threshold 6.5 deg)
+    assert.equal(resolveTiltLane(9, 1), 1);
+    assert.equal(resolveTiltLane(5, 1), 0);
+
+    // Left tilt symmetry
+    assert.equal(resolveTiltLane(-14, 0), -1);
+    assert.equal(resolveTiltLane(-9, -1), -1);
+    assert.equal(resolveTiltLane(-4, -1), 0);
+  });
+
+  it('auto-calibrates neutral baseline and smoothly glides between left, center, and right', () => {
+    let filter = createInitialTiltFilterState();
+    // User holds phone slightly tilted (+4 deg) at neutral start
+    filter = updateTiltSteeringFilter(filter, 4);
+    assert.equal(filter.calibrated, true);
+    assert.equal(filter.baselineDeg, 4);
+    assert.equal(filter.currentLane, 0);
+
+    // Tilt firmly left (-24 deg) over a few sensor frames -> moves to left lane (-1)
+    for (let i = 0; i < 6; i++) {
+      filter = updateTiltSteeringFilter(filter, -24);
+    }
+    assert.equal(filter.currentLane, -1);
+
+    // Tilt back to neutral (+4 deg) -> smoothly returns to center lane (0)
+    for (let i = 0; i < 10; i++) {
+      filter = updateTiltSteeringFilter(filter, 4);
+    }
+    assert.equal(filter.currentLane, 0);
+
+    // Tilt firmly right (+28 deg) -> moves to right lane (1)
+    for (let i = 0; i < 6; i++) {
+      filter = updateTiltSteeringFilter(filter, 28);
+    }
+    assert.equal(filter.currentLane, 1);
+  });
+});
+

@@ -612,11 +612,107 @@ export function createEntityPrefabFactory() {
 }
 
 /**
- * Builds the sunlit sky-bridge, edge guard rails, floating pastel clouds,
- * and distant stylized academic island landmarks (no empty void box!).
+ * Creates a crisp high-DPI procedural 3D gantry banner texture for Mentorium's
+ * in-world sky-arch coaching admission billboards (diegetic, zero popup annoyance).
  */
-export function buildScenicSkyWorld(scene: THREE.Scene, maxAnisotropy: number) {
+function createAdmissionBillboardTexture(
+  headline: string,
+  subline: string,
+  badge: string,
+  accentStart: string,
+  accentEnd: string,
+  maxAnisotropy: number
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  // Rich rounded studio gradient card
+  const grad = ctx.createLinearGradient(0, 0, 1024, 256);
+  grad.addColorStop(0, accentStart);
+  grad.addColorStop(1, accentEnd);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 1024, 256);
+
+  // Subtle geometric diagonal sheen lines
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+  ctx.beginPath();
+  ctx.moveTo(720, 0);
+  ctx.lineTo(860, 0);
+  ctx.lineTo(740, 256);
+  ctx.lineTo(600, 256);
+  ctx.closePath();
+  ctx.fill();
+
+  // Crisp inner highlight border
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(12, 12, 1000, 232);
+
+  // Left circular Mentorium badge with golden graduation cap silhouette
+  ctx.fillStyle = '#FFFFFF';
+  ctx.beginPath();
+  ctx.arc(110, 128, 66, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#1E1B4B';
+  ctx.beginPath();
+  ctx.moveTo(110, 88);
+  ctx.lineTo(156, 112);
+  ctx.lineTo(110, 134);
+  ctx.lineTo(64, 112);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#F59E0B';
+  ctx.fillRect(84, 130, 52, 22);
+  ctx.beginPath();
+  ctx.arc(152, 140, 8, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Top-right bright pill badge
+  ctx.fillStyle = '#FEF08A';
+  ctx.fillRect(740, 34, 240, 46);
+  ctx.fillStyle = '#111827';
+  ctx.font = '800 24px "Plus Jakarta Sans", "Hind Siliguri", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(badge, 860, 58);
+
+  // Primary bold headline
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '800 54px "Hind Siliguri", "Bricolage Grotesque", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(headline, 206, 108);
+
+  // Clean high-contrast subline
+  ctx.fillStyle = '#FEF3C7';
+  ctx.font = '700 34px "Hind Siliguri", "Plus Jakarta Sans", sans-serif';
+  ctx.fillText(subline, 206, 182);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = Math.min(8, maxAnisotropy);
+  return texture;
+}
+
+export interface ScenicWorldOptions {
+  helplinePhone?: string;
+}
+
+/**
+ * Builds the sunlit sky-bridge, edge guard rails, floating pastel clouds,
+ * overhead Mentorium admission sky-gantries, and distant stylized academic island landmarks.
+ */
+export function buildScenicSkyWorld(
+  scene: THREE.Scene,
+  maxAnisotropy: number,
+  options?: ScenicWorldOptions
+) {
   const disposables: Array<{ dispose: () => void }> = [];
+  const helplinePhone = (options?.helplinePhone || '01410-419239').trim();
 
   // 1. Main sky-bridge deck with scrolling procedural CanvasTexture
   const trackTex = createTrackTexture(maxAnisotropy);
@@ -740,9 +836,9 @@ export function buildScenicSkyWorld(scene: THREE.Scene, maxAnisotropy: number) {
     clouds.push(cg);
   }
 
-  // 4. Overhead scrolling Mentorium Sky-Arches for exhilarating 3D speed & depth
+  // 4. Overhead scrolling Mentorium Sky-Arches with 3D Admission Billboards
   const archGeo = new THREE.TorusGeometry(4.85, 0.17, 10, 32, Math.PI);
-  const archColors = [0xff5a36, 0x6366f1, 0x10b981];
+  const archColors = [0xff5a36, 0x4f46e5, 0x059669];
   const archMats = archColors.map(
     (c) =>
       new THREE.MeshStandardMaterial({
@@ -753,14 +849,89 @@ export function buildScenicSkyWorld(scene: THREE.Scene, maxAnisotropy: number) {
         metalness: 0.25,
       })
   );
-  disposables.push(archGeo, ...archMats);
+  const frameGeo = new THREE.BoxGeometry(6.3, 1.56, 0.22);
+  const frameMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.35,
+    metalness: 0.25,
+  });
+  const strutGeo = new THREE.CylinderGeometry(0.07, 0.08, 0.65, 8);
+  const strutMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    roughness: 0.28,
+    metalness: 0.72,
+  });
+  const panelGeo = new THREE.PlaneGeometry(6.05, 1.38);
+  disposables.push(archGeo, ...archMats, frameGeo, frameMat, strutGeo, strutMat, panelGeo);
 
-  const arches: THREE.Mesh[] = [];
+  const billboardSpecs = [
+    {
+      headline: 'মেন্টরিয়াম · ভর্তি চলছে!',
+      subline: '৬ষ্ঠ–১২শ · SSC ও HSC নতুন ব্যাচ',
+      badge: 'ADMISSION OPEN',
+      c1: '#C2410C',
+      c2: '#9A3412',
+    },
+    {
+      headline: 'MENTORIUM COACHING',
+      subline: `ভর্তি হেল্পলাইন: ${helplinePhone}`,
+      badge: 'CALL NOW',
+      c1: '#312E81',
+      c2: '#4338CA',
+    },
+    {
+      headline: 'বোর্ড প্রস্তুতি ও মেধাবৃত্তি',
+      subline: 'সাপ্তাহিক পরীক্ষা · ছোট ব্যাচে মেন্টরশিপ',
+      badge: 'EXCELLENCE',
+      c1: '#065F46',
+      c2: '#047857',
+    },
+  ];
+
+  const arches: THREE.Group[] = [];
   for (let i = 0; i < 3; i++) {
+    const gantryGroup = new THREE.Group();
+
     const arch = new THREE.Mesh(archGeo, archMats[i]);
-    arch.position.set(0, 0.2, -18 - i * 32);
-    scenicGroup.add(arch);
-    arches.push(arch);
+    gantryGroup.add(arch);
+
+    // Metallic dual mounting struts joining arch crest to billboard housing
+    const strutL = new THREE.Mesh(strutGeo, strutMat);
+    strutL.position.set(-1.9, 4.95, 0);
+    const strutR = new THREE.Mesh(strutGeo, strutMat);
+    strutR.position.set(1.9, 4.95, 0);
+    gantryGroup.add(strutL, strutR);
+
+    // 3D beveled-look billboard cabinet seated cleanly high above the lanes (y = 5.45)
+    const housing = new THREE.Mesh(frameGeo, frameMat);
+    housing.position.set(0, 5.45, 0);
+    gantryGroup.add(housing);
+
+    const spec = billboardSpecs[i];
+    const tex = createAdmissionBillboardTexture(
+      spec.headline,
+      spec.subline,
+      spec.badge,
+      spec.c1,
+      spec.c2,
+      maxAnisotropy
+    );
+    const panelMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      map: tex,
+      fog: false,
+      toneMapped: false,
+    });
+    disposables.push(tex, panelMat);
+
+    // Front-facing illuminated billboard graphic (offset +0.125 on Z so zero Z-fighting)
+    const panel = new THREE.Mesh(panelGeo, panelMat);
+    panel.position.set(0, 5.45, 0.125);
+    gantryGroup.add(panel);
+
+    gantryGroup.position.set(0, 0.2, -24 - i * 32);
+    scenicGroup.add(gantryGroup);
+    arches.push(gantryGroup);
   }
 
   // 5. Distant golden sun disc + soft halo in the upper right sky
@@ -806,10 +977,10 @@ export function buildScenicSkyWorld(scene: THREE.Scene, maxAnisotropy: number) {
     }
     postsMesh.instanceMatrix.needsUpdate = true;
 
-    // Scroll 3 colorful sky-arches continuously over the viaduct
+    // Scroll 3 colorful Mentorium Admission Sky-Gantries continuously over the viaduct
     const archSpan = 96;
     for (let i = 0; i < arches.length; i++) {
-      const rawZ = ((distance + i * 32) % archSpan) - 86;
+      const rawZ = ((distance + 62 + i * 32) % archSpan) - 86;
       arches[i].position.z = rawZ;
     }
 
@@ -830,3 +1001,4 @@ export function buildScenicSkyWorld(scene: THREE.Scene, maxAnisotropy: number) {
     },
   };
 }
+

@@ -39,6 +39,7 @@ export interface SkyDashPlayer {
 export interface SkyDashInput {
   moveLeft?: boolean;
   moveRight?: boolean;
+  targetLane?: LaneIndex;
   jumpPressed?: boolean;
   jumpReleased?: boolean;
 }
@@ -351,12 +352,14 @@ export function stepSkyDash(
   p.invulnTimer = Math.max(0, p.invulnTimer - dt);
   p.shieldTimer = Math.max(0, p.shieldTimer - dt);
 
-  // Lane switching (edge-triggered)
+  // Lane switching (keyboard/button edge-triggered OR continuous mobile tilt targetLane)
   const prevLane = p.lane;
   if (input.moveLeft && !input.moveRight) {
     p.lane = clampLane(p.lane - 1);
   } else if (input.moveRight && !input.moveLeft) {
     p.lane = clampLane(p.lane + 1);
+  } else if (input.targetLane !== undefined) {
+    p.lane = clampLane(input.targetLane);
   }
   if (p.lane !== prevLane) {
     events.push({ type: 'lane', x: p.x, y: p.y + 0.5, z: 0 });

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
   SKY_DASH_BEST_KEY,
+  type LaneIndex,
   type SkyDashInput,
   type SkyDashPhase,
   type SkyDashRunSnapshot,
@@ -10,6 +11,15 @@ import {
   createInitialSkyDashState,
   stepSkyDash,
 } from '../../lib/skyDashEngine';
+import {
+  type TiltSteeringFilterState,
+  createInitialTiltFilterState,
+  extractAccelTiltDegrees,
+  extractScreenTiltDegrees,
+  isTouchMobileOrTablet,
+  updateTiltSteeringFilter,
+} from '../../lib/skyDashTilt';
+import { buildSafeTelHref } from '../../lib/publicWebsite';
 import {
   SkyDashAudio,
   buildScenicSkyWorld,
@@ -21,7 +31,11 @@ import {
 
 interface SkyDash3DGameProps {
   lang: 'bn' | 'en';
+  helplinePhone?: string;
+  onAdmissionInquire?: () => void;
 }
+
+type TiltStatus = 'off' | 'active' | 'denied';
 
 interface HudReadout {
   phase: SkyDashPhase;
@@ -34,6 +48,9 @@ interface HudReadout {
   multiplier: number;
   shieldActive: boolean;
   muted: boolean;
+  lane: LaneIndex;
+  tiltStatus: TiltStatus;
+  tiltIndicator: number;
   snapshot: SkyDashRunSnapshot | null;
 }
 
@@ -124,7 +141,11 @@ function HeartSocketIcon({ filled }: { filled: boolean }) {
   );
 }
 
-export function SkyDash3DGame({ lang }: SkyDash3DGameProps) {
+export function SkyDash3DGame({
+  lang,
+  helplinePhone = '01410-419239',
+  onAdmissionInquire,
+}: SkyDash3DGameProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const [webglError, setWebglError] = useState(false);
@@ -141,9 +162,14 @@ export function SkyDash3DGame({ lang }: SkyDash3DGameProps) {
     multiplier: 1,
     shieldActive: false,
     muted: false,
+    lane: 0,
+    tiltStatus: 'off',
+    tiltIndicator: 0,
     snapshot: null,
   });
 
+  const helplinePhoneRef = useRef<string>(helplinePhone);
+  helplinePhoneRef.current = helplinePhone;
   const gameStateRef = useRef<SkyDashState>(createInitialSkyDashState(initialBest, 'title'));
   const pendingInputRef = useRef<SkyDashInput>({});
   const audioRef = useRef<SkyDashAudio>(new SkyDashAudio());
@@ -155,6 +181,9 @@ export function SkyDash3DGame({ lang }: SkyDash3DGameProps) {
   const returnTitleRef = useRef<() => void>(() => {});
   const toggleMuteRef = useRef<() => void>(() => {});
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const tiltEnabledRef = useRef<boolean>(false);
+  const tiltStatusRef = useRef<TiltStatus>('off');
+  const tiltFilterRef = useRef<TiltSteeringFilterState>(createInitialTiltFilterState());
 
   // Sync HUD (throttled to <= 10Hz during active run, immediate on phase/HP/score jumps)
   const lastHudSyncRef = useRef<number>(0);
@@ -175,12 +204,70 @@ export function SkyDash3DGame({ lang }: SkyDash3DGameProps) {
       multiplier: s.multiplier,
       shieldActive: s.player.shieldTimer > 0,
       muted: audioRef.current.muted,
+      lane: s.player.lane,
+      tiltStatus: tiltStatusRef.current,
+      tiltIndicator: tiltFilterRef.current.normalizedTilt,
       snapshot: s.lastRunSnapshot,
     });
   };
 
+  const requestAndEnableTilt = async () => {
+    if (typeof window === 'undefined' || !('DeviceOrientationEvent' in window)) {
+      tiltEnabledRef.current = false;
+      tiltStatusRef.current = 'denied';
+      syncHudRef.current(true);
+      return;
+    }
+
+    const DevOrient = window.DeviceOrientationEvent as unknown as {
+      requestPermission?: () => Promise<'granted' | 'denied'>;
+    };
+
+    try {
+      if (typeof DevOrient.requestPermission === 'function') {
+        const permission = await DevOrient.requestPermission();
+        if (permission !== 'granted') {
+          tiltEnabledRef.current = false;
+          tiltStatusRef.current = 'denied';
+          syncHudRef.current(true);
+          return;
+        }
+      }
+      tiltFilterRef.current = createInitialTiltFilterState();
+      tiltEnabledRef.current = true;
+      tiltStatusRef.current = 'active';
+      syncHudRef.current(true);
+    } catch {
+      tiltEnabledRef.current = false;
+      tiltStatusRef.current = 'denied';
+      syncHudRef.current(true);
+    }
+  };
+
+  const toggleTiltSteering = () => {
+    if (tiltEnabledRef.current) {
+      tiltEnabledRef.current = false;
+      tiltStatusRef.current = 'off';
+      tiltFilterRef.current = createInitialTiltFilterState();
+      syncHudRef.current(true);
+    } else {
+      void requestAndEnableTilt();
+    }
+  };
+
+  const recenterTiltSteering = () => {
+    tiltFilterRef.current = createInitialTiltFilterState();
+    syncHudRef.current(true);
+  };
+
   const resetAndPlay = () => {
     audioRef.current.unlock();
+    // Auto-enable intuitive phone/tablet tilt steering on touch devices inside start click gesture
+    if (isTouchMobileOrTablet() && tiltStatusRef.current === 'off') {
+      void requestAndEnableTilt();
+    } else if (tiltEnabledRef.current) {
+      tiltFilterRef.current = createInitialTiltFilterState();
+    }
     const best = Math.max(gameStateRef.current.bestScore, readStoredBest());
     gameStateRef.current = createInitialSkyDashState(best, 'playing');
     pendingInputRef.current = {};
@@ -310,8 +397,10 @@ export function SkyDash3DGame({ lang }: SkyDash3DGameProps) {
     rimLight.position.set(-10, 8, -14);
     scene.add(rimLight);
 
-    // Scenic Sky World + Composite Player Pod + Contact Shadow
-    const world = buildScenicSkyWorld(scene, renderer.capabilities.getMaxAnisotropy());
+    // Scenic Sky World (with 3D Mentorium Admission Gantries) + Composite Player Pod + Contact Shadow
+    const world = buildScenicSkyWorld(scene, renderer.capabilities.getMaxAnisotropy(), {
+      helplinePhone: helplinePhoneRef.current,
+    });
     const playerRig = createHoverJetPod();
     scene.add(playerRig.group);
     const contactShadow = createContactShadowMesh();
@@ -475,9 +564,48 @@ export function SkyDash3DGame({ lang }: SkyDash3DGameProps) {
       pendingInputRef.current = {};
     };
 
+    let lastOrientationEventAt = 0;
+
+    const getScreenAngle = (): number => {
+      const legacyOrientation = (window as unknown as { orientation?: number }).orientation;
+      return typeof window.screen?.orientation?.angle === 'number'
+        ? window.screen.orientation.angle
+        : typeof legacyOrientation === 'number'
+          ? legacyOrientation
+          : 0;
+    };
+
+    const onDeviceOrientation = (e: DeviceOrientationEvent) => {
+      if (!tiltEnabledRef.current) return;
+      const rawTilt = extractScreenTiltDegrees(e.beta, e.gamma, getScreenAngle());
+      if (rawTilt === null) return;
+      lastOrientationEventAt = performance.now();
+      tiltFilterRef.current = updateTiltSteeringFilter(tiltFilterRef.current, rawTilt);
+    };
+
+    const onDeviceMotion = (e: DeviceMotionEvent) => {
+      if (!tiltEnabledRef.current) return;
+      // Prefer gyroscope/deviceorientation when actively emitting; otherwise use accelerometer gravity
+      if (performance.now() - lastOrientationEventAt < 500) return;
+      const acc = e.accelerationIncludingGravity;
+      if (!acc) return;
+      const rawTilt = extractAccelTiltDegrees(acc.x, acc.y, getScreenAngle());
+      if (rawTilt === null) return;
+      tiltFilterRef.current = updateTiltSteeringFilter(tiltFilterRef.current, rawTilt);
+    };
+
+    const onOrientationChange = () => {
+      if (tiltEnabledRef.current) {
+        tiltFilterRef.current = createInitialTiltFilterState();
+      }
+    };
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', clearInputs);
+    window.addEventListener('deviceorientation', onDeviceOrientation);
+    window.addEventListener('devicemotion', onDeviceMotion);
+    window.addEventListener('orientationchange', onOrientationChange);
 
     // Main Render & Simulation Loop (with mandatory software-WebGL afterDraw pacing)
     let frameId = 0;
@@ -524,13 +652,22 @@ export function SkyDash3DGame({ lang }: SkyDash3DGameProps) {
 
       // Advance simulation if playing
       if (s.phase === 'playing') {
-        const inputSnapshot = { ...pendingInputRef.current };
+        const inputSnapshot: SkyDashInput = { ...pendingInputRef.current };
+        if (
+          tiltEnabledRef.current &&
+          tiltFilterRef.current.calibrated &&
+          !inputSnapshot.moveLeft &&
+          !inputSnapshot.moveRight
+        ) {
+          inputSnapshot.targetLane = tiltFilterRef.current.currentLane;
+        }
         pendingInputRef.current = {};
         const prevBest = s.bestScore;
         const prevHp = s.player.hp;
+        const prevLane = s.player.lane;
         const { events } = stepSkyDash(s, inputSnapshot, rawDt);
 
-        let forceHud = s.player.hp !== prevHp || s.phase !== 'playing';
+        let forceHud = s.player.hp !== prevHp || s.player.lane !== prevLane || s.phase !== 'playing';
         for (const ev of events) {
           if (ev.type === 'lane') {
             audioRef.current.playLane();
@@ -722,6 +859,9 @@ export function SkyDash3DGame({ lang }: SkyDash3DGameProps) {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', clearInputs);
+      window.removeEventListener('deviceorientation', onDeviceOrientation);
+      window.removeEventListener('devicemotion', onDeviceMotion);
+      window.removeEventListener('orientationchange', onOrientationChange);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       world.dispose();
       factory.dispose();
@@ -751,11 +891,26 @@ export function SkyDash3DGame({ lang }: SkyDash3DGameProps) {
     const dx = e.clientX - swipeStartRef.current.x;
     const dy = e.clientY - swipeStartRef.current.y;
     swipeStartRef.current = null;
-    if (Math.hypot(dx, dy) < 22) return;
+    if (Math.hypot(dx, dy) < 22) {
+      // When Tilt Steering is active on mobile/tablet, a quick tap anywhere on canvas jumps!
+      const target = e.target as HTMLElement | null;
+      if (tiltEnabledRef.current && target && !target.closest('button, a')) {
+        handleLaneButton('jump');
+      }
+      return;
+    }
     if (Math.abs(dx) > Math.abs(dy)) {
       handleLaneButton(dx > 0 ? 'right' : 'left');
     } else if (dy < -18) {
       handleLaneButton('jump');
+    }
+  };
+
+  const telHref = buildSafeTelHref(helplinePhone);
+  const handleAdmissionClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (onAdmissionInquire) {
+      e.preventDefault();
+      onAdmissionInquire();
     }
   };
 
@@ -774,10 +929,21 @@ export function SkyDash3DGame({ lang }: SkyDash3DGameProps) {
           starsLabel: 'স্টার',
           distLabel: 'দূরত্ব',
           shieldLabel: 'A+ শিল্ড সক্রিয়',
-          hint: 'A / D বা ◀ / ▶ লেন বদল · Space / W লাফ · P পজ',
+          hint: 'পিসি: A / D লেন বদল · Space লাফ | মোবাইল/ট্যাব: ফোন ডানে-বামে কাত করুন ও ট্যাপে লাফ দিন',
           leftBtn: 'বাম লেন',
           jumpBtn: 'লাফ দিন',
           rightBtn: 'ডান লেন',
+          tiltOnLabel: 'টিল্ট চালু',
+          tiltOffLabel: 'ফোন কাত করে খেলুন',
+          tiltDeniedLabel: 'টিল্ট অনুমতি নেই',
+          tiltRecenter: 'সোজা করুন',
+          tiltHintShort: 'ফোন ডানে-বামে কাত করুন · ট্যাপ করলে লাফ দেবে',
+          adBadge: 'ভর্তি চলছে',
+          adLine: 'মেন্টরিয়াম · ৬ষ্ঠ–১২শ, SSC ও HSC নতুন ব্যাচে ভর্তি চলছে',
+          adCallCta: 'কল করুন',
+          adInquireCta: 'ভর্তি তথ্য',
+          goAdTitle: 'মেন্টরিয়ামে নতুন ব্যাচে ভর্তি চলছে!',
+          goAdSub: '৬ষ্ঠ–১২শ, SSC ও HSC · ছোট ব্যাচে সরাসরি মেন্টরশিপ ও সাপ্তাহিক মূল্যায়ন',
         }
       : {
           playCta: 'Play 3D Game',
@@ -792,24 +958,71 @@ export function SkyDash3DGame({ lang }: SkyDash3DGameProps) {
           starsLabel: 'STARS',
           distLabel: 'DISTANCE',
           shieldLabel: 'A+ SHIELD ACTIVE',
-          hint: 'A / D or ◀ / ▶ Switch Lane · Space / W Jump · P Pause',
+          hint: 'PC: A / D Switch Lane · Space Jump | Mobile/Tablet: Tilt Left/Right & Tap to Jump',
           leftBtn: 'Move Left',
           jumpBtn: 'Jump',
           rightBtn: 'Move Right',
+          tiltOnLabel: 'Tilt ON',
+          tiltOffLabel: 'Tilt to Steer',
+          tiltDeniedLabel: 'Tilt Blocked',
+          tiltRecenter: 'Recenter',
+          tiltHintShort: 'Tilt phone left/right to steer · Tap screen to jump',
+          adBadge: 'ADMISSION OPEN',
+          adLine: 'Mentorium · Class 6–12, SSC & HSC New Batches Open',
+          adCallCta: 'Call',
+          adInquireCta: 'Admission Info',
+          goAdTitle: 'Mentorium Admissions Open!',
+          goAdSub: 'Class 6–12, SSC & HSC · Focused Batches & Weekly Assessments',
         };
 
   return (
-    <div
-      ref={containerRef}
-      tabIndex={0}
-      data-testid="sky-dash-game"
-      data-game-state={hud.phase}
-      data-score={hud.score}
-      data-hp={hud.hp}
-      onPointerDown={handlePointerDownStage}
-      onPointerUp={handlePointerUpStage}
-      className="relative h-[470px] w-full overflow-hidden rounded-[2rem] border border-[#111827]/12 bg-[#DBEAFE] shadow-[0_24px_60px_-28px_rgba(36,59,100,0.32)] outline-none focus-visible:ring-2 focus-visible:ring-[#6366F1] sm:h-[520px] lg:h-[560px]"
-    >
+    <div className="overflow-hidden rounded-[2rem] border border-[#111827]/12 bg-[#0F172A] shadow-[0_24px_60px_-28px_rgba(36,59,100,0.32)]">
+      {/* PERMANENT NON-INTRUSIVE COACHING ADMISSION RIBBON (TOP CABINET HEADER, 0% GAMEPLAY OBSTRUCTION) */}
+      <div
+        data-testid="sky-dash-admission-bar"
+        className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-gradient-to-r from-[#1E1B4B] via-[#312E81] to-[#1E1B4B] px-3.5 py-2.5 text-white sm:px-5"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="inline-flex shrink-0 items-center rounded-md bg-[#F59E0B] px-2 py-0.5 text-[10px] font-extrabold tracking-wide text-[#111827] uppercase">
+            {copy.adBadge}
+          </span>
+          <p className="truncate text-xs font-bold text-white/95 sm:text-[13px]">
+            {copy.adLine}
+          </p>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <a
+            href={telHref}
+            className="inline-flex items-center gap-1 rounded-lg bg-white/12 px-2.5 py-1 font-mono text-[11px] font-bold text-[#FDE68A] transition-colors hover:bg-white/20"
+          >
+            <span>☎</span>
+            <span>{helplinePhone}</span>
+          </a>
+          <a
+            href="#contact"
+            onClick={handleAdmissionClick}
+            className="inline-flex items-center gap-1 rounded-lg bg-[#FF5A36] px-3 py-1 text-[11px] font-extrabold text-white transition-colors hover:bg-[#E84723]"
+          >
+            <span>{copy.adInquireCta}</span>
+            <span aria-hidden="true">→</span>
+          </a>
+        </div>
+      </div>
+
+      <div
+        ref={containerRef}
+        tabIndex={0}
+        data-testid="sky-dash-game"
+        data-game-state={hud.phase}
+        data-score={hud.score}
+        data-hp={hud.hp}
+        data-lane={hud.lane}
+        data-tilt-active={hud.tiltStatus === 'active' ? 'true' : 'false'}
+        onPointerDown={handlePointerDownStage}
+        onPointerUp={handlePointerUpStage}
+        className="relative h-[450px] w-full overflow-hidden bg-[#DBEAFE] outline-none focus-visible:ring-2 focus-visible:ring-[#6366F1] sm:h-[500px] lg:h-[540px]"
+      >
       {/* Isolated WebGL Canvas Mount (never re-rendered on HUD state updates) */}
       <div ref={canvasMountRef} className="absolute inset-0 h-full w-full" />
 
@@ -1029,44 +1242,117 @@ export function SkyDash3DGame({ lang }: SkyDash3DGameProps) {
             </div>
           </div>
 
-          {/* Bottom Tactile Controls for Touch / Mouse-Only Visitors */}
-          <div className="pointer-events-auto mx-auto flex items-center gap-2.5">
-            <button
-              type="button"
-              tabIndex={-1}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                handleLaneButton('left');
-              }}
-              aria-label={copy.leftBtn}
-              className="flex h-11 w-14 items-center justify-center rounded-2xl bg-[#0F172A]/78 text-base font-extrabold text-white shadow-sm transition-transform hover:bg-[#1E293B] active:scale-95 cursor-pointer"
-            >
-              ◀
-            </button>
-            <button
-              type="button"
-              tabIndex={-1}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                handleLaneButton('jump');
-              }}
-              aria-label={copy.jumpBtn}
-              className="flex h-11 items-center justify-center rounded-2xl bg-[#FF5A36] px-6 text-sm font-extrabold text-white shadow-sm transition-transform hover:bg-[#E84723] active:scale-95 cursor-pointer"
-            >
-              {copy.jumpBtn}
-            </button>
-            <button
-              type="button"
-              tabIndex={-1}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                handleLaneButton('right');
-              }}
-              aria-label={copy.rightBtn}
-              className="flex h-11 w-14 items-center justify-center rounded-2xl bg-[#0F172A]/78 text-base font-extrabold text-white shadow-sm transition-transform hover:bg-[#1E293B] active:scale-95 cursor-pointer"
-            >
-              ▶
-            </button>
+          {/* Bottom Tactile + Mobile/Tablet Tilt Steering Control Dock */}
+          <div className="pointer-events-auto mx-auto flex flex-col items-center gap-2">
+            {hud.tiltStatus === 'active' && (
+              <div className="flex items-center gap-2 rounded-full bg-[#0F172A]/82 px-3 py-1 text-[11px] font-bold text-white shadow-sm">
+                <span className="text-[#34D399]">● {copy.tiltOnLabel}</span>
+                {/* Live visual tilt bubble track */}
+                <div
+                  className="relative h-2 w-16 overflow-hidden rounded-full bg-white/20"
+                  aria-hidden="true"
+                >
+                  <div
+                    className="absolute top-0 h-2 w-4 rounded-full bg-[#FBBF24] transition-transform duration-75"
+                    style={{
+                      left: '50%',
+                      transform: `translateX(calc(-50% + ${Math.round(hud.tiltIndicator * 22)}px))`,
+                    }}
+                  />
+                </div>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    recenterTiltSteering();
+                  }}
+                  className="rounded-md bg-white/15 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-white/25 cursor-pointer"
+                >
+                  {copy.tiltRecenter}
+                </button>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  handleLaneButton('left');
+                }}
+                aria-label={copy.leftBtn}
+                className="flex h-10 w-11 items-center justify-center rounded-2xl bg-[#0F172A]/80 text-base font-extrabold text-white shadow-sm transition-transform hover:bg-[#1E293B] active:scale-95 cursor-pointer sm:h-11 sm:w-14"
+              >
+                ◀
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  handleLaneButton('jump');
+                }}
+                aria-label={copy.jumpBtn}
+                className="flex h-10 items-center justify-center rounded-2xl bg-[#FF5A36] px-4 text-xs font-extrabold text-white shadow-sm transition-transform hover:bg-[#E84723] active:scale-95 cursor-pointer sm:h-11 sm:px-6 sm:text-sm"
+              >
+                {copy.jumpBtn}
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  handleLaneButton('right');
+                }}
+                aria-label={copy.rightBtn}
+                className="flex h-10 w-11 items-center justify-center rounded-2xl bg-[#0F172A]/80 text-base font-extrabold text-white shadow-sm transition-transform hover:bg-[#1E293B] active:scale-95 cursor-pointer sm:h-11 sm:w-14"
+              >
+                ▶
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="sky-dash-tilt-toggle"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  toggleTiltSteering();
+                }}
+                aria-pressed={hud.tiltStatus === 'active'}
+                aria-label={
+                  hud.tiltStatus === 'active' ? copy.tiltOnLabel : copy.tiltOffLabel
+                }
+                title={copy.tiltHintShort}
+                className={`flex h-10 items-center gap-1.5 rounded-2xl px-2.5 text-[11px] font-extrabold shadow-sm transition-colors cursor-pointer sm:h-11 sm:px-3.5 sm:text-xs ${
+                  hud.tiltStatus === 'active'
+                    ? 'bg-[#059669] text-white hover:bg-[#047857]'
+                    : 'bg-[#0F172A]/82 text-white hover:bg-[#1E293B]'
+                }`}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  className="h-4 w-4 shrink-0"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.1"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <rect x="7" y="3" width="10" height="18" rx="2" transform="rotate(-12 12 12)" />
+                  <path d="M3 10.5 L1.5 12 L3 13.5 M21 10.5 L22.5 12 L21 13.5" />
+                </svg>
+                <span className="whitespace-nowrap">
+                  {hud.tiltStatus === 'active'
+                    ? copy.tiltOnLabel
+                    : hud.tiltStatus === 'denied'
+                      ? copy.tiltDeniedLabel
+                      : lang === 'bn'
+                        ? 'টিল্ট চালু করুন'
+                        : 'Tilt Steer'}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1163,7 +1449,24 @@ export function SkyDash3DGame({ lang }: SkyDash3DGameProps) {
               </div>
             </div>
 
-            <div className="mt-5 flex flex-col gap-2.5">
+            {/* Tasteful Non-Intrusive Coaching Admission Invite Card on Game Over */}
+            <div className="mt-4 rounded-2xl border border-[#4F46E5]/15 bg-gradient-to-r from-[#EEF2FF] via-[#FFF7ED] to-[#ECFDF5] p-3 text-left">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold text-[#1E1B4B]">{copy.goAdTitle}</p>
+                  <p className="mt-0.5 text-[11px] leading-snug text-[#4B5563]">{copy.goAdSub}</p>
+                </div>
+                <a
+                  href="#contact"
+                  onClick={handleAdmissionClick}
+                  className="shrink-0 rounded-lg bg-[#4F46E5] px-2.5 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-[#4338CA]"
+                >
+                  {copy.adInquireCta}
+                </a>
+              </div>
+            </div>
+
+            <div className="mt-4 flex flex-col gap-2.5">
               <button
                 type="button"
                 data-start="true"
@@ -1189,6 +1492,7 @@ export function SkyDash3DGame({ lang }: SkyDash3DGameProps) {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }
