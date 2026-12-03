@@ -28,8 +28,10 @@ import {
   buildSafeWhatsappHref,
 } from "../../lib/publicWebsite";
 import { AcademicHero3D } from "./AcademicHero3D";
+import { AcademicQuiz3D } from "./AcademicQuiz3D";
 import { CourseCardDiorama } from "./CourseCardDiorama";
 import { LogicGateLab3D } from "./LogicGateLab3D";
+import { PublicVisitCounter } from "./PublicVisitCounter";
 import { SkyDash3DGame } from "./SkyDash3DGame";
 import { TiltCard3D } from "./TiltCard3D";
 import { classifyCourseDioramaTheme } from "../../lib/courseThemes";
@@ -88,6 +90,11 @@ const COPY = {
     logicHeading: "লাইট ও সুইচ দিয়ে ৩ডি লজিক গেট শিখুন",
     logicSub:
       "সুইচ A ও B অন-অফ করে দেখুন AND, OR, NOT, NAND, NOR, XOR এবং XNOR গেট কীভাবে লাইট জ্বালায় — ৮টি মজার মিশন খেলে সহজেই মাস্টার হয়ে যান!",
+    jumpToQuiz: "৩ডি কুইজ গেম ও লিডারবোর্ড",
+    quizKicker: "৩ডি অ্যানিমেটেড একাডেমিক কুইজ গেম",
+    quizHeading: "পড়াশোনার যেকোনো বিষয়ে ৩ডি কুইজ খেলুন ও লিডারবোর্ডে নাম তুলুন",
+    quizSub:
+      "গণিত, পদার্থবিজ্ঞান, রসায়ন, জীববিজ্ঞান, আইসিটি, ইংরেজি ও সাধারণ জ্ঞানে দ্রুত উত্তর দিয়ে পয়েন্ট জিতুন — আপনার নাম ও স্কোর র‍্যাংক অনুযায়ী লাইভ লিডারবোর্ডে দেখানো হবে!",
     heroEyebrow: "একাডেমিক কোচিং ও মেন্টরশিপ",
     heroTitleTop: "শেখার প্রতিটি ধাপে",
     heroTitleAccent: "আত্মবিশ্বাস ও শ্রেষ্ঠত্ব",
@@ -187,6 +194,11 @@ const COPY = {
     logicHeading: "Learn Logic Gates in 3D with Lights & Switches",
     logicSub:
       "Flip 3D switches A & B to watch electric pulses light up the Edison bulb across AND, OR, NOT, NAND, NOR, XOR & XNOR — complete 8 playful missions!",
+    jumpToQuiz: "Play 3D Quiz & Leaderboard",
+    quizKicker: "3D Animated Academic Quiz Show",
+    quizHeading: "Play the 3D Academic Quiz & Climb the Leaderboard",
+    quizSub:
+      "Pick Math, Physics, Chemistry, Biology, ICT, English, General Knowledge, or All-Subjects Mix — answer fast for streak bonuses and put your name on the ranked leaderboard!",
     heroEyebrow: "Academic Coaching & Mentorship",
     heroTitleTop: "Where Every Learner Builds",
     heroTitleAccent: "Clarity & Excellence",
@@ -210,7 +222,7 @@ const COPY = {
       "Verified classroom attendance and clear progress updates keep families informed.",
     bento3Title: "Board-Focused Study Plans",
     bento3Desc:
-      "Concept-first academic coaching tailored for r Class 1–12, SSC, and HSC milestones.",
+      "Concept-first academic coaching tailored for Class 6–12, SSC, and HSC milestones.",
     coursesKicker: "Academic Programs",
     coursesTitle: "Active Courses",
     coursesSub:
@@ -894,22 +906,71 @@ export function PublicWebsitePage() {
             </a>
           </div>
 
-          <SkyDash3DGame lang={lang} />
+          <SkyDash3DGame
+            lang={lang}
+            helplinePhone={helplinePhone}
+            onAdmissionInquire={() => {
+              document
+                .getElementById("contact")
+                ?.scrollIntoView({ behavior: "smooth" });
+            }}
+          />
         </div>
       </section>
 
       {/* INTERACTIVE 3D LOGIC GATE SIMULATOR & PUZZLE GAME SECTION */}
       <section id="logic-lab" className="scroll-mt-20 py-10 sm:py-16">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="mb-6 flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+            <div className="max-w-2xl">
+              <p
+                className={`text-xs font-bold text-[#4F46E5] ${
+                  lang === "en"
+                    ? "uppercase tracking-[0.18em]"
+                    : "tracking-normal"
+                }`}
+              >
+                {t.logicKicker}
+              </p>
+              <h2
+                className="mt-2 text-3xl font-extrabold tracking-tight text-[#111827] sm:text-4xl"
+                style={{
+                  fontFamily:
+                    "'Bricolage Grotesque', 'Hind Siliguri', sans-serif",
+                }}
+              >
+                {t.logicHeading}
+              </h2>
+              <p className="mt-2 text-sm leading-relaxed text-[#4B5563] sm:text-base">
+                {t.logicSub}
+              </p>
+            </div>
+
+            <a
+              href="#quiz-arena"
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap self-start rounded-full border border-[#F59E0B]/30 bg-[#FFFBEB] px-4 py-2 text-xs font-bold text-[#B45309] transition-colors hover:bg-[#FEF3C7] sm:self-end sm:text-sm"
+            >
+              <span>{t.jumpToQuiz}</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </a>
+          </div>
+
+          <LogicGateLab3D lang={lang} />
+        </div>
+      </section>
+
+      {/* 3D ANIMATED ACADEMIC QUIZ GAME & RANKED LEADERBOARD SECTION */}
+      <section id="quiz-arena" className="scroll-mt-20 py-10 sm:py-16">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="mb-6 max-w-2xl">
             <p
-              className={`text-xs font-bold text-[#4F46E5] ${
+              className={`text-xs font-bold text-[#D97706] ${
                 lang === "en"
                   ? "uppercase tracking-[0.18em]"
                   : "tracking-normal"
               }`}
             >
-              {t.logicKicker}
+              {t.quizKicker}
             </p>
             <h2
               className="mt-2 text-3xl font-extrabold tracking-tight text-[#111827] sm:text-4xl"
@@ -918,14 +979,14 @@ export function PublicWebsitePage() {
                   "'Bricolage Grotesque', 'Hind Siliguri', sans-serif",
               }}
             >
-              {t.logicHeading}
+              {t.quizHeading}
             </h2>
             <p className="mt-2 text-sm leading-relaxed text-[#4B5563] sm:text-base">
-              {t.logicSub}
+              {t.quizSub}
             </p>
           </div>
 
-          <LogicGateLab3D lang={lang} />
+          <AcademicQuiz3D lang={lang} />
         </div>
       </section>
 
@@ -2032,6 +2093,8 @@ export function PublicWebsitePage() {
           </a>
         </div>
       </div>
+      {/* ANIMATED BOTTOM-LEFT UNIQUE PUBLIC WEBSITE VISIT COUNTER (PUBLIC SITE ONLY) */}
+      <PublicVisitCounter lang={lang} />
     </div>
   );
 }

@@ -69,7 +69,7 @@ export const DEFAULT_WEBSITE_SETTINGS: WebsiteSettings = {
   whatsappNumber: "01410-419239",
   email: "hello.mentorium@gmail.com",
   addressEn: "Khandakar Para, Hazrat Shah Jamal Majar Road, Sherpur, Bogura",
-  addressBn: "খন্দকার পাড়া, হযরত শাহ জামাল মাজারের রোড, শেরপুর, বগুড়া",
+  addressBn: "খন্দকার পাড়া, হযরত শাহ জামাল মাজারের দক্ষিণে, শেরপুর, বগুড়া",
   officeHoursEn: "Saturday – Thursday · 09:00 AM – 08:00 PM",
   officeHoursBn: "শনিবার – বৃহস্পতিবার · সকাল ৯:০০ – রাত ৮:০০",
   noticeBannerEnabled: true,

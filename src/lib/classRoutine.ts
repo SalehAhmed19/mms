@@ -43,7 +43,7 @@ function normalizeBanglaDigits(input: string): string {
 /**
  * Returns true if the given class label belongs to Primary level (Class 1 through Class 5).
  * Supports English ("Class 1"–"Class 5", "Grade 3", "Std 4", "Class IV", "1"–"5") and
- * Bangla ("ক্লাস ১"–"ক্লাস ৫", "প্রথম"–"পঞ্চম") while strictly excluding r Class 1–12, SSC, HSC, etc.
+ * Bangla ("ক্লাস ১"–"ক্লাস ৫", "প্রথম"–"পঞ্চম") while strictly excluding Class 6–12, SSC, HSC, etc.
  */
 export function isPrimaryClassLevel(className: string): boolean {
   const raw = (className || '').trim();
