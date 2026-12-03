@@ -21,11 +21,11 @@ describe("Public Website Link-Share SEO & OpenGraph Metadata", () => {
     );
     assert.ok(
       indexHtml.includes(PUBLIC_BRAND_EN),
-      "index.html must include Mentorium: Institiute of Excellence",
+      "index.html must include Mentorium: Institute of Excellence",
     );
     assert.ok(
       indexHtml.includes(PUBLIC_BRAND_BN),
-      "index.html must include Bangla Institiute of Excellence title",
+      "index.html must include Bangla Center of Excellence title",
     );
     assert.ok(
       indexHtml.includes("og:description"),

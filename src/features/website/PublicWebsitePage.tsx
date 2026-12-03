@@ -29,6 +29,7 @@ import {
 } from "../../lib/publicWebsite";
 import { AcademicHero3D } from "./AcademicHero3D";
 import { CourseCardDiorama } from "./CourseCardDiorama";
+import { LogicGateLab3D } from "./LogicGateLab3D";
 import { SkyDash3DGame } from "./SkyDash3DGame";
 import { TiltCard3D } from "./TiltCard3D";
 import { classifyCourseDioramaTheme } from "../../lib/courseThemes";
@@ -82,6 +83,11 @@ const COPY = {
     gameHeading: "মেন্টরিয়াম স্কাই ড্যাশ ৩ডি খেলুন",
     gameSub:
       "বাধা পেরিয়ে সোনালি স্টার ও A+ বই সংগ্রহ করুন — সর্বোচ্চ স্কোর গড়ে বন্ধুদের চ্যালেঞ্জ জানান!",
+    jumpToLogicLab: "৩ডি লজিক গেট ল্যাবে যান",
+    logicKicker: "ইন্টারেক্টিভ ৩ডি সিমুলেটর ও গেম",
+    logicHeading: "লাইট ও সুইচ দিয়ে ৩ডি লজিক গেট শিখুন",
+    logicSub:
+      "সুইচ A ও B অন-অফ করে দেখুন AND, OR, NOT, NAND, NOR, XOR এবং XNOR গেট কীভাবে লাইট জ্বালায় — ৮টি মজার মিশন খেলে সহজেই মাস্টার হয়ে যান!",
     heroEyebrow: "একাডেমিক কোচিং ও মেন্টরশিপ",
     heroTitleTop: "শেখার প্রতিটি ধাপে",
     heroTitleAccent: "আত্মবিশ্বাস ও শ্রেষ্ঠত্ব",
@@ -103,7 +109,7 @@ const COPY = {
       "ডিজিটাল উপস্থিতি ও নিয়মিত একাডেমিক রিপোর্ট অভিভাবকদের পূর্ণ নিশ্চিন্ততা দেয়।",
     bento3Title: "বোর্ড-কেন্দ্রিক স্টাডি প্ল্যান",
     bento3Desc:
-      "১ম–১২শ, এসএসসি ও এইচএসসি সিলেবাসের প্রতিটি অধ্যায় কনসেপ্ট-প্রথম পদ্ধতিতে পড়ানো হয়।",
+      "৬ষ্ঠ–১২শ, এসএসসি ও এইচএসসি সিলেবাসের প্রতিটি অধ্যায় কনসেপ্ট-প্রথম পদ্ধতিতে পড়ানো হয়।",
     coursesKicker: "একাডেমিক প্রোগ্রাম",
     coursesTitle: "চলমান কোর্সসমূহ",
     coursesSub:
@@ -176,6 +182,11 @@ const COPY = {
     gameHeading: "Play Mentorium Sky Dash 3D",
     gameSub:
       "Glide across lanes, leap over hurdles, collect golden stars & A+ shield books, and beat your high score right here!",
+    jumpToLogicLab: "Try 3D Logic Gate Lab",
+    logicKicker: "Interactive 3D Simulator & Game",
+    logicHeading: "Learn Logic Gates in 3D with Lights & Switches",
+    logicSub:
+      "Flip 3D switches A & B to watch electric pulses light up the Edison bulb across AND, OR, NOT, NAND, NOR, XOR & XNOR — complete 8 playful missions!",
     heroEyebrow: "Academic Coaching & Mentorship",
     heroTitleTop: "Where Every Learner Builds",
     heroTitleAccent: "Clarity & Excellence",
@@ -873,9 +884,48 @@ export function PublicWebsitePage() {
                 {t.gameSub}
               </p>
             </div>
+
+            <a
+              href="#logic-lab"
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap self-start rounded-full border border-[#4F46E5]/20 bg-[#EEF2FF] px-4 py-2 text-xs font-bold text-[#4338CA] transition-colors hover:bg-[#E0E7FF] sm:self-end sm:text-sm"
+            >
+              <span>{t.jumpToLogicLab}</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </a>
           </div>
 
           <SkyDash3DGame lang={lang} />
+        </div>
+      </section>
+
+      {/* INTERACTIVE 3D LOGIC GATE SIMULATOR & PUZZLE GAME SECTION */}
+      <section id="logic-lab" className="scroll-mt-20 py-10 sm:py-16">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="mb-6 max-w-2xl">
+            <p
+              className={`text-xs font-bold text-[#4F46E5] ${
+                lang === "en"
+                  ? "uppercase tracking-[0.18em]"
+                  : "tracking-normal"
+              }`}
+            >
+              {t.logicKicker}
+            </p>
+            <h2
+              className="mt-2 text-3xl font-extrabold tracking-tight text-[#111827] sm:text-4xl"
+              style={{
+                fontFamily:
+                  "'Bricolage Grotesque', 'Hind Siliguri', sans-serif",
+              }}
+            >
+              {t.logicHeading}
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-[#4B5563] sm:text-base">
+              {t.logicSub}
+            </p>
+          </div>
+
+          <LogicGateLab3D lang={lang} />
         </div>
       </section>
 
