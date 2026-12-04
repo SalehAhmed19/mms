@@ -949,10 +949,15 @@ export function GoogleSheetsPage() {
     onSuccess: (res) => {
       notify({
         variant: "success",
-        title: "Workbook Synced",
+        title: "Workbook Synced Safely",
         description: res.message,
       });
       queryClient.invalidateQueries({ queryKey: ["google-sync-status"] });
+      queryClient.invalidateQueries({ queryKey: ["attendance-sessions"] });
+      queryClient.invalidateQueries({ queryKey: ["attendance-events"] });
+      queryClient.invalidateQueries({ queryKey: ["daily-attendance"] });
+      queryClient.invalidateQueries({ queryKey: ["nfc-sessions"] });
+      queryClient.invalidateQueries();
     },
     onError: (err: Error) =>
       notify({
@@ -972,6 +977,11 @@ export function GoogleSheetsPage() {
         title: "Restored from Google Sheet",
         description: res.message,
       });
+      queryClient.invalidateQueries({ queryKey: ["google-sync-status"] });
+      queryClient.invalidateQueries({ queryKey: ["attendance-sessions"] });
+      queryClient.invalidateQueries({ queryKey: ["attendance-events"] });
+      queryClient.invalidateQueries({ queryKey: ["daily-attendance"] });
+      queryClient.invalidateQueries({ queryKey: ["nfc-sessions"] });
       queryClient.invalidateQueries();
     },
     onError: (err: Error) =>
