@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import React, { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Plus,
   RefreshCw,
@@ -22,9 +22,9 @@ import {
   Trash2,
   FlaskConical,
   SlidersHorizontal,
-} from 'lucide-react';
-import { apiRequest } from '../../services/api/apiClient';
-import { useAuth } from '../../contexts/AuthContext';
+} from "lucide-react";
+import { apiRequest } from "../../services/api/apiClient";
+import { useAuth } from "../../contexts/AuthContext";
 import type {
   AuditLog,
   BackupRecord,
@@ -33,7 +33,7 @@ import type {
   PublicUser,
   SystemSettings,
   UserRole,
-} from '../../types/mms';
+} from "../../types/mms";
 import {
   AccessRestrictedPanel,
   Button,
@@ -46,13 +46,16 @@ import {
   StatusBadge,
   inputClass,
   selectClass,
-} from '../../components/ui/primitives';
-import { formatDateTimeDhaka } from '../../lib/utils';
-import { isSafeGoogleDriveUrl, validateAppsScriptWebAppUrl } from '../../lib/googleSheetsSync';
+} from "../../components/ui/primitives";
+import { formatDateTimeDhaka } from "../../lib/utils";
+import {
+  isSafeGoogleDriveUrl,
+  validateAppsScriptWebAppUrl,
+} from "../../lib/googleSheetsSync";
 import {
   getGroupedTabDefinitions,
   TAB_DEFINITION_BY_ID,
-} from '../../lib/tabAccess';
+} from "../../lib/tabAccess";
 
 const GROUPED_MMS_TABS = getGroupedTabDefinitions();
 
@@ -65,18 +68,18 @@ function TabAccessSelector({
   onChangeTabs,
 }: {
   role: UserRole;
-  accessMode: 'role_default' | 'custom_tabs';
+  accessMode: "role_default" | "custom_tabs";
   selectedTabs: string[];
-  language: 'en' | 'bn';
-  onChangeMode: (mode: 'role_default' | 'custom_tabs') => void;
+  language: "en" | "bn";
+  onChangeMode: (mode: "role_default" | "custom_tabs") => void;
   onChangeTabs: (tabs: string[]) => void;
 }) {
-  if (role === 'SUPER_ADMIN') {
+  if (role === "SUPER_ADMIN") {
     return (
       <div className="rounded-[12px] border border-[#E7EBF2] bg-[#F8FAFC] p-3 text-[12px] text-[#475569]">
-        {language === 'bn'
-          ? 'Super Admin সব ট্যাব ও সিস্টেম কন্ট্রোলের সম্পূর্ণ অ্যাক্সেস রাখেন।'
-          : 'Super Admin always retains unrestricted access to all MMS tabs and system controls.'}
+        {language === "bn"
+          ? "Super Admin সব ট্যাব ও সিস্টেম কন্ট্রোলের সম্পূর্ণ অ্যাক্সেস রাখেন।"
+          : "Super Admin always retains unrestricted access to all MMS tabs and system controls."}
       </div>
     );
   }
@@ -94,65 +97,83 @@ function TabAccessSelector({
       <div className="grid grid-cols-2 gap-2">
         <button
           type="button"
-          onClick={() => onChangeMode('role_default')}
+          onClick={() => onChangeMode("role_default")}
           className={`rounded-[10px] border px-3 py-2 text-left text-[12px] font-semibold transition-colors ${
-            accessMode === 'role_default'
-              ? 'border-[#4263EB] bg-[#EEF2FF] text-[#2B43B8]'
-              : 'border-[#E7EBF2] bg-white text-[#475569] hover:bg-[#F8FAFC]'
+            accessMode === "role_default"
+              ? "border-[#4263EB] bg-[#EEF2FF] text-[#2B43B8]"
+              : "border-[#E7EBF2] bg-white text-[#475569] hover:bg-[#F8FAFC]"
           }`}
         >
-          <div>{language === 'bn' ? 'রোল ডিফল্ট অ্যাক্সেস' : 'Standard Role Default'}</div>
+          <div>
+            {language === "bn"
+              ? "রোল ডিফল্ট অ্যাক্সেস"
+              : "Standard Role Default"}
+          </div>
           <div className="font-normal text-[11px] opacity-80">
-            {language === 'bn' ? 'রোলের সব ডিফল্ট ট্যাব' : 'All default tabs for this role'}
+            {language === "bn"
+              ? "রোলের সব ডিফল্ট ট্যাব"
+              : "All default tabs for this role"}
           </div>
         </button>
         <button
           type="button"
-          onClick={() => onChangeMode('custom_tabs')}
+          onClick={() => onChangeMode("custom_tabs")}
           className={`rounded-[10px] border px-3 py-2 text-left text-[12px] font-semibold transition-colors ${
-            accessMode === 'custom_tabs'
-              ? 'border-[#4263EB] bg-[#EEF2FF] text-[#2B43B8]'
-              : 'border-[#E7EBF2] bg-white text-[#475569] hover:bg-[#F8FAFC]'
+            accessMode === "custom_tabs"
+              ? "border-[#4263EB] bg-[#EEF2FF] text-[#2B43B8]"
+              : "border-[#E7EBF2] bg-white text-[#475569] hover:bg-[#F8FAFC]"
           }`}
         >
-          <div>{language === 'bn' ? 'নির্দিষ্ট ট্যাব অ্যাক্সেস' : 'Specific Tabs Only'}</div>
+          <div>
+            {language === "bn"
+              ? "নির্দিষ্ট ট্যাব অ্যাক্সেস"
+              : "Specific Tabs Only"}
+          </div>
           <div className="font-normal text-[11px] opacity-80">
-            {language === 'bn'
-              ? 'শুধু নির্বাচিত ট্যাবগুলো দেখতে পারবে'
-              : 'Restrict strictly to chosen tabs'}
+            {language === "bn"
+              ? "শুধু নির্বাচিত ট্যাবগুলো দেখতে পারবে"
+              : "Restrict strictly to chosen tabs"}
           </div>
         </button>
       </div>
 
-      {accessMode === 'custom_tabs' && (
+      {accessMode === "custom_tabs" && (
         <div className="rounded-[12px] border border-[#E7EBF2] bg-[#FAFBFD] p-3 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#E7EBF2]">
             <div className="text-[12px] font-semibold text-[#172033]">
-              {language === 'bn'
+              {language === "bn"
                 ? `নির্বাচিত ট্যাব (${selectedTabs.length})`
                 : `Selected Tabs (${selectedTabs.length})`}
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => onChangeTabs(['expenses'])}
+                onClick={() => onChangeTabs(["expenses"])}
                 className="px-2.5 py-1 rounded-[8px] border border-[#C7D2FE] bg-white text-[11px] font-semibold text-[#3B5BDB] hover:bg-[#EEF2FF]"
               >
-                {language === 'bn' ? 'শুধু খরচ (Expenses Only)' : 'Expenses Only'}
+                {language === "bn"
+                  ? "শুধু খরচ (Expenses Only)"
+                  : "Expenses Only"}
               </button>
               <button
                 type="button"
-                onClick={() => onChangeTabs(['qr-scanner', 'attendance-records', 'daily-attendance'])}
+                onClick={() =>
+                  onChangeTabs([
+                    "qr-scanner",
+                    "attendance-records",
+                    "daily-attendance",
+                  ])
+                }
                 className="px-2.5 py-1 rounded-[8px] border border-[#E7EBF2] bg-white text-[11px] font-medium text-[#475569] hover:bg-[#F1F5F9]"
               >
-                {language === 'bn' ? 'উপস্থিতি ডেস্ক' : 'Attendance Desk'}
+                {language === "bn" ? "উপস্থিতি ডেস্ক" : "Attendance Desk"}
               </button>
               <button
                 type="button"
                 onClick={() => onChangeTabs([])}
                 className="px-2.5 py-1 rounded-[8px] border border-[#E7EBF2] bg-white text-[11px] font-medium text-[#64748B] hover:bg-[#F1F5F9]"
               >
-                {language === 'bn' ? 'সব মুছুন' : 'Clear'}
+                {language === "bn" ? "সব মুছুন" : "Clear"}
               </button>
             </div>
           </div>
@@ -161,7 +182,7 @@ function TabAccessSelector({
             {GROUPED_MMS_TABS.map((group) => (
               <div key={group.groupId}>
                 <div className="text-[11px] font-bold uppercase tracking-wider text-[#64748B] mb-1.5">
-                  {language === 'bn' ? group.groupLabelBn : group.groupLabelEn}
+                  {language === "bn" ? group.groupLabelBn : group.groupLabelEn}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                   {group.tabs.map((tab) => {
@@ -171,8 +192,8 @@ function TabAccessSelector({
                         key={tab.id}
                         className={`flex items-center gap-2 rounded-[8px] border px-2.5 py-1.5 text-[12px] cursor-pointer transition-colors ${
                           checked
-                            ? 'border-[#4263EB] bg-[#EEF2FF] text-[#172033] font-semibold'
-                            : 'border-[#E7EBF2] bg-white text-[#475569] hover:bg-[#F8FAFC]'
+                            ? "border-[#4263EB] bg-[#EEF2FF] text-[#172033] font-semibold"
+                            : "border-[#E7EBF2] bg-white text-[#475569] hover:bg-[#F8FAFC]"
                         }`}
                       >
                         <input
@@ -182,7 +203,9 @@ function TabAccessSelector({
                           className="h-3.5 w-3.5 accent-[#4263EB]"
                         />
                         <span className="truncate">
-                          {language === 'bn' ? `${tab.labelBn} (${tab.labelEn})` : tab.labelEn}
+                          {language === "bn"
+                            ? `${tab.labelBn} (${tab.labelEn})`
+                            : tab.labelEn}
                         </span>
                       </label>
                     );
@@ -194,9 +217,9 @@ function TabAccessSelector({
 
           {selectedTabs.length === 0 && (
             <p className="text-[11px] text-[#B45309] bg-[#FEF3C7] border border-[#FDE68A] rounded-[8px] px-2.5 py-1.5">
-              {language === 'bn'
-                ? 'অন্তত একটি ট্যাব নির্বাচন করুন (যেমন: প্রতিষ্ঠানের খরচ)।'
-                : 'Select at least one tab to restrict access, or switch back to Standard Role Default.'}
+              {language === "bn"
+                ? "অন্তত একটি ট্যাব নির্বাচন করুন (যেমন: প্রতিষ্ঠানের খরচ)।"
+                : "Select at least one tab to restrict access, or switch back to Standard Role Default."}
             </p>
           )}
         </div>
@@ -211,33 +234,38 @@ export function UserManagementPage() {
 
   // Create modal state
   const [open, setOpen] = useState(false);
-  const [fullName, setFullName] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [role, setRole] = useState<UserRole>('ADMIN');
-  const [createAccessMode, setCreateAccessMode] = useState<'role_default' | 'custom_tabs'>('role_default');
+  const [fullName, setFullName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [role, setRole] = useState<UserRole>("ADMIN");
+  const [createAccessMode, setCreateAccessMode] = useState<
+    "role_default" | "custom_tabs"
+  >("role_default");
   const [createSelectedTabs, setCreateSelectedTabs] = useState<string[]>([]);
 
   // Manage Access modal state
   const [accessTarget, setAccessTarget] = useState<PublicUser | null>(null);
-  const [editRole, setEditRole] = useState<UserRole>('ADMIN');
-  const [editAccessMode, setEditAccessMode] = useState<'role_default' | 'custom_tabs'>('role_default');
+  const [editRole, setEditRole] = useState<UserRole>("ADMIN");
+  const [editAccessMode, setEditAccessMode] = useState<
+    "role_default" | "custom_tabs"
+  >("role_default");
   const [editSelectedTabs, setEditSelectedTabs] = useState<string[]>([]);
 
-  const canManage = can('users.manage');
-  const isSuperAdmin = currentUser?.role === 'SUPER_ADMIN';
+  const canManage = can("users.manage");
+  const isSuperAdmin = currentUser?.role === "SUPER_ADMIN";
   const query = useQuery({
-    queryKey: ['system-users'],
-    queryFn: async () => (await apiRequest<{ users: PublicUser[] }>('/system/users')).data!.users,
+    queryKey: ["system-users"],
+    queryFn: async () =>
+      (await apiRequest<{ users: PublicUser[] }>("/system/users")).data!.users,
     enabled: canManage,
   });
 
   const openCreateModal = () => {
-    setFullName('');
-    setEmail('');
-    setPassword('');
-    setRole('ADMIN');
-    setCreateAccessMode('role_default');
+    setFullName("");
+    setEmail("");
+    setPassword("");
+    setRole("ADMIN");
+    setCreateAccessMode("role_default");
     setCreateSelectedTabs([]);
     setOpen(true);
   };
@@ -245,74 +273,114 @@ export function UserManagementPage() {
   const openAccessModal = (target: PublicUser) => {
     setAccessTarget(target);
     setEditRole(target.role);
-    if (target.role !== 'SUPER_ADMIN' && Array.isArray(target.allowedTabs) && target.allowedTabs.length > 0) {
-      setEditAccessMode('custom_tabs');
+    if (
+      target.role !== "SUPER_ADMIN" &&
+      Array.isArray(target.allowedTabs) &&
+      target.allowedTabs.length > 0
+    ) {
+      setEditAccessMode("custom_tabs");
       setEditSelectedTabs([...target.allowedTabs]);
     } else {
-      setEditAccessMode('role_default');
+      setEditAccessMode("role_default");
       setEditSelectedTabs([]);
     }
   };
 
   const createMutation = useMutation({
     mutationFn: () => {
-      if (role !== 'SUPER_ADMIN' && createAccessMode === 'custom_tabs' && createSelectedTabs.length === 0) {
-        throw new Error('Please select at least one tab for Specific Tabs Only access.');
+      if (
+        role !== "SUPER_ADMIN" &&
+        createAccessMode === "custom_tabs" &&
+        createSelectedTabs.length === 0
+      ) {
+        throw new Error(
+          "Please select at least one tab for Specific Tabs Only access.",
+        );
       }
-      return apiRequest('/system/users', {
-        method: 'POST',
+      return apiRequest("/system/users", {
+        method: "POST",
         body: {
           fullName,
           email,
           password,
           role,
-          ...(role !== 'SUPER_ADMIN' && createAccessMode === 'custom_tabs'
+          ...(role !== "SUPER_ADMIN" && createAccessMode === "custom_tabs"
             ? { allowedTabs: createSelectedTabs }
             : {}),
         },
       });
     },
     onSuccess: (res) => {
-      notify({ variant: 'success', title: res.message });
-      queryClient.invalidateQueries({ queryKey: ['system-users'] });
+      notify({ variant: "success", title: res.message });
+      queryClient.invalidateQueries({ queryKey: ["system-users"] });
       setOpen(false);
     },
-    onError: (err: Error) => notify({ variant: 'error', title: 'Creation failed', description: err.message }),
+    onError: (err: Error) =>
+      notify({
+        variant: "error",
+        title: "Creation failed",
+        description: err.message,
+      }),
   });
 
   const updateAccessMutation = useMutation({
     mutationFn: () => {
-      if (!accessTarget) throw new Error('No user selected');
-      if (editRole !== 'SUPER_ADMIN' && editAccessMode === 'custom_tabs' && editSelectedTabs.length === 0) {
-        throw new Error('Please select at least one tab, or switch to Standard Role Default.');
+      if (!accessTarget) throw new Error("No user selected");
+      if (
+        editRole !== "SUPER_ADMIN" &&
+        editAccessMode === "custom_tabs" &&
+        editSelectedTabs.length === 0
+      ) {
+        throw new Error(
+          "Please select at least one tab, or switch to Standard Role Default.",
+        );
       }
       return apiRequest(`/system/users/${accessTarget.userId}/access`, {
-        method: 'PATCH',
+        method: "PATCH",
         body: {
           role: editRole,
           allowedTabs:
-            editRole === 'SUPER_ADMIN' || editAccessMode === 'role_default'
+            editRole === "SUPER_ADMIN" || editAccessMode === "role_default"
               ? null
               : editSelectedTabs,
         },
       });
     },
     onSuccess: (res) => {
-      notify({ variant: 'success', title: res.message });
-      queryClient.invalidateQueries({ queryKey: ['system-users'] });
+      notify({ variant: "success", title: res.message });
+      queryClient.invalidateQueries({ queryKey: ["system-users"] });
       setAccessTarget(null);
     },
-    onError: (err: Error) => notify({ variant: 'error', title: 'Access update failed', description: err.message }),
+    onError: (err: Error) =>
+      notify({
+        variant: "error",
+        title: "Access update failed",
+        description: err.message,
+      }),
   });
 
   const toggleMutation = useMutation({
-    mutationFn: ({ id, status }: { id: string; status: 'Active' | 'Inactive' }) =>
-      apiRequest(`/system/users/${id}/status`, { method: 'PATCH', body: { status } }),
+    mutationFn: ({
+      id,
+      status,
+    }: {
+      id: string;
+      status: "Active" | "Inactive";
+    }) =>
+      apiRequest(`/system/users/${id}/status`, {
+        method: "PATCH",
+        body: { status },
+      }),
     onSuccess: (res) => {
-      notify({ variant: 'success', title: res.message });
-      queryClient.invalidateQueries({ queryKey: ['system-users'] });
+      notify({ variant: "success", title: res.message });
+      queryClient.invalidateQueries({ queryKey: ["system-users"] });
     },
-    onError: (err: Error) => notify({ variant: 'error', title: 'Update failed', description: err.message }),
+    onError: (err: Error) =>
+      notify({
+        variant: "error",
+        title: "Update failed",
+        description: err.message,
+      }),
   });
 
   if (!canManage) return <AccessRestrictedPanel />;
@@ -352,13 +420,17 @@ export function UserManagementPage() {
               <tbody className="divide-y divide-[#E7EBF2]">
                 {(query.data || []).map((u) => {
                   const customTabs =
-                    u.role !== 'SUPER_ADMIN' && Array.isArray(u.allowedTabs) && u.allowedTabs.length > 0
+                    u.role !== "SUPER_ADMIN" &&
+                    Array.isArray(u.allowedTabs) &&
+                    u.allowedTabs.length > 0
                       ? u.allowedTabs
                       : null;
                   const isSelf = u.userId === currentUser?.userId;
                   return (
                     <tr key={u.userId} className="hover:bg-[#F8FAFC]">
-                      <td className="px-4 py-3 font-semibold text-[#172033]">{u.fullName}</td>
+                      <td className="px-4 py-3 font-semibold text-[#172033]">
+                        {u.fullName}
+                      </td>
                       <td className="px-4 py-3 text-[#64748B]">{u.email}</td>
                       <td className="px-4 py-3">
                         <span className="font-mono text-[11px] font-semibold px-2 py-0.5 rounded bg-[#EEF2FF] text-[#4263EB]">
@@ -369,7 +441,8 @@ export function UserManagementPage() {
                         {customTabs ? (
                           <div className="space-y-1">
                             <span className="inline-flex items-center px-2 py-0.5 rounded bg-[#FEF3C7] text-[#92400E] text-[11px] font-semibold">
-                              Custom: {customTabs.length} Tab{customTabs.length > 1 ? 's' : ''}
+                              Custom: {customTabs.length} Tab
+                              {customTabs.length > 1 ? "s" : ""}
                             </span>
                             <div className="flex flex-wrap gap-1 max-w-[260px]">
                               {customTabs.slice(0, 3).map((tabId) => {
@@ -379,7 +452,11 @@ export function UserManagementPage() {
                                     key={tabId}
                                     className="px-1.5 py-0.5 rounded bg-[#F1F5F9] text-[#334155] text-[10px] font-medium"
                                   >
-                                    {def ? (language === 'bn' ? def.labelBn : def.labelEn) : tabId}
+                                    {def
+                                      ? language === "bn"
+                                        ? def.labelBn
+                                        : def.labelEn
+                                      : tabId}
                                   </span>
                                 );
                               })}
@@ -392,12 +469,18 @@ export function UserManagementPage() {
                           </div>
                         ) : (
                           <span className="text-[12px] text-[#475569]">
-                            {u.role === 'SUPER_ADMIN' ? 'All Tabs (Full Access)' : 'Role Default Tabs'}
+                            {u.role === "SUPER_ADMIN"
+                              ? "All Tabs (Full Access)"
+                              : "Role Default Tabs"}
                           </span>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-[12px] text-[#64748B]">{formatDateTimeDhaka(u.lastLoginAt)}</td>
-                      <td className="px-4 py-3"><StatusBadge status={u.status} /></td>
+                      <td className="px-4 py-3 text-[12px] text-[#64748B]">
+                        {formatDateTimeDhaka(u.lastLoginAt)}
+                      </td>
+                      <td className="px-4 py-3">
+                        <StatusBadge status={u.status} />
+                      </td>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap items-center gap-1.5">
                           {isSuperAdmin && !isSelf && (
@@ -417,11 +500,16 @@ export function UserManagementPage() {
                               onClick={() =>
                                 toggleMutation.mutate({
                                   id: u.userId,
-                                  status: u.status === 'Active' ? 'Inactive' : 'Active',
+                                  status:
+                                    u.status === "Active"
+                                      ? "Inactive"
+                                      : "Active",
                                 })
                               }
                             >
-                              {u.status === 'Active' ? 'Deactivate' : 'Activate'}
+                              {u.status === "Active"
+                                ? "Deactivate"
+                                : "Activate"}
                             </Button>
                           )}
                         </div>
@@ -445,21 +533,43 @@ export function UserManagementPage() {
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Field label="Full Name" required>
-              <input value={fullName} onChange={(e) => setFullName(e.target.value)} className={inputClass} />
+              <input
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                className={inputClass}
+              />
             </Field>
             <Field label="Email Address" required>
-              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className={inputClass} />
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className={inputClass}
+              />
             </Field>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Field label="Initial Password (min 8 chars)" required>
-              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className={inputClass} />
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className={inputClass}
+              />
             </Field>
             <Field label="Base Role" required>
-              <select value={role} onChange={(e) => setRole(e.target.value as UserRole)} className={selectClass}>
+              <select
+                value={role}
+                onChange={(e) => setRole(e.target.value as UserRole)}
+                className={selectClass}
+              >
                 <option value="ADMIN">Admin (Operations & Finance)</option>
-                <option value="ATTENDANCE_OPERATOR">Attendance Operator (QR Scanning Only)</option>
-                <option value="SUPER_ADMIN">Super Admin (Full Governance & Private Batches)</option>
+                <option value="ATTENDANCE_OPERATOR">
+                  Attendance Operator (QR Scanning Only)
+                </option>
+                <option value="SUPER_ADMIN">
+                  Super Admin (Full Governance & Private Batches)
+                </option>
               </select>
             </Field>
           </div>
@@ -474,8 +584,15 @@ export function UserManagementPage() {
           />
 
           <div className="flex justify-end gap-2 pt-2 border-t border-[#E7EBF2]">
-            <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button onClick={() => createMutation.mutate()} loading={createMutation.isPending}>Create Account</Button>
+            <Button variant="outline" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => createMutation.mutate()}
+              loading={createMutation.isPending}
+            >
+              Create Account
+            </Button>
           </div>
         </div>
       </Modal>
@@ -483,15 +600,23 @@ export function UserManagementPage() {
       <Modal
         open={Boolean(accessTarget)}
         onClose={() => setAccessTarget(null)}
-        title={accessTarget ? `Manage Tab Access — ${accessTarget.fullName}` : 'Manage Tab Access'}
+        title={
+          accessTarget
+            ? `Manage Tab Access — ${accessTarget.fullName}`
+            : "Manage Tab Access"
+        }
         description="Changes take effect immediately on the user's next request."
         size="lg"
       >
         {accessTarget && (
           <div className="space-y-4">
             <div className="rounded-[10px] border border-[#E7EBF2] bg-[#F8FAFC] px-3 py-2 text-[12px] text-[#475569] flex flex-wrap items-center justify-between gap-2">
-              <span className="font-semibold text-[#172033]">{accessTarget.email}</span>
-              <span className="font-mono text-[11px]">{accessTarget.userId}</span>
+              <span className="font-semibold text-[#172033]">
+                {accessTarget.email}
+              </span>
+              <span className="font-mono text-[11px]">
+                {accessTarget.userId}
+              </span>
             </div>
 
             <Field label="Base Role" required>
@@ -501,8 +626,12 @@ export function UserManagementPage() {
                 className={selectClass}
               >
                 <option value="ADMIN">Admin (Operations & Finance)</option>
-                <option value="ATTENDANCE_OPERATOR">Attendance Operator (QR Scanning Only)</option>
-                <option value="SUPER_ADMIN">Super Admin (Full Governance & Private Batches)</option>
+                <option value="ATTENDANCE_OPERATOR">
+                  Attendance Operator (QR Scanning Only)
+                </option>
+                <option value="SUPER_ADMIN">
+                  Super Admin (Full Governance & Private Batches)
+                </option>
               </select>
             </Field>
 
@@ -516,7 +645,9 @@ export function UserManagementPage() {
             />
 
             <div className="flex justify-end gap-2 pt-2 border-t border-[#E7EBF2]">
-              <Button variant="outline" onClick={() => setAccessTarget(null)}>Cancel</Button>
+              <Button variant="outline" onClick={() => setAccessTarget(null)}>
+                Cancel
+              </Button>
               <Button
                 onClick={() => updateAccessMutation.mutate()}
                 loading={updateAccessMutation.isPending}
@@ -533,10 +664,15 @@ export function UserManagementPage() {
 
 export function RolesPermissionsPage() {
   const { can } = useAuth();
-  const canView = can('roles.view');
+  const canView = can("roles.view");
   const query = useQuery({
-    queryKey: ['system-roles'],
-    queryFn: async () => (await apiRequest<{ roles: Record<UserRole, Permission[]> }>('/system/roles')).data!.roles,
+    queryKey: ["system-roles"],
+    queryFn: async () =>
+      (
+        await apiRequest<{ roles: Record<UserRole, Permission[]> }>(
+          "/system/roles",
+        )
+      ).data!.roles,
     enabled: canView,
   });
 
@@ -568,8 +704,12 @@ export function RolesPermissionsPage() {
               <tbody className="divide-y divide-[#E7EBF2]">
                 {allPerms.map((perm) => (
                   <tr key={perm} className="hover:bg-[#F8FAFC]">
-                    <td className="px-4 py-2.5 font-mono text-[12px] text-[#172033]">{perm}</td>
-                    {(['SUPER_ADMIN', 'ADMIN', 'ATTENDANCE_OPERATOR'] as const).map((r) => (
+                    <td className="px-4 py-2.5 font-mono text-[12px] text-[#172033]">
+                      {perm}
+                    </td>
+                    {(
+                      ["SUPER_ADMIN", "ADMIN", "ATTENDANCE_OPERATOR"] as const
+                    ).map((r) => (
                       <td key={r} className="px-4 py-2.5 text-center">
                         {roles[r].includes(perm) ? (
                           <span className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-[#EAF8F1] text-[#15966A] font-bold text-[11px]">
@@ -593,17 +733,17 @@ export function RolesPermissionsPage() {
 
 export function AuditLogsPage() {
   const { can } = useAuth();
-  const [entityFilter, setEntityFilter] = useState('ALL');
-  const canRead = can('audit.read');
+  const [entityFilter, setEntityFilter] = useState("ALL");
+  const canRead = can("audit.read");
   const query = useQuery({
-    queryKey: ['system-overview'],
+    queryKey: ["system-overview"],
     queryFn: async () =>
       (
         await apiRequest<{
           settings: SystemSettings;
           backups: BackupRecord[];
           auditLogs: AuditLog[];
-        }>('/system/overview')
+        }>("/system/overview")
       ).data!,
     enabled: canRead,
   });
@@ -611,9 +751,11 @@ export function AuditLogsPage() {
   if (!canRead) return <AccessRestrictedPanel />;
 
   const logs = (query.data?.auditLogs || []).filter(
-    (l) => entityFilter === 'ALL' || l.affectedEntity === entityFilter
+    (l) => entityFilter === "ALL" || l.affectedEntity === entityFilter,
   );
-  const entities = Array.from(new Set((query.data?.auditLogs || []).map((l) => l.affectedEntity)));
+  const entities = Array.from(
+    new Set((query.data?.auditLogs || []).map((l) => l.affectedEntity)),
+  );
 
   return (
     <div>
@@ -630,7 +772,9 @@ export function AuditLogsPage() {
         >
           <option value="ALL">All Entities</option>
           {entities.map((ent) => (
-            <option key={ent} value={ent}>{ent}</option>
+            <option key={ent} value={ent}>
+              {ent}
+            </option>
           ))}
         </select>
       </Card>
@@ -657,14 +801,25 @@ export function AuditLogsPage() {
                       {formatDateTimeDhaka(log.timestamp)}
                     </td>
                     <td className="px-4 py-3">
-                      <div className="font-semibold text-[#172033]">{log.userName}</div>
-                      <div className="text-[11px] text-[#64748B]">{log.userRole}</div>
+                      <div className="font-semibold text-[#172033]">
+                        {log.userName}
+                      </div>
+                      <div className="text-[11px] text-[#64748B]">
+                        {log.userRole}
+                      </div>
                     </td>
-                    <td className="px-4 py-3 font-mono text-[12px] text-[#4263EB]">{log.actionType}</td>
+                    <td className="px-4 py-3 font-mono text-[12px] text-[#4263EB]">
+                      {log.actionType}
+                    </td>
                     <td className="px-4 py-3">
-                      {log.affectedEntity} · <span className="font-mono text-[12px]">{log.affectedRecordId}</span>
+                      {log.affectedEntity} ·{" "}
+                      <span className="font-mono text-[12px]">
+                        {log.affectedRecordId}
+                      </span>
                     </td>
-                    <td className="px-4 py-3 font-mono text-[11px] text-[#94A3B8]">{log.requestId}</td>
+                    <td className="px-4 py-3 font-mono text-[11px] text-[#94A3B8]">
+                      {log.requestId}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -697,9 +852,9 @@ interface GoogleSyncStatusPayload {
 export function GoogleSheetsPage() {
   const { can, notify } = useAuth();
   const queryClient = useQueryClient();
-  const canManage = can('sheets.manage');
+  const canManage = can("sheets.manage");
 
-  const [webAppUrlInput, setWebAppUrlInput] = useState('');
+  const [webAppUrlInput, setWebAppUrlInput] = useState("");
   const [autoSyncEnabled, setAutoSyncEnabled] = useState(true);
   const [urlHydrated, setUrlHydrated] = useState(false);
   const [codeModalOpen, setCodeModalOpen] = useState(false);
@@ -708,23 +863,28 @@ export function GoogleSheetsPage() {
   const [copiedCode, setCopiedCode] = useState(false);
 
   const query = useQuery({
-    queryKey: ['google-sync-status'],
+    queryKey: ["google-sync-status"],
     queryFn: async () =>
-      (await apiRequest<GoogleSyncStatusPayload>('/integrations/google/status')).data!,
+      (await apiRequest<GoogleSyncStatusPayload>("/integrations/google/status"))
+        .data!,
     enabled: canManage,
   });
 
   const templateQuery = useQuery({
-    queryKey: ['apps-script-template'],
+    queryKey: ["apps-script-template"],
     queryFn: async () =>
-      (await apiRequest<{ fileName: string; code: string }>('/integrations/google/script-template')).data!,
+      (
+        await apiRequest<{ fileName: string; code: string }>(
+          "/integrations/google/script-template",
+        )
+      ).data!,
     enabled: canManage,
     staleTime: 60 * 60 * 1000,
   });
 
   useEffect(() => {
     if (query.data && !urlHydrated) {
-      setWebAppUrlInput(query.data.appsScriptWebAppUrl || '');
+      setWebAppUrlInput(query.data.appsScriptWebAppUrl || "");
       setAutoSyncEnabled(query.data.autoSyncEnabled ?? true);
       setUrlHydrated(true);
     }
@@ -735,90 +895,145 @@ export function GoogleSheetsPage() {
     : { valid: true as const };
 
   const saveConfigMutation = useMutation({
-    mutationFn: (payload: { webAppUrl?: string; autoSyncEnabled?: boolean; disconnect?: boolean }) =>
-      apiRequest<GoogleSyncStatusPayload>('/integrations/google/config', {
-        method: 'PATCH',
+    mutationFn: (payload: {
+      webAppUrl?: string;
+      autoSyncEnabled?: boolean;
+      disconnect?: boolean;
+    }) =>
+      apiRequest<GoogleSyncStatusPayload>("/integrations/google/config", {
+        method: "PATCH",
         body: payload,
       }),
     onSuccess: (res) => {
-      notify({ variant: 'success', title: res.message });
+      notify({ variant: "success", title: res.message });
       if (res.data) {
-        setWebAppUrlInput(res.data.appsScriptWebAppUrl || '');
+        setWebAppUrlInput(res.data.appsScriptWebAppUrl || "");
         setAutoSyncEnabled(res.data.autoSyncEnabled);
       }
       setDisconnectModalOpen(false);
-      queryClient.invalidateQueries({ queryKey: ['google-sync-status'] });
+      queryClient.invalidateQueries({ queryKey: ["google-sync-status"] });
     },
-    onError: (err: Error) => notify({ variant: 'error', title: 'Save failed', description: err.message }),
+    onError: (err: Error) =>
+      notify({
+        variant: "error",
+        title: "Save failed",
+        description: err.message,
+      }),
   });
 
   const testMutation = useMutation({
     mutationFn: () =>
-      apiRequest('/integrations/google/test', {
-        method: 'POST',
+      apiRequest("/integrations/google/test", {
+        method: "POST",
         body: { webAppUrl: webAppUrlInput.trim() || undefined },
       }),
     onSuccess: (res) => {
-      notify({ variant: 'success', title: 'Google Sheet Connected!', description: res.message });
-      queryClient.invalidateQueries({ queryKey: ['google-sync-status'] });
+      notify({
+        variant: "success",
+        title: "Google Sheet Connected!",
+        description: res.message,
+      });
+      queryClient.invalidateQueries({ queryKey: ["google-sync-status"] });
     },
     onError: (err: Error) =>
-      notify({ variant: 'error', title: 'Connection test failed', description: err.message }),
+      notify({
+        variant: "error",
+        title: "Connection test failed",
+        description: err.message,
+      }),
   });
 
   const pushMutation = useMutation({
-    mutationFn: () => apiRequest('/integrations/google/push', { method: 'POST' }),
+    mutationFn: () =>
+      apiRequest("/integrations/google/push", { method: "POST" }),
     onSuccess: (res) => {
-      notify({ variant: 'success', title: 'Workbook Synced', description: res.message });
-      queryClient.invalidateQueries({ queryKey: ['google-sync-status'] });
+      notify({
+        variant: "success",
+        title: "Workbook Synced",
+        description: res.message,
+      });
+      queryClient.invalidateQueries({ queryKey: ["google-sync-status"] });
     },
-    onError: (err: Error) => notify({ variant: 'error', title: 'Full sync failed', description: err.message }),
+    onError: (err: Error) =>
+      notify({
+        variant: "error",
+        title: "Full sync failed",
+        description: err.message,
+      }),
   });
 
   const pullMutation = useMutation({
-    mutationFn: () => apiRequest('/integrations/google/pull', { method: 'POST' }),
+    mutationFn: () =>
+      apiRequest("/integrations/google/pull", { method: "POST" }),
     onSuccess: (res) => {
       setPullModalOpen(false);
-      notify({ variant: 'success', title: 'Restored from Google Sheet', description: res.message });
+      notify({
+        variant: "success",
+        title: "Restored from Google Sheet",
+        description: res.message,
+      });
       queryClient.invalidateQueries();
     },
-    onError: (err: Error) => notify({ variant: 'error', title: 'Restore from Sheet failed', description: err.message }),
+    onError: (err: Error) =>
+      notify({
+        variant: "error",
+        title: "Restore from Sheet failed",
+        description: err.message,
+      }),
   });
 
   const driveBackupMutation = useMutation({
-    mutationFn: () => apiRequest('/integrations/google/backup-drive', { method: 'POST' }),
+    mutationFn: () =>
+      apiRequest("/integrations/google/backup-drive", { method: "POST" }),
     onSuccess: (res) => {
-      notify({ variant: 'success', title: 'Google Drive Backup Saved', description: res.message });
-      queryClient.invalidateQueries({ queryKey: ['google-sync-status'] });
-      queryClient.invalidateQueries({ queryKey: ['system-overview'] });
+      notify({
+        variant: "success",
+        title: "Google Drive Backup Saved",
+        description: res.message,
+      });
+      queryClient.invalidateQueries({ queryKey: ["google-sync-status"] });
+      queryClient.invalidateQueries({ queryKey: ["system-overview"] });
     },
     onError: (err: Error) =>
-      notify({ variant: 'error', title: 'Google Drive backup failed', description: err.message }),
+      notify({
+        variant: "error",
+        title: "Google Drive backup failed",
+        description: err.message,
+      }),
   });
 
   const retryMutation = useMutation({
     mutationFn: (syncLogId?: string) =>
-      apiRequest('/integrations/google/retry', { method: 'POST', body: { syncLogId } }),
+      apiRequest("/integrations/google/retry", {
+        method: "POST",
+        body: { syncLogId },
+      }),
     onSuccess: (res) => {
-      notify({ variant: 'info', title: res.message });
-      queryClient.invalidateQueries({ queryKey: ['google-sync-status'] });
+      notify({ variant: "info", title: res.message });
+      queryClient.invalidateQueries({ queryKey: ["google-sync-status"] });
     },
-    onError: (err: Error) => notify({ variant: 'error', title: 'Retry error', description: err.message }),
+    onError: (err: Error) =>
+      notify({
+        variant: "error",
+        title: "Retry error",
+        description: err.message,
+      }),
   });
 
   const handleCopyScript = async () => {
     const code = templateQuery.data?.code;
     if (!code) {
-      notify({ variant: 'error', title: 'Script template is still loading' });
+      notify({ variant: "error", title: "Script template is still loading" });
       return;
     }
     try {
       await navigator.clipboard.writeText(code);
       setCopiedCode(true);
       notify({
-        variant: 'success',
-        title: 'Apps Script Code.gs copied!',
-        description: 'Open Extensions -> Apps Script in your separate Gmail Google Sheet and paste.',
+        variant: "success",
+        title: "Apps Script Code.gs copied!",
+        description:
+          "Open Extensions -> Apps Script in your separate Gmail Google Sheet and paste.",
       });
       setTimeout(() => setCopiedCode(false), 3000);
     } catch {
@@ -830,7 +1045,8 @@ export function GoogleSheetsPage() {
 
   const data = query.data;
   const hasSavedUrl = Boolean(data?.appsScriptWebAppUrl);
-  const canRunLiveSync = hasSavedUrl || (Boolean(webAppUrlInput.trim()) && urlCheck.valid);
+  const canRunLiveSync =
+    hasSavedUrl || (Boolean(webAppUrlInput.trim()) && urlCheck.valid);
 
   return (
     <div className="space-y-6">
@@ -885,8 +1101,8 @@ export function GoogleSheetsPage() {
       <Card
         className={`p-5 ${
           data?.connected
-            ? 'bg-[#ECFDF5] border-[#A7F3D0]'
-            : 'bg-[#EEF5FF] border-[#C5DCFA]'
+            ? "bg-[#ECFDF5] border-[#A7F3D0]"
+            : "bg-[#EEF5FF] border-[#C5DCFA]"
         }`}
       >
         <div className="flex flex-wrap items-start justify-between gap-4">
@@ -900,8 +1116,8 @@ export function GoogleSheetsPage() {
               <div className="font-semibold flex flex-wrap items-center gap-2">
                 <span>
                   {data?.connected
-                    ? `Connected: ${data.connectedSpreadsheetName || 'Institutional Google Sheet'}`
-                    : 'Not Connected — Ready to Connect Any Separate Gmail Sheet & Drive'}
+                    ? `Connected: ${data.connectedSpreadsheetName || "Institutional Google Sheet"}`
+                    : "Not Connected — Ready to Connect Any Separate Gmail Sheet & Drive"}
                 </span>
                 {data?.connected && (
                   <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-[#15966A] text-white">
@@ -912,34 +1128,55 @@ export function GoogleSheetsPage() {
               {data?.connected ? (
                 <div className="text-[12px] text-[#065F46] space-y-0.5">
                   <div>
-                    Connected Google Account: <strong>{data.connectedGoogleEmail || 'Private Institutional Account'}</strong>{' '}
-                    · Sheet ID: <span className="font-mono">{data.spreadsheetMaskedId}</span>
+                    Connected Google Account:{" "}
+                    <strong>
+                      {data.connectedGoogleEmail ||
+                        "Private Institutional Account"}
+                    </strong>{" "}
+                    · Sheet ID:{" "}
+                    <span className="font-mono">
+                      {data.spreadsheetMaskedId}
+                    </span>
                   </div>
                   <div>
-                    Last Sheet Sync: <strong>{data.lastGoogleSyncAt ? formatDateTimeDhaka(data.lastGoogleSyncAt) : 'Not pushed yet'}</strong>
-                    {' · '}
-                    Last Drive Backup: <strong>{data.lastDriveBackupAt ? formatDateTimeDhaka(data.lastDriveBackupAt) : 'Not backed up yet'}</strong>
+                    Last Sheet Sync:{" "}
+                    <strong>
+                      {data.lastGoogleSyncAt
+                        ? formatDateTimeDhaka(data.lastGoogleSyncAt)
+                        : "Not pushed yet"}
+                    </strong>
+                    {" · "}
+                    Last Drive Backup:{" "}
+                    <strong>
+                      {data.lastDriveBackupAt
+                        ? formatDateTimeDhaka(data.lastDriveBackupAt)
+                        : "Not backed up yet"}
+                    </strong>
                   </div>
                 </div>
               ) : (
                 <p className="text-[12.5px] text-[#334155]">
-                  আপনার পছন্দের ভিন্ন Gmail অ্যাকাউন্টে ফ্রি Google Sheet তৈরি করে তার Apps Script Web App URL নিচে বসিয়ে কানেক্ট করুন। কোনো পেইড সার্ভার বা কার্ড পারমিশন ছাড়াই সব ডেটা সরাসরি আপনার প্রাইভেট শিট ও ড্রাইভে সেভ হবে।
+                  আপনার পছন্দের ভিন্ন Gmail অ্যাকাউন্টে ফ্রি Google Sheet তৈরি
+                  করে তার Apps Script Web App URL নিচে বসিয়ে কানেক্ট করুন। কোনো
+                  পেইড সার্ভার বা কার্ড পারমিশন ছাড়াই সব ডেটা সরাসরি আপনার
+                  প্রাইভেট শিট ও ড্রাইভে সেভ হবে।
                 </p>
               )}
             </div>
           </div>
 
-          {data?.connected && isSafeGoogleDriveUrl(data.connectedSpreadsheetUrl) && (
-            <a
-              href={data.connectedSpreadsheetUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 text-[12px] font-semibold px-3 py-1.5 rounded-[8px] bg-white border border-[#A7F3D0] text-[#065F46] hover:bg-[#D1FAE5] transition-colors"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              Open Connected Sheet
-            </a>
-          )}
+          {data?.connected &&
+            isSafeGoogleDriveUrl(data.connectedSpreadsheetUrl) && (
+              <a
+                href={data.connectedSpreadsheetUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-[12px] font-semibold px-3 py-1.5 rounded-[8px] bg-white border border-[#A7F3D0] text-[#065F46] hover:bg-[#D1FAE5] transition-colors"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                Open Connected Sheet
+              </a>
+            )}
         </div>
       </Card>
 
@@ -953,7 +1190,8 @@ export function GoogleSheetsPage() {
                 Apps Script Web App Connection
               </h2>
               <p className="text-[12px] text-[#64748B] mt-0.5">
-                Paste the Web App URL deployed from your separate institutional Gmail account.
+                Paste the Web App URL deployed from your separate institutional
+                Gmail account.
               </p>
             </div>
             {hasSavedUrl && (
@@ -973,7 +1211,11 @@ export function GoogleSheetsPage() {
             label="Google Apps Script Web App URL"
             required
             helperText="Format: https://script.google.com/macros/s/AKfycb.../exec"
-            error={webAppUrlInput.trim() && !urlCheck.valid ? urlCheck.error : undefined}
+            error={
+              webAppUrlInput.trim() && !urlCheck.valid
+                ? urlCheck.error
+                : undefined
+            }
           >
             <input
               type="url"
@@ -992,7 +1234,11 @@ export function GoogleSheetsPage() {
               className="mt-0.5 h-4 w-4 rounded border-[#CBD5E1] text-[#4263EB] focus:ring-[#4263EB]"
             />
             <span className="text-[12.5px] text-[#334155]">
-              <strong className="text-[#243B64]">Enable live sync queue mode</strong> — Keep attendance & ledger sync jobs ready for one-click push and automatic sheet updates.
+              <strong className="text-[#243B64]">
+                Enable live sync queue mode
+              </strong>{" "}
+              — Keep attendance & ledger sync jobs ready for one-click push and
+              automatic sheet updates.
             </span>
           </label>
 
@@ -1025,10 +1271,12 @@ export function GoogleSheetsPage() {
             <span className="inline-flex items-center gap-1.5">
               <ShieldCheck className="h-4 w-4 text-[#15966A]" />
               {data?.secretConfigured
-                ? 'Server shared secret protection is active.'
-                : 'Private spreadsheet stays restricted to your separate Gmail owner.'}
+                ? "Server shared secret protection is active."
+                : "Private spreadsheet stays restricted to your separate Gmail owner."}
             </span>
-            <span className="font-mono text-[11px]">27 Institutional Sheets + MMS_Backups</span>
+            <span className="font-mono text-[11px]">
+              27 Institutional Sheets + MMS_Backups
+            </span>
           </div>
         </Card>
 
@@ -1044,19 +1292,34 @@ export function GoogleSheetsPage() {
 
           <ol className="space-y-2.5 text-[12.5px] text-[#334155] list-decimal pl-4">
             <li>
-              আপনার <strong>ভিন্ন Gmail অ্যাকাউন্টে</strong> লগইন করে <strong className="text-[#243B64]">Google Sheets</strong>-এ নতুন একটি প্রাইভেট শিট তৈরি করুন (যেমন: <code className="font-mono bg-white px-1 rounded border border-[#E7EBF2]">Mentorium_MMS</code>)।
+              আপনার <strong>ভিন্ন Gmail অ্যাকাউন্টে</strong> লগইন করে{" "}
+              <strong className="text-[#243B64]">Google Sheets</strong>-এ নতুন
+              একটি প্রাইভেট শিট তৈরি করুন (যেমন:{" "}
+              <code className="font-mono bg-white px-1 rounded border border-[#E7EBF2]">
+                Mentorium_MMS
+              </code>
+              )।
             </li>
             <li>
-              শিটের উপরের মেনু থেকে <strong>Extensions → Apps Script</strong> খুলুন। নিচের <strong>Copy Apps Script Code</strong> বাটনে ক্লিক করে কোডটি পেস্ট করে <strong>Save (Ctrl+S)</strong> করুন।
+              শিটের উপরের মেনু থেকে <strong>Extensions → Apps Script</strong>{" "}
+              খুলুন। নিচের <strong>Copy Apps Script Code</strong> বাটনে ক্লিক
+              করে কোডটি পেস্ট করে <strong>Save (Ctrl+S)</strong> করুন।
             </li>
             <li>
-              ডানদিকে <strong>Deploy → New deployment → Web app</strong> সিলেক্ট করুন।
+              ডানদিকে <strong>Deploy → New deployment → Web app</strong> সিলেক্ট
+              করুন।
               <div className="mt-1 text-[11.5px] text-[#475569] bg-white px-2.5 py-1.5 rounded border border-[#E7EBF2]">
-                Execute as: <strong>Me</strong> · Who has access: <strong>Anyone</strong> → <strong>Deploy</strong>
+                Execute as: <strong>Me</strong> · Who has access:{" "}
+                <strong>Anyone</strong> → <strong>Deploy</strong>
               </div>
             </li>
             <li>
-              পাওয়া <strong>Web App URL</strong> (<code className="font-mono text-[11px]">.../exec</code>) বাম পাশে পেস্ট করে <strong>Save & Test Connection</strong> ক্লিক করুন। ব্যাকআপ ফাইল স্বয়ংক্রিয়ভাবে ওই Gmail-এর Google Drive-এ <code className="font-mono text-[11px]">MMS_Backups</code> ফোল্ডারে সেভ হবে।
+              পাওয়া <strong>Web App URL</strong> (
+              <code className="font-mono text-[11px]">.../exec</code>) বাম পাশে
+              পেস্ট করে <strong>Save & Test Connection</strong> ক্লিক করুন।
+              ব্যাকআপ ফাইল স্বয়ংক্রিয়ভাবে ওই Gmail-এর Google Drive-এ{" "}
+              <code className="font-mono text-[11px]">MMS_Backups</code>{" "}
+              ফোল্ডারে সেভ হবে।
             </li>
           </ol>
 
@@ -1067,8 +1330,12 @@ export function GoogleSheetsPage() {
               onClick={handleCopyScript}
               loading={templateQuery.isLoading}
             >
-              {copiedCode ? <Check className="h-3.5 w-3.5 text-[#15966A]" /> : <Copy className="h-3.5 w-3.5" />}
-              {copiedCode ? 'Copied Code.gs!' : 'Copy Apps Script Code'}
+              {copiedCode ? (
+                <Check className="h-3.5 w-3.5 text-[#15966A]" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+              {copiedCode ? "Copied Code.gs!" : "Copy Apps Script Code"}
             </Button>
             <Button
               variant="ghost"
@@ -1081,10 +1348,20 @@ export function GoogleSheetsPage() {
           </div>
 
           <div className="mt-2 p-3 rounded-[10px] bg-white border border-[#E7EBF2] text-[12px] text-[#475569] space-y-1">
-            <div className="font-semibold text-[#243B64]">Netlify Free Deploy Environment Variables</div>
+            <div className="font-semibold text-[#243B64]">
+              Netlify Free Deploy Environment Variables
+            </div>
             <div>
-              Netlify-তে ডিপ্লয়ের পর <code className="font-mono text-[11px] bg-[#F1F5F9] px-1 rounded">MMS_APPS_SCRIPT_URL</code> ও{' '}
-              <code className="font-mono text-[11px] bg-[#F1F5F9] px-1 rounded">MMS_SESSION_SECRET</code> সেট করলেই প্রতিটি পরিবর্তনের ডেটা অটোমেটিক আপনার Google Sheet-এ স্থায়ীভাবে সেভ ও রিস্টোর হবে।
+              Netlify-তে ডিপ্লয়ের পর{" "}
+              <code className="font-mono text-[11px] bg-[#F1F5F9] px-1 rounded">
+                MMS_APPS_SCRIPT_URL
+              </code>{" "}
+              ও{" "}
+              <code className="font-mono text-[11px] bg-[#F1F5F9] px-1 rounded">
+                MMS_SESSION_SECRET
+              </code>{" "}
+              সেট করলেই প্রতিটি পরিবর্তনের ডেটা অটোমেটিক আপনার Google Sheet-এ
+              স্থায়ীভাবে সেভ ও রিস্টোর হবে।
             </div>
           </div>
         </Card>
@@ -1094,19 +1371,29 @@ export function GoogleSheetsPage() {
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
         <Card className="p-4">
           <div className="text-[12px] text-[#64748B]">Total Sync Jobs</div>
-          <div className="text-[22px] font-bold text-[#243B64] tabular-nums mt-1">{data?.summary.total ?? 0}</div>
+          <div className="text-[22px] font-bold text-[#243B64] tabular-nums mt-1">
+            {data?.summary.total ?? 0}
+          </div>
         </Card>
         <Card className="p-4">
           <div className="text-[12px] text-[#64748B]">Synced</div>
-          <div className="text-[22px] font-bold text-[#15966A] tabular-nums mt-1">{data?.summary.synced ?? 0}</div>
+          <div className="text-[22px] font-bold text-[#15966A] tabular-nums mt-1">
+            {data?.summary.synced ?? 0}
+          </div>
         </Card>
         <Card className="p-4">
-          <div className="text-[12px] text-[#64748B]">Pending / Retry Scheduled</div>
-          <div className="text-[22px] font-bold text-[#D99020] tabular-nums mt-1">{data?.summary.pending ?? 0}</div>
+          <div className="text-[12px] text-[#64748B]">
+            Pending / Retry Scheduled
+          </div>
+          <div className="text-[22px] font-bold text-[#D99020] tabular-nums mt-1">
+            {data?.summary.pending ?? 0}
+          </div>
         </Card>
         <Card className="p-4">
           <div className="text-[12px] text-[#64748B]">Failed</div>
-          <div className="text-[22px] font-bold text-[#D94848] tabular-nums mt-1">{data?.summary.failed ?? 0}</div>
+          <div className="text-[22px] font-bold text-[#D94848] tabular-nums mt-1">
+            {data?.summary.failed ?? 0}
+          </div>
         </Card>
       </div>
 
@@ -1132,13 +1419,25 @@ export function GoogleSheetsPage() {
               <tbody className="divide-y divide-[#E7EBF2]">
                 {(data?.logs || []).map((job) => (
                   <tr key={job.syncLogId}>
-                    <td className="px-4 py-3 font-mono text-[12px] font-semibold text-[#4263EB]">{job.destination}</td>
+                    <td className="px-4 py-3 font-mono text-[12px] font-semibold text-[#4263EB]">
+                      {job.destination}
+                    </td>
                     <td className="px-4 py-3">{job.payloadSummary}</td>
-                    <td className="px-4 py-3 tabular-nums">{job.attemptCount}</td>
-                    <td className="px-4 py-3"><StatusBadge status={job.status} /></td>
-                    <td className="px-4 py-3 text-[12px] text-[#64748B] max-w-xs">{job.errorMessage || '—'}</td>
+                    <td className="px-4 py-3 tabular-nums">
+                      {job.attemptCount}
+                    </td>
                     <td className="px-4 py-3">
-                      <Button variant="outline" size="sm" onClick={() => retryMutation.mutate(job.syncLogId)}>
+                      <StatusBadge status={job.status} />
+                    </td>
+                    <td className="px-4 py-3 text-[12px] text-[#64748B] max-w-xs">
+                      {job.errorMessage || "—"}
+                    </td>
+                    <td className="px-4 py-3">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => retryMutation.mutate(job.syncLogId)}
+                      >
                         Retry
                       </Button>
                     </td>
@@ -1160,15 +1459,21 @@ export function GoogleSheetsPage() {
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-[#64748B]">
             <span>
-              Paste this entire script into <strong>Extensions → Apps Script</strong> inside your separate institutional Google Sheet.
+              Paste this entire script into{" "}
+              <strong>Extensions → Apps Script</strong> inside your separate
+              institutional Google Sheet.
             </span>
             <Button size="sm" onClick={handleCopyScript}>
-              {copiedCode ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-              {copiedCode ? 'Copied!' : 'Copy All'}
+              {copiedCode ? (
+                <Check className="h-3.5 w-3.5" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+              {copiedCode ? "Copied!" : "Copy All"}
             </Button>
           </div>
           <pre className="p-3.5 rounded-[10px] bg-[#0F172A] text-[#E2E8F0] text-[11.5px] font-mono overflow-auto max-h-[55vh] leading-relaxed">
-            {templateQuery.data?.code || 'Loading Code.gs...'}
+            {templateQuery.data?.code || "Loading Code.gs..."}
           </pre>
         </div>
       </Modal>
@@ -1184,11 +1489,18 @@ export function GoogleSheetsPage() {
           <div className="flex items-start gap-2.5 p-3 rounded-[10px] bg-[#FFFBEB] border border-[#FDE68A] text-[12.5px] text-[#92400E]">
             <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
             <span>
-              This will load the last saved institutional snapshot from your connected Google Sheet (<code className="font-mono">_MMS_State</code>). A local safety backup is created automatically first.
+              This will load the last saved institutional snapshot from your
+              connected Google Sheet (
+              <code className="font-mono">_MMS_State</code>). A local safety
+              backup is created automatically first.
             </span>
           </div>
           <div className="flex justify-end gap-2">
-            <Button variant="outline" size="sm" onClick={() => setPullModalOpen(false)}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setPullModalOpen(false)}
+            >
               Cancel
             </Button>
             <Button
@@ -1214,11 +1526,16 @@ export function GoogleSheetsPage() {
           <div className="flex items-start gap-2.5 p-3 rounded-[10px] bg-[#FEF2F2] border border-[#FECACA] text-[12.5px] text-[#991B1B]">
             <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
             <span>
-              This will unlink the saved Apps Script Web App URL from MMS. Data already synced to your Google Sheet and Drive will not be deleted.
+              This will unlink the saved Apps Script Web App URL from MMS. Data
+              already synced to your Google Sheet and Drive will not be deleted.
             </span>
           </div>
           <div className="flex justify-end gap-2">
-            <Button variant="outline" size="sm" onClick={() => setDisconnectModalOpen(false)}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setDisconnectModalOpen(false)}
+            >
               Cancel
             </Button>
             <Button
@@ -1239,12 +1556,12 @@ export function GoogleSheetsPage() {
 export function SystemSettingsPage() {
   const { user, can, notify } = useAuth();
   const queryClient = useQueryClient();
-  const canManage = can('settings.manage');
-  const canBackup = can('backups.manage');
-  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
+  const canManage = can("settings.manage");
+  const canBackup = can("backups.manage");
+  const isSuperAdmin = user?.role === "SUPER_ADMIN";
 
   const query = useQuery({
-    queryKey: ['system-overview'],
+    queryKey: ["system-overview"],
     queryFn: async () =>
       (
         await apiRequest<{
@@ -1257,16 +1574,16 @@ export function SystemSettingsPage() {
             liveStudentCount: number;
             sandboxStudentCount: number;
           };
-        }>('/system/overview')
+        }>("/system/overview")
       ).data!,
     enabled: canManage || canBackup,
   });
 
-  const [institutionNameEn, setInstitutionNameEn] = useState('');
-  const [institutionNameBn, setInstitutionNameBn] = useState('');
-  const [dailyFine, setDailyFine] = useState('50');
+  const [institutionNameEn, setInstitutionNameEn] = useState("");
+  const [institutionNameBn, setInstitutionNameBn] = useState("");
+  const [dailyFine, setDailyFine] = useState("50");
   const [clearDemoModalOpen, setClearDemoModalOpen] = useState(false);
-  const [confirmClearText, setConfirmClearText] = useState('');
+  const [confirmClearText, setConfirmClearText] = useState("");
 
   useEffect(() => {
     if (!query.data?.settings) return;
@@ -1281,8 +1598,8 @@ export function SystemSettingsPage() {
 
   const saveMutation = useMutation({
     mutationFn: () =>
-      apiRequest('/system/settings', {
-        method: 'PATCH',
+      apiRequest("/system/settings", {
+        method: "PATCH",
         body: {
           institutionNameEn,
           institutionNameBn,
@@ -1290,79 +1607,113 @@ export function SystemSettingsPage() {
         },
       }),
     onSuccess: (res) => {
-      notify({ variant: 'success', title: res.message });
-      queryClient.invalidateQueries({ queryKey: ['system-overview'] });
+      notify({ variant: "success", title: res.message });
+      queryClient.invalidateQueries({ queryKey: ["system-overview"] });
     },
-    onError: (err: Error) => notify({ variant: 'error', title: 'Save failed', description: err.message }),
+    onError: (err: Error) =>
+      notify({
+        variant: "error",
+        title: "Save failed",
+        description: err.message,
+      }),
   });
 
   const clearDemoMutation = useMutation({
     mutationFn: () =>
-      apiRequest('/system/clear-demo-data', {
-        method: 'POST',
+      apiRequest("/system/clear-demo-data", {
+        method: "POST",
         body: { confirmText: confirmClearText.trim() },
       }),
     onSuccess: (res) => {
       setClearDemoModalOpen(false);
-      setConfirmClearText('');
-      notify({ variant: 'success', title: 'Production Mode Active!', description: res.message });
+      setConfirmClearText("");
+      notify({
+        variant: "success",
+        title: "Production Mode Active!",
+        description: res.message,
+      });
       queryClient.invalidateQueries();
     },
     onError: (err: Error) =>
-      notify({ variant: 'error', title: 'Clear demo data failed', description: err.message }),
+      notify({
+        variant: "error",
+        title: "Clear demo data failed",
+        description: err.message,
+      }),
   });
 
   const backupMutation = useMutation({
-    mutationFn: () => apiRequest('/system/backups', { method: 'POST' }),
+    mutationFn: () => apiRequest("/system/backups", { method: "POST" }),
     onSuccess: (res) => {
-      notify({ variant: 'success', title: res.message });
-      queryClient.invalidateQueries({ queryKey: ['system-overview'] });
+      notify({ variant: "success", title: res.message });
+      queryClient.invalidateQueries({ queryKey: ["system-overview"] });
     },
-    onError: (err: Error) => notify({ variant: 'error', title: 'Backup failed', description: err.message }),
+    onError: (err: Error) =>
+      notify({
+        variant: "error",
+        title: "Backup failed",
+        description: err.message,
+      }),
   });
 
   const restoreMutation = useMutation({
-    mutationFn: (backupId: string) => apiRequest(`/system/backups/${backupId}/restore`, { method: 'POST' }),
+    mutationFn: (backupId: string) =>
+      apiRequest(`/system/backups/${backupId}/restore`, { method: "POST" }),
     onSuccess: (res) => {
-      notify({ variant: 'success', title: res.message });
+      notify({ variant: "success", title: res.message });
       queryClient.invalidateQueries();
     },
-    onError: (err: Error) => notify({ variant: 'error', title: 'Restore failed', description: err.message }),
+    onError: (err: Error) =>
+      notify({
+        variant: "error",
+        title: "Restore failed",
+        description: err.message,
+      }),
   });
 
   const toggleTestingModeMutation = useMutation({
     mutationFn: (enabled: boolean) =>
-      apiRequest('/system/testing-mode', {
-        method: 'POST',
+      apiRequest("/system/testing-mode", {
+        method: "POST",
         body: { enabled },
       }),
     onSuccess: (res, enabled) => {
       notify({
-        variant: 'success',
-        title: enabled ? 'Testing Mode Enabled (_Demo)' : 'Returned to Live Mode',
+        variant: "success",
+        title: enabled
+          ? "Testing Mode Enabled (_Demo)"
+          : "Returned to Live Mode",
         description: res.message,
       });
       queryClient.invalidateQueries();
     },
     onError: (err: Error) =>
-      notify({ variant: 'error', title: 'Testing Mode toggle failed', description: err.message }),
+      notify({
+        variant: "error",
+        title: "Testing Mode toggle failed",
+        description: err.message,
+      }),
   });
 
   const resetTestingModeMutation = useMutation({
     mutationFn: () =>
-      apiRequest('/system/testing-mode/reset', {
-        method: 'POST',
+      apiRequest("/system/testing-mode/reset", {
+        method: "POST",
       }),
     onSuccess: (res) => {
       notify({
-        variant: 'success',
-        title: 'Testing Sandbox Refreshed',
+        variant: "success",
+        title: "Testing Sandbox Refreshed",
         description: res.message,
       });
       queryClient.invalidateQueries();
     },
     onError: (err: Error) =>
-      notify({ variant: 'error', title: 'Sandbox reset failed', description: err.message }),
+      notify({
+        variant: "error",
+        title: "Sandbox reset failed",
+        description: err.message,
+      }),
   });
 
   if (!canManage && !canBackup) return <AccessRestrictedPanel />;
@@ -1381,15 +1732,15 @@ export function SystemSettingsPage() {
           data-testid="testing-mode-settings-card"
           className={`p-5 ${
             isTestingMode
-              ? 'bg-[#EEF2FF] border-[#A5B4FC]'
-              : 'bg-white border-[#E7EBF2]'
+              ? "bg-[#EEF2FF] border-[#A5B4FC]"
+              : "bg-white border-[#E7EBF2]"
           }`}
         >
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="space-y-1.5 max-w-2xl">
               <div className="flex flex-wrap items-center gap-2">
                 <FlaskConical
-                  className={`h-5 w-5 ${isTestingMode ? 'text-[#4F46E5]' : 'text-[#243B64]'}`}
+                  className={`h-5 w-5 ${isTestingMode ? "text-[#4F46E5]" : "text-[#243B64]"}`}
                 />
                 <h2 className="text-[16px] font-semibold text-[#243B64]">
                   Testing Mode (Full-Website Sandbox)
@@ -1405,13 +1756,21 @@ export function SystemSettingsPage() {
                 )}
               </div>
               <p className="text-[12.5px] text-[#475569] leading-relaxed">
-                টেস্টিং মোড চালু করলে পুরো ওয়েবসাইট একটি নিরাপদ স্যান্ডবক্সে চলে যাবে এবং আপনার বর্তমান আসল ডেটা অনুযায়ী ক্লোন করা ডেমো ডেটা দেখাবে — প্রতিটি নাম ও রেকর্ডের সাথে{' '}
-                <strong className="font-mono text-[#3730A3]">_Demo</strong> যুক্ত থাকবে। এখানে ফি জেনারেট, পেমেন্ট, অ্যাটেনডেন্স বা যেকোনো ফিচার টেস্ট করলে আপনার আসল (Live) ডেটা বা Google Sheets-এ কোনো পরিবর্তন হবে না।
+                টেস্টিং মোড চালু করলে পুরো ওয়েবসাইট একটি নিরাপদ স্যান্ডবক্সে চলে
+                যাবে এবং আপনার বর্তমান আসল ডেটা অনুযায়ী ক্লোন করা ডেমো ডেটা
+                দেখাবে — প্রতিটি নাম ও রেকর্ডের সাথে{" "}
+                <strong className="font-mono text-[#3730A3]">_Demo</strong>{" "}
+                যুক্ত থাকবে। এখানে ফি জেনারেট, পেমেন্ট, অ্যাটেনডেন্স বা যেকোনো
+                ফিচার টেস্ট করলে আপনার আসল (Live) ডেটা বা Google Sheets-এ কোনো
+                পরিবর্তন হবে না।
               </p>
               {isTestingMode && (
                 <p className="text-[12px] text-[#3730A3] font-medium">
-                  Active sandbox records: {query.data?.testingMode?.sandboxStudentCount ?? 0} _Demo students cloned from{' '}
-                  {query.data?.testingMode?.liveStudentCount ?? 0} live student records.
+                  Active sandbox records:{" "}
+                  {query.data?.testingMode?.sandboxStudentCount ?? 0} _Demo
+                  students cloned from{" "}
+                  {query.data?.testingMode?.liveStudentCount ?? 0} live student
+                  records.
                 </p>
               )}
             </div>
@@ -1422,27 +1781,30 @@ export function SystemSettingsPage() {
                 role="switch"
                 aria-checked={isTestingMode}
                 aria-label="Toggle Full-Website Testing Mode"
-                disabled={toggleTestingModeMutation.isPending || resetTestingModeMutation.isPending}
+                disabled={
+                  toggleTestingModeMutation.isPending ||
+                  resetTestingModeMutation.isPending
+                }
                 onClick={() => toggleTestingModeMutation.mutate(!isTestingMode)}
                 className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors cursor-pointer disabled:opacity-60 ${
-                  isTestingMode ? 'bg-[#4F46E5]' : 'bg-[#CBD5E1]'
+                  isTestingMode ? "bg-[#4F46E5]" : "bg-[#CBD5E1]"
                 }`}
               >
                 <span
                   className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
-                    isTestingMode ? 'translate-x-6' : 'translate-x-1'
+                    isTestingMode ? "translate-x-6" : "translate-x-1"
                   }`}
                 />
               </button>
 
               <Button
                 size="sm"
-                variant={isTestingMode ? 'outline' : 'primary'}
+                variant={isTestingMode ? "outline" : "primary"}
                 loading={toggleTestingModeMutation.isPending}
                 onClick={() => toggleTestingModeMutation.mutate(!isTestingMode)}
               >
                 <FlaskConical className="h-4 w-4" />
-                {isTestingMode ? 'Exit Testing Mode' : 'Switch to Testing Mode'}
+                {isTestingMode ? "Exit Testing Mode" : "Switch to Testing Mode"}
               </Button>
 
               {isTestingMode && (
@@ -1465,8 +1827,8 @@ export function SystemSettingsPage() {
         <Card
           className={`p-5 ${
             isDemoMode
-              ? 'bg-[#FFFBEB] border-[#FDE68A]'
-              : 'bg-white border-[#E7EBF2]'
+              ? "bg-[#FFFBEB] border-[#FDE68A]"
+              : "bg-white border-[#E7EBF2]"
           }`}
         >
           <div className="flex flex-wrap items-start justify-between gap-4">
@@ -1474,10 +1836,10 @@ export function SystemSettingsPage() {
               <div className="flex items-center gap-2">
                 <h2 className="text-[16px] font-semibold text-[#243B64]">
                   {isTestingMode
-                    ? 'Production Data Controls (Paused in Testing Mode)'
+                    ? "Production Data Controls (Paused in Testing Mode)"
                     : isDemoMode
-                      ? 'Production Go-Live — Clear Demo Data'
-                      : 'Production Mode Active (Demo Data Cleared)'}
+                      ? "Production Go-Live — Clear Demo Data"
+                      : "Production Mode Active (Demo Data Cleared)"}
                 </h2>
                 {isTestingMode ? (
                   <span className="text-[11px] font-bold uppercase px-2 py-0.5 rounded bg-[#E2E8F0] text-[#475569]">
@@ -1495,27 +1857,34 @@ export function SystemSettingsPage() {
               </div>
               <p className="text-[12.5px] text-[#475569]">
                 {isDemoMode
-                  ? 'সব ডেমো স্টুডেন্ট, টিচার, ব্যাচ, কোর্স, ফি, পেমেন্ট ও অ্যাটেনডেন্স মুছে নতুন করে আসল ডেটা শুরু করুন। আপনার Super Admin অ্যাকাউন্ট, প্রতিষ্ঠানের সেটিংস, Google Sheets কানেকশন এবং চলতি Academic Session নিরাপদ থাকবে, এবং প্রথম আসল স্টুডেন্টের আইডি MIE-S001 থেকে শুরু হবে।'
-                  : 'ডেমো ডেটা ইতোমধ্যে মুছে ফেলা হয়েছে এবং অ্যাপটি এখন লাইভ প্রোডাকশন মোডে চলছে। প্রয়োজনে আগে সেফটি ব্যাকআপ রেখে আবার ফাঁকা প্রোডাকশন রিসেট করতে পারেন।'}
+                  ? "সব ডেমো স্টুডেন্ট, টিচার, ব্যাচ, কোর্স, ফি, পেমেন্ট ও অ্যাটেনডেন্স মুছে নতুন করে আসল ডেটা শুরু করুন। আপনার Super Admin অ্যাকাউন্ট, প্রতিষ্ঠানের সেটিংস, Google Sheets কানেকশন এবং চলতি Academic Session নিরাপদ থাকবে, এবং প্রথম আসল স্টুডেন্টের আইডি MIE-S001 থেকে শুরু হবে।"
+                  : "ডেমো ডেটা ইতোমধ্যে মুছে ফেলা হয়েছে এবং অ্যাপটি এখন লাইভ প্রোডাকশন মোডে চলছে। প্রয়োজনে আগে সেফটি ব্যাকআপ রেখে আবার ফাঁকা প্রোডাকশন রিসেট করতে পারেন।"}
               </p>
             </div>
             <Button
               size="sm"
               className="bg-[#D94848] hover:bg-[#B91C1C]"
               disabled={isTestingMode}
-              title={isTestingMode ? 'Exit Testing Mode first to manage Live production data' : undefined}
+              title={
+                isTestingMode
+                  ? "Exit Testing Mode first to manage Live production data"
+                  : undefined
+              }
               onClick={() => {
-                setConfirmClearText('');
+                setConfirmClearText("");
                 setClearDemoModalOpen(true);
               }}
             >
               <Trash2 className="h-4 w-4" />
-              {isDemoMode ? 'Clear Demo Data & Go Live' : 'Reset Institutional Data'}
+              {isDemoMode
+                ? "Clear Demo Data & Go Live"
+                : "Reset Institutional Data"}
             </Button>
           </div>
           {isTestingMode && (
             <p className="mt-2.5 text-[11.5px] text-[#4F46E5] font-medium">
-              Live production reset is safely paused while Testing Mode is active. Exit Testing Mode to modify live data.
+              Live production reset is safely paused while Testing Mode is
+              active. Exit Testing Mode to modify live data.
             </p>
           )}
         </Card>
@@ -1523,28 +1892,52 @@ export function SystemSettingsPage() {
 
       {canManage && (
         <Card className="p-5 space-y-4">
-          <h2 className="text-[16px] font-semibold text-[#243B64]">Institutional Configuration</h2>
+          <h2 className="text-[16px] font-semibold text-[#243B64]">
+            Institutional Configuration
+          </h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <Field label="Organization Name (English)">
-              <input value={institutionNameEn} onChange={(e) => setInstitutionNameEn(e.target.value)} className={inputClass} />
+              <input
+                value={institutionNameEn}
+                onChange={(e) => setInstitutionNameEn(e.target.value)}
+                className={inputClass}
+              />
             </Field>
             <Field label="Organization Name (Bangla)">
-              <input value={institutionNameBn} onChange={(e) => setInstitutionNameBn(e.target.value)} className={inputClass} />
+              <input
+                value={institutionNameBn}
+                onChange={(e) => setInstitutionNameBn(e.target.value)}
+                className={inputClass}
+              />
             </Field>
             <Field label="Daily Late Fine Rate (BDT)">
-              <input type="number" value={dailyFine} onChange={(e) => setDailyFine(e.target.value)} className={inputClass} />
+              <input
+                type="number"
+                value={dailyFine}
+                onChange={(e) => setDailyFine(e.target.value)}
+                className={inputClass}
+              />
             </Field>
             <div className="p-3.5 rounded-[10px] bg-[#F8FAFC] border border-[#E7EBF2] text-[12px] text-[#64748B] flex items-start gap-2">
               <Info className="h-4 w-4 text-[#4263EB] shrink-0 mt-0.5" />
               <span>
-                Billing Policy: <strong>2026 Postpaid (1st–10th of next month, fine from 11th)</strong> → Auto-switches{' '}
-                <strong>Jan 2027+ Same-Month (5th–15th, fine from 16th)</strong>. Currency <strong>BDT (৳)</strong>,
-                Timezone <strong>Asia/Dhaka</strong>, Revenue Split <strong>66:33:1</strong>.
+                Billing Policy:{" "}
+                <strong>
+                  2026 Postpaid (1st–10th of next month, fine from 11th)
+                </strong>{" "}
+                → Auto-switches{" "}
+                <strong>Jan 2027+ Same-Month (5th–15th, fine from 16th)</strong>
+                . Currency <strong>BDT (৳)</strong>, Timezone{" "}
+                <strong>Asia/Dhaka</strong>, Revenue Split{" "}
+                <strong>66:33:1</strong>.
               </span>
             </div>
           </div>
           <div className="flex justify-end">
-            <Button onClick={() => saveMutation.mutate()} loading={saveMutation.isPending}>
+            <Button
+              onClick={() => saveMutation.mutate()}
+              loading={saveMutation.isPending}
+            >
               <Save className="h-4 w-4" />
               Save Settings
             </Button>
@@ -1556,9 +1949,12 @@ export function SystemSettingsPage() {
         <Card className="overflow-hidden">
           <div className="px-5 py-4 border-b border-[#E7EBF2] flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-[16px] font-semibold text-[#243B64]">Verified Institutional Backups</h2>
+              <h2 className="text-[16px] font-semibold text-[#243B64]">
+                Verified Institutional Backups
+              </h2>
               <p className="text-[12px] text-[#64748B]">
-                Restoring a backup automatically creates a pre-restore safety snapshot first (SRS §15.4).
+                Restoring a backup automatically creates a pre-restore safety
+                snapshot first (SRS §15.4).
               </p>
             </div>
             <Button
@@ -1566,7 +1962,11 @@ export function SystemSettingsPage() {
               onClick={() => backupMutation.mutate()}
               loading={backupMutation.isPending}
               disabled={isTestingMode}
-              title={isTestingMode ? 'Exit Testing Mode first to create a live backup' : undefined}
+              title={
+                isTestingMode
+                  ? "Exit Testing Mode first to create a live backup"
+                  : undefined
+              }
             >
               <HardDriveDownload className="h-4 w-4" />
               Create Verified Backup
@@ -1595,16 +1995,24 @@ export function SystemSettingsPage() {
                 <tbody className="divide-y divide-[#E7EBF2]">
                   {(query.data?.backups || []).map((bk) => (
                     <tr key={bk.backupId}>
-                      <td className="px-4 py-3 font-mono text-[#4263EB] font-semibold">{bk.backupId}</td>
-                      <td className="px-4 py-3 text-[12px] text-[#64748B]">{formatDateTimeDhaka(bk.timestamp)}</td>
-                      <td className="px-4 py-3 tabular-nums">{bk.recordCount}</td>
+                      <td className="px-4 py-3 font-mono text-[#4263EB] font-semibold">
+                        {bk.backupId}
+                      </td>
+                      <td className="px-4 py-3 text-[12px] text-[#64748B]">
+                        {formatDateTimeDhaka(bk.timestamp)}
+                      </td>
+                      <td className="px-4 py-3 tabular-nums">
+                        {bk.recordCount}
+                      </td>
                       <td className="px-4 py-3 text-[12px] text-[#15966A] inline-flex items-center gap-1">
                         <ShieldCheck className="h-3.5 w-3.5" />
                         {bk.verificationResult}
                       </td>
-                      <td className="px-4 py-3"><StatusBadge status={bk.status} /></td>
                       <td className="px-4 py-3">
-                        {bk.source.startsWith('Google Drive') ? (
+                        <StatusBadge status={bk.status} />
+                      </td>
+                      <td className="px-4 py-3">
+                        {bk.source.startsWith("Google Drive") ? (
                           isSafeGoogleDriveUrl(bk.externalUrl) ? (
                             <a
                               href={bk.externalUrl}
@@ -1616,7 +2024,9 @@ export function SystemSettingsPage() {
                               Open in Drive
                             </a>
                           ) : (
-                            <span className="text-[12px] text-[#64748B]">Drive Snapshot</span>
+                            <span className="text-[12px] text-[#64748B]">
+                              Drive Snapshot
+                            </span>
                           )
                         ) : (
                           <Button
@@ -1650,17 +2060,19 @@ export function SystemSettingsPage() {
           <div className="flex items-start gap-2.5 p-3 rounded-[10px] bg-[#FEF2F2] border border-[#FECACA] text-[12.5px] text-[#991B1B]">
             <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
             <div className="space-y-1">
-              <p className="font-semibold">This removes all current students, teachers, staff, courses, batches, fees, payments, and attendance records.</p>
+              <p className="font-semibold">
+                This removes all current students, teachers, staff, courses,
+                batches, fees, payments, and attendance records.
+              </p>
               <p>
-                A safety backup is created first. Your Admin login, Google Sheets connection, and active Academic Session stay intact, and IDs reset to <strong>MIE-S001</strong>.
+                A safety backup is created first. Your Admin login, Google
+                Sheets connection, and active Academic Session stay intact, and
+                IDs reset to <strong>MIE-S001</strong>.
               </p>
             </div>
           </div>
 
-          <Field
-            label='Type CLEAR DEMO DATA to confirm'
-            required
-          >
+          <Field label="Type CLEAR DEMO DATA to confirm" required>
             <input
               value={confirmClearText}
               onChange={(e) => setConfirmClearText(e.target.value)}
@@ -1670,14 +2082,18 @@ export function SystemSettingsPage() {
           </Field>
 
           <div className="flex justify-end gap-2">
-            <Button variant="outline" size="sm" onClick={() => setClearDemoModalOpen(false)}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setClearDemoModalOpen(false)}
+            >
               Cancel
             </Button>
             <Button
               size="sm"
               className="bg-[#D94848] hover:bg-[#B91C1C]"
               loading={clearDemoMutation.isPending}
-              disabled={confirmClearText.trim() !== 'CLEAR DEMO DATA'}
+              disabled={confirmClearText.trim() !== "CLEAR DEMO DATA"}
               onClick={() => clearDemoMutation.mutate()}
             >
               <Trash2 className="h-4 w-4" />
