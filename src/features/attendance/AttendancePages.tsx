@@ -131,13 +131,16 @@ function computeDurationMinutes(
       Number.isFinite(endMs) &&
       endMs >= startMs
     ) {
-      return Math.max(1, Math.round((endMs - startMs) / 60000));
+      return Math.max(0, Math.round((endMs - startMs) / 60000));
     }
   }
   return undefined;
 }
 
-function normalizeNfcStatus(rawStatus: unknown): AttendanceStatus {
+function normalizeNfcStatus(
+  rawStatus: unknown,
+  hasExit?: boolean,
+): AttendanceStatus {
   const s = String(rawStatus || "")
     .trim()
     .toUpperCase();
@@ -146,6 +149,12 @@ function normalizeNfcStatus(rawStatus: unknown): AttendanceStatus {
   if (s === "ABSENT") return "Absent";
   if (s === "EXCUSED") return "Excused";
   if (s === "LEFT EARLY" || s === "LEFT_EARLY") return "Left Early";
+  if (s === "INCOMPLETE SESSION" || s === "INCOMPLETE_SESSION") {
+    return "Incomplete Session";
+  }
+  if (s === "RECORDED" || s === "SYNCED" || !s) {
+    return hasExit ? "Present" : "Incomplete Session";
+  }
   return "Incomplete Session";
 }
 
@@ -169,11 +178,13 @@ async function fetchNfcSessionsFromSheet(
     const json = await res.json();
     const rawList = Array.isArray(json?.data?.sessions)
       ? json.data.sessions
-      : Array.isArray(json?.sessions)
-        ? json.sessions
-        : Array.isArray(json?.data?.data?.sessions)
-          ? json.data.data.sessions
-          : [];
+      : Array.isArray(json?.data?.records)
+        ? json.data.records
+        : Array.isArray(json?.sessions)
+          ? json.sessions
+          : Array.isArray(json?.data?.data?.sessions)
+            ? json.data.data.sessions
+            : [];
 
     const sessions: AttendanceSession[] = [];
 
@@ -181,19 +192,23 @@ async function fetchNfcSessionsFromSheet(
       if (!entry || typeof entry !== "object") continue;
       const item = entry as Record<string, unknown>;
       const personId = String(
-        item.personId || item.studentId || item.id || "",
+        item.personId || item.studentId || item.qrTokenId || item.id || "",
       ).trim();
       if (!personId) continue;
 
-      const sessionDate = normalizeDateString(item.date, date);
-      const status = normalizeNfcStatus(item.status);
-      const personType = normalizeNfcPersonType(item.personType);
       const entryTimestamp = item.entryTimestamp
         ? String(item.entryTimestamp).trim()
         : undefined;
       const exitTimestamp = item.exitTimestamp
         ? String(item.exitTimestamp).trim()
         : undefined;
+
+      const sessionDate = normalizeDateString(
+        item.date || entryTimestamp || exitTimestamp,
+        date,
+      );
+      const status = normalizeNfcStatus(item.status, Boolean(exitTimestamp));
+      const personType = normalizeNfcPersonType(item.personType);
       const durationMinutes = computeDurationMinutes(
         item.durationMinutes,
         entryTimestamp,
@@ -242,14 +257,29 @@ function mergeSessionLists(
 
   for (const s of baseSessions) {
     const normDate = normalizeDateString(s.date, s.date);
-    const normalizedItem: AttendanceSession = { ...s, date: normDate };
-    map.set(`${normDate}__${s.personId}`, normalizedItem);
+    const hasExit = Boolean(s.exitTimestamp);
+    const normalizedItem: AttendanceSession = {
+      ...s,
+      date: normDate,
+      status: normalizeNfcStatus(s.status, hasExit),
+    };
+    const key = s.attendanceId
+      ? `${normDate}__${s.attendanceId}`
+      : `${normDate}__${s.personId}`;
+    map.set(key, normalizedItem);
   }
 
   for (const inc of incomingSessions) {
     const normDate = normalizeDateString(inc.date, inc.date);
-    const normalizedInc: AttendanceSession = { ...inc, date: normDate };
-    const key = `${normDate}__${normalizedInc.personId}`;
+    const hasExit = Boolean(inc.exitTimestamp);
+    const normalizedInc: AttendanceSession = {
+      ...inc,
+      date: normDate,
+      status: normalizeNfcStatus(inc.status, hasExit),
+    };
+    const key = normalizedInc.attendanceId
+      ? `${normDate}__${normalizedInc.attendanceId}`
+      : `${normDate}__${normalizedInc.personId}`;
     const prev = map.get(key);
 
     if (!prev) {
@@ -273,7 +303,10 @@ function mergeSessionLists(
         entryTimestamp: mergedEntry,
         exitTimestamp: mergedExit,
         durationMinutes: mergedDuration,
-        status: normalizedInc.status || prev.status,
+        status: normalizeNfcStatus(
+          normalizedInc.status || prev.status,
+          Boolean(mergedExit),
+        ),
         updatedAt: normalizedInc.updatedAt || prev.updatedAt,
       });
     }
@@ -325,12 +358,15 @@ function useAttendanceData(date: string, enabled: boolean) {
 
       const nfcSessions = await fetchNfcSessionsFromSheet(date);
       if (nfcSessions.length === 0) {
+        const mergedAll = mergeSessionLists(base.allSessions || [], []);
+        const mergedDaily = mergeSessionLists(
+          base.dailySessions || [],
+          [],
+        ).filter((s) => s.date === date);
         return {
           ...base,
-          dailySessions: mergeSessionLists(base.dailySessions || [], []).filter(
-            (s) => s.date === date,
-          ),
-          allSessions: mergeSessionLists(base.allSessions || [], []),
+          dailySessions: mergedDaily,
+          allSessions: mergedAll.length > 0 ? mergedAll : mergedDaily,
         };
       }
 
@@ -359,7 +395,7 @@ function useAttendanceData(date: string, enabled: boolean) {
       };
     },
     enabled,
-    refetchInterval: 8000,
+    refetchInterval: 5000,
   });
 }
 
@@ -628,7 +664,7 @@ export function AttendanceRecordsPage() {
         </Card>
         <Card className="p-4">
           <div className="text-[12px] text-[#64748B]">
-            In Building (Exit Pending)
+            In Building (Incomplete Session)
           </div>
           <div className="text-[22px] font-bold text-[#D99020] tabular-nums mt-1">
             {dailyIncompleteCount}
@@ -1357,7 +1393,7 @@ export function DailyAttendancePage() {
         </Card>
         <Card className="p-4">
           <div className="text-[12px] text-[#64748B]">
-            In Building (Incomplete)
+            In Building (Incomplete Session)
           </div>
           <div className="text-[22px] font-bold text-[#D99020] tabular-nums mt-1">
             {incomplete}
