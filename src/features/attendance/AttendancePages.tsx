@@ -162,7 +162,7 @@ async function fetchNfcSessionsFromSheet(
   date: string,
 ): Promise<AttendanceSession[]> {
   try {
-    const url = `${NFC_APPS_SCRIPT_URL}?action=attendance.sessions`;
+    const url = `${NFC_APPS_SCRIPT_URL}?action=attendance.sessions&date=${encodeURIComponent(date)}`;
     const res = await fetch(url, { method: "GET", cache: "no-store" });
     if (!res.ok) return [];
 
@@ -171,7 +171,9 @@ async function fetchNfcSessionsFromSheet(
       ? json.data.sessions
       : Array.isArray(json?.sessions)
         ? json.sessions
-        : [];
+        : Array.isArray(json?.data?.data?.sessions)
+          ? json.data.data.sessions
+          : [];
 
     const sessions: AttendanceSession[] = [];
 
@@ -198,7 +200,7 @@ async function fetchNfcSessionsFromSheet(
         exitTimestamp,
       );
 
-      const sessionObj: AttendanceSession = {
+      sessions.push({
         attendanceId:
           String(item.attendanceId || "").trim() ||
           `ATT-${sessionDate.replace(/-/g, "")}-${personId}`,
@@ -222,13 +224,12 @@ async function fetchNfcSessionsFromSheet(
         updatedAt: item.updatedAt
           ? String(item.updatedAt)
           : exitTimestamp || entryTimestamp || new Date().toISOString(),
-      };
-
-      sessions.push(sessionObj);
+      });
     }
 
     return sessions;
-  } catch {
+  } catch (err) {
+    console.warn("[NFC Sheet Fetch Error]", err);
     return [];
   }
 }
