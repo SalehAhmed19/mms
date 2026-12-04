@@ -43,6 +43,7 @@ export async function apiRequest<T>(
   options: {
     method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
     body?: unknown;
+    nfcBridgeToken?: string | null;
   } = {}
 ): Promise<ApiResponse<T>> {
   const headers: Record<string, string> = {
@@ -52,7 +53,9 @@ export async function apiRequest<T>(
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
-  if (inMemoryBearerToken) {
+  if (options.nfcBridgeToken) {
+    headers['X-NFC-Bridge-Token'] = options.nfcBridgeToken;
+  } else if (inMemoryBearerToken) {
     headers['Authorization'] = `Bearer ${inMemoryBearerToken}`;
   }
   if (lastKnownStateVersion > 0) {

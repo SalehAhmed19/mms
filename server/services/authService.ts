@@ -382,6 +382,7 @@ export const authService = {
     pruneRevokedTokens();
     const payload = verifySessionToken(token, getSessionSecret());
     if (!payload) return null;
+    if (payload.scope === 'NFC_COMPANION') return null;
     if (revokedTokenIds.has(payload.jti)) return null;
     const db = mmsRepository.load();
 
@@ -405,6 +406,66 @@ export const authService = {
       return null;
     }
     return toPublicUser(user);
+  },
+
+  /**
+   * Issues a short-lived (2 hours), least-privilege HMAC-signed token strictly scoped
+   * to the Mobile NFC Companion Bridge (NFC card linking + attendance scanning only).
+   */
+  issueNfcCompanionBridgeToken(actor: PublicUser): {
+    bridgeToken: string;
+    jti: string;
+    expiresAt: string;
+  } {
+    const now = Date.now();
+    const ttlMs = 2 * 60 * 60 * 1000; // 2 hours
+    const exp = now + ttlMs;
+    const jti = `NFCB-${crypto.randomBytes(10).toString('hex')}`;
+    const bridgeToken = signSessionToken(
+      {
+        uid: actor.userId,
+        role: actor.role,
+        scope: 'NFC_COMPANION',
+        iat: now,
+        exp,
+        jti,
+      },
+      getSessionSecret()
+    );
+    return {
+      bridgeToken,
+      jti,
+      expiresAt: new Date(exp).toISOString(),
+    };
+  },
+
+  /**
+   * Verifies a scoped Mobile NFC Companion Bridge token and returns a least-privilege actor
+   * with ONLY attendance.scan + attendance.read permissions.
+   */
+  verifyNfcCompanionBridgeToken(token: string | undefined): PublicUser | null {
+    if (!token) return null;
+    pruneRevokedTokens();
+    const payload = verifySessionToken(token, getSessionSecret());
+    if (!payload || payload.scope !== 'NFC_COMPANION') return null;
+    if (revokedTokenIds.has(payload.jti)) return null;
+    const db = mmsRepository.load();
+    const user = db.users.find((u) => u.userId === payload.uid);
+    if (!user || user.status !== 'Active') return null;
+    const full = toPublicUser(user);
+    if (!full.permissions.includes('attendance.scan')) return null;
+    return {
+      ...full,
+      permissions: ['attendance.scan', 'attendance.read'],
+    };
+  },
+
+  revokeBridgeToken(token: string | undefined): void {
+    if (!token) return;
+    const payload = verifySessionToken(token, getSessionSecret());
+    if (payload && payload.scope === 'NFC_COMPANION') {
+      revokedTokenIds.set(payload.jti, payload.exp);
+    }
   },
 
   getStudentPortalAccountSummary(studentId: string): StudentPortalAccountSummary {

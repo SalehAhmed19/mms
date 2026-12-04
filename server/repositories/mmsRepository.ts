@@ -24,6 +24,8 @@ import type {
   FineExemption,
   GoogleSyncLog,
   LateFineRecord,
+  NfcCardBinding,
+  NfcPairingRequest,
   Payment,
   PaymentApplication,
   QRToken,
@@ -122,6 +124,8 @@ export interface MmsDatabaseSchema {
   charityLedger: CharityLedgerEntry[];
   expenses: ExpenseRecord[];
   qrTokens: QRToken[];
+  nfcCards?: NfcCardBinding[];
+  nfcPairingRequests?: NfcPairingRequest[];
   attendanceSessions: AttendanceSession[];
   attendanceEvents: AttendanceEvent[];
   googleSyncLogs: GoogleSyncLog[];
@@ -2194,6 +2198,8 @@ function normalizeDatabaseSchema(db: MmsDatabaseSchema): MmsDatabaseSchema {
   if (!Array.isArray(db.admissionInquiries)) db.admissionInquiries = [];
   if (!Array.isArray(db.quizLeaderboard)) db.quizLeaderboard = [];
   if (!Array.isArray(db.publicVisitorHashes)) db.publicVisitorHashes = [];
+  if (!Array.isArray(db.nfcCards)) db.nfcCards = [];
+  if (!Array.isArray(db.nfcPairingRequests)) db.nfcPairingRequests = [];
   db.websiteSettings = normalizeWebsiteSettings(db.websiteSettings, {
     includeDefaultOffers: Boolean(db.systemSettings?.demoMode),
   });

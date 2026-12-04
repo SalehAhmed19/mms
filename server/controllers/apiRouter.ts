@@ -153,6 +153,44 @@ function requireAuth(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
+/**
+ * Allows EITHER a standard authenticated MMS session (with attendance.scan permission)
+ * OR a short-lived, strictly scoped Mobile NFC Companion Bridge token (`X-NFC-Bridge-Token` or Bearer).
+ */
+function requireNfcCompanionOrAuth(req: Request, res: Response, next: NextFunction) {
+  const areq = req as AuthenticatedRequest;
+  const bridgeHeader =
+    typeof req.headers['x-nfc-bridge-token'] === 'string'
+      ? req.headers['x-nfc-bridge-token'].trim()
+      : undefined;
+  const authHeader = req.headers.authorization;
+  const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
+
+  const candidateBridge = bridgeHeader || bearerToken;
+  if (candidateBridge) {
+    const bridgeUser = authService.verifyNfcCompanionBridgeToken(candidateBridge);
+    if (bridgeUser) {
+      areq.user = bridgeUser;
+      areq.token = candidateBridge;
+      return next();
+    }
+  }
+
+  // Fallback to standard MMS session auth
+  return requireAuth(req, res, () => {
+    if (!areq.user || !areq.user.permissions.includes('attendance.scan')) {
+      return sendErr(
+        areq,
+        res,
+        403,
+        'ACCESS_DENIED',
+        'Attendance scanning permission is required for NFC companion access.'
+      );
+    }
+    next();
+  });
+}
+
 function requirePermission(permission: Permission) {
   return (req: Request, res: Response, next: NextFunction) => {
     const areq = req as AuthenticatedRequest;
@@ -1657,22 +1695,193 @@ export function createApiRouter() {
     sendOk(areq, res, 'Attendance records retrieved', mmsService.getAttendanceData(date));
   });
 
-  router.post('/attendance/scan', requireAuth, requirePermission('attendance.scan'), async (req, res) => {
+  router.post('/attendance/scan', requireNfcCompanionOrAuth, async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z
+        .object({
+          tokenValue: z.string().trim().min(3).max(200).optional(),
+          cardUid: z.string().trim().min(4).max(64).optional(),
+          eventType: z.enum(['ENTRY', 'EXIT', 'AUTO']).default('ENTRY'),
+          scanMethod: z.enum(['QR', 'NFC', 'MANUAL']).optional(),
+          deviceReference: z.string().trim().max(120).optional(),
+        })
+        .refine((v) => Boolean(v.tokenValue || v.cardUid), {
+          message: 'Provide either a QR token or an NFC card UID.',
+        })
+        .parse(req.body);
+
+      const result = await mmsService.scanQrAttendance(areq.user!, parsed, areq.requestId);
+      const methodBadge = result.scanMethod === 'NFC' ? 'NFC Card' : 'QR';
+      const message = result.duplicateIgnored
+        ? result.notice ||
+          `${result.resolvedEventType} already recorded moments ago for ${result.session.personName}.`
+        : `${result.resolvedEventType} recorded via ${methodBadge} for ${result.session.personName} (${result.session.personId}).`;
+      sendOk(areq, res, message, result, result.duplicateIgnored ? 200 : 201);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  // ======================= NFC CARD & SAMSUNG S24 COMPANION BRIDGE =======================
+  router.post('/nfc/companion/session', requireAuth, requirePermission('attendance.scan'), (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    const issued = authService.issueNfcCompanionBridgeToken(areq.user!);
+    sendOk(areq, res, 'Scoped Mobile NFC Companion bridge session created (valid for 2 hours).', {
+      bridgeToken: issued.bridgeToken,
+      expiresAt: issued.expiresAt,
+      companionPath: '/nfc-companion',
+      operatorName: areq.user!.fullName,
+      operatorRole: areq.user!.role,
+    });
+  });
+
+  router.post('/nfc/companion/heartbeat', requireNfcCompanionOrAuth, (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z
+        .object({
+          deviceLabel: z.string().trim().max(80).optional(),
+          webNfcReady: z.boolean().optional(),
+        })
+        .parse(req.body || {});
+      const status = mmsService.recordNfcCompanionHeartbeat(areq.user!, parsed);
+      sendOk(areq, res, 'Companion heartbeat recorded', {
+        ...status,
+        operatorName: areq.user!.fullName,
+        operatorRole: areq.user!.role,
+      });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.get('/nfc/companion/status', requireNfcCompanionOrAuth, (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    const status = mmsService.getNfcCompanionStatus();
+    sendOk(areq, res, 'NFC companion status retrieved', {
+      ...status,
+      operatorName: areq.user!.fullName,
+      operatorRole: areq.user!.role,
+    });
+  });
+
+  router.get('/nfc/cards', requireNfcCompanionOrAuth, (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    const personId = typeof req.query.personId === 'string' && req.query.personId.trim()
+      ? req.query.personId.trim()
+      : undefined;
+    const cards = mmsService.listNfcCards(personId);
+    sendOk(areq, res, 'NFC card bindings retrieved', {
+      cards,
+      activeCard: personId ? cards.find((c) => c.status === 'Active') || null : undefined,
+    });
+  });
+
+  router.post('/nfc/cards/link', requireNfcCompanionOrAuth, async (req, res) => {
     const areq = req as AuthenticatedRequest;
     try {
       const parsed = z.object({
-        tokenValue: z.string().min(4),
-        eventType: z.enum(['ENTRY', 'EXIT']),
-        deviceReference: z.string().optional(),
+        personId: z.string().trim().min(2).max(40),
+        personType: z.enum(['STUDENT', 'TEACHER', 'STAFF']),
+        cardUid: z.string().trim().min(4).max(64),
+        cardType: z.enum(['MIFARE_CLASSIC_1K', 'NTAG', 'USB_RFID', 'OTHER']).optional(),
+        writeVerified: z.boolean().optional(),
+        label: z.string().trim().max(80).optional(),
+        forceReassign: z.boolean().optional(),
       }).parse(req.body);
-      const result = await mmsService.scanQrAttendance(areq.user!, parsed, areq.requestId);
+      const result = await mmsService.linkNfcCard(areq.user!, parsed, areq.requestId);
       sendOk(
         areq,
         res,
-        `${parsed.eventType} recorded for ${result.session.personName} (${result.session.personId}).`,
+        `NFC card (${result.nfcCard.cardUid}) linked to ${result.nfcCard.personName}.`,
         result,
         201
       );
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.delete('/nfc/cards/:nfcCardId', requireAuth, requireAnyPermission(['attendance.scan', 'students.write']), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const revoked = await mmsService.revokeNfcCard(areq.user!, String(req.params.nfcCardId), areq.requestId);
+      sendOk(areq, res, `NFC card (${revoked.cardUid}) unlinked from ${revoked.personName}.`, { nfcCard: revoked });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/nfc/pairing/request', requireAuth, requireAnyPermission(['attendance.scan', 'students.write']), async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z.object({
+        personId: z.string().trim().min(2).max(40),
+        personType: z.enum(['STUDENT', 'TEACHER', 'STAFF']),
+        subtitle: z.string().trim().max(120).optional(),
+      }).parse(req.body);
+      const result = await mmsService.createNfcPairingRequest(areq.user!, parsed, areq.requestId);
+      sendOk(
+        areq,
+        res,
+        `Waiting for phone tap to register NFC card for ${result.pairing.personName}.`,
+        result,
+        201
+      );
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.get('/nfc/pairing/pending', requireNfcCompanionOrAuth, (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    const data = mmsService.getPendingNfcPairingRequests();
+    sendOk(areq, res, 'Pending NFC pairing requests retrieved', data);
+  });
+
+  router.get('/nfc/pairing/:pairingId', requireNfcCompanionOrAuth, (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    const data = mmsService.getNfcPairingRequestStatus(String(req.params.pairingId));
+    sendOk(areq, res, 'NFC pairing request status retrieved', data);
+  });
+
+  router.post('/nfc/pairing/:pairingId/complete', requireNfcCompanionOrAuth, async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const parsed = z.object({
+        cardUid: z.string().trim().min(4).max(64),
+        cardType: z.enum(['MIFARE_CLASSIC_1K', 'NTAG', 'USB_RFID', 'OTHER']).optional(),
+        writeVerified: z.boolean().optional(),
+        forceReassign: z.boolean().optional(),
+        note: z.string().trim().max(200).optional(),
+      }).parse(req.body);
+      const result = await mmsService.completeNfcPairingRequest(
+        areq.user!,
+        String(req.params.pairingId),
+        parsed,
+        areq.requestId
+      );
+      sendOk(
+        areq,
+        res,
+        `NFC card (${result.nfcCard?.cardUid || parsed.cardUid}) registered for ${result.pairing.personName}!`,
+        result
+      );
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post('/nfc/pairing/:pairingId/cancel', requireNfcCompanionOrAuth, async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      const pairing = await mmsService.cancelNfcPairingRequest(
+        areq.user!,
+        String(req.params.pairingId),
+        areq.requestId
+      );
+      sendOk(areq, res, 'NFC pairing request cancelled.', { pairing });
     } catch (err) {
       handleError(areq, res, err);
     }

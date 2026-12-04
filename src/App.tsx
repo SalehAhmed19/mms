@@ -51,6 +51,7 @@ import {
   DailyAttendancePage,
   QrScannerPage,
 } from './features/attendance/AttendancePages';
+import { MobileNfcCompanionPage } from './features/attendance/MobileNfcCompanionPage';
 import {
   PaymentRemindersPage,
   WhatsAppContactsPage,
@@ -207,6 +208,7 @@ function MmsAdministrationRoutes() {
 
         {/* Attendance */}
         <Route path="attendance/scanner" element={<TabRouteGuard tabId="qr-scanner"><QrScannerPage /></TabRouteGuard>} />
+        <Route path="attendance/nfc-companion" element={<TabRouteGuard tabId="qr-scanner"><MobileNfcCompanionPage /></TabRouteGuard>} />
         <Route path="attendance/records" element={<TabRouteGuard tabId="attendance-records"><AttendanceRecordsPage /></TabRouteGuard>} />
         <Route path="attendance/daily" element={<TabRouteGuard tabId="daily-attendance"><DailyAttendancePage /></TabRouteGuard>} />
         <Route path="attendance/reports" element={<TabRouteGuard tabId="attendance-reports"><AttendanceReportsPage /></TabRouteGuard>} />
@@ -244,6 +246,9 @@ export default function App() {
             <Routes>
               {/* Public Institutional Website at root (/) — accessible without authentication */}
               <Route path="/" element={<PublicWebsitePage />} />
+
+              {/* Mobile NFC Companion Bridge (authenticates via scoped #bridge token or MMS session) */}
+              <Route path="/nfc-companion" element={<MobileNfcCompanionPage />} />
 
               {/* Complete MMS Administration & Student Portal under /mms-administration/* */}
               <Route path="/mms-administration/*" element={<MmsAdministrationRoutes />} />

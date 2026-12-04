@@ -15,11 +15,22 @@ import {
   RefreshCw,
   Clock,
   Keyboard,
+  Nfc,
+  Smartphone,
+  Wifi,
   X,
 } from 'lucide-react';
 import { apiRequest } from '../../services/api/apiClient';
 import { useAuth } from '../../contexts/AuthContext';
-import type { AttendanceEvent, AttendanceSession, QRToken } from '../../types/mms';
+import type { AttendanceEvent, AttendanceSession, NfcCardBinding, QRToken, ScanMethod } from '../../types/mms';
+import {
+  NfcCompanionPairModal,
+  type CompanionStatusPayload,
+} from '../../components/ui/NfcCompanionPairModal';
+import {
+  getWebNfcSupportInfo,
+  startContinuousWebNfcScanner,
+} from '../../lib/nfcHelpers';
 import {
   AccessRestrictedPanel,
   Button,
@@ -41,6 +52,7 @@ export interface ScannerAttendancePayload {
   allSessions: AttendanceSession[];
   recentEvents: AttendanceEvent[];
   qrTokens: QRToken[];
+  nfcCards?: NfcCardBinding[];
   students: Array<{
     studentId: string;
     fullName: string;
@@ -145,6 +157,9 @@ export function QrScannerView() {
   const [qrLockedInCamera, setQrLockedInCamera] = useState(false);
   const [clockText, setClockText] = useState(() => formatDhakaClock(new Date()));
   const [scanFeedback, setScanFeedback] = useState<ScanVisualFeedback>({ status: 'idle' });
+  const [pairModalOpen, setPairModalOpen] = useState(false);
+  const [webNfcActive, setWebNfcActive] = useState(false);
+  const [webNfcError, setWebNfcError] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<{
     ok: boolean;
     message: string;
@@ -161,7 +176,9 @@ export function QrScannerView() {
   const lastScannedRef = useRef<{ token: string; at: number } | null>(null);
   const feedbackTimerRef = useRef<number | null>(null);
   const lockTimerRef = useRef<number | null>(null);
+  const nfcAbortRef = useRef<AbortController | null>(null);
   const soundEnabledRef = useRef(soundEnabled);
+  const webNfcSupport = getWebNfcSupportInfo();
 
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
@@ -175,6 +192,18 @@ export function QrScannerView() {
   const isSuperAdmin = user?.role === 'SUPER_ADMIN';
   const canScan = can('attendance.scan');
 
+  const companionStatusQuery = useQuery({
+    queryKey: ['nfc-companion-status'],
+    queryFn: async () => {
+      const res = await apiRequest<CompanionStatusPayload>('/nfc/companion/status');
+      return res.data || { online: false, activeDevices: [] };
+    },
+    enabled: canScan,
+    refetchInterval: 6000,
+  });
+
+  const companionOnline = Boolean(companionStatusQuery.data?.online);
+
   const dataQuery = useQuery({
     queryKey: ['attendance', today],
     queryFn: async () => {
@@ -184,6 +213,7 @@ export function QrScannerView() {
       return res.data!;
     },
     enabled: canScan || can('attendance.read'),
+    refetchInterval: companionOnline ? 4000 : false,
   });
 
   const clearFeedbackTimer = () => {
@@ -193,31 +223,57 @@ export function QrScannerView() {
     }
   };
 
+  type ScanSubmitPayload =
+    | string
+    | {
+        tokenValue?: string;
+        cardUid?: string;
+        scanMethod?: ScanMethod;
+        deviceReference?: string;
+      };
+
   const scanMutation = useMutation({
-    mutationFn: async (tokenValue: string) => {
+    mutationFn: async (input: ScanSubmitPayload) => {
       clearFeedbackTimer();
       setScanFeedback({ status: 'scanning', mode: scanMode, key: Date.now() });
-      return apiRequest<{ session: AttendanceSession; event: AttendanceEvent }>('/attendance/scan', {
+      const normalized =
+        typeof input === 'string'
+          ? {
+              tokenValue: input,
+              deviceReference: cameraActive ? 'Browser Camera Scanner' : 'Manual / USB Scanner',
+            }
+          : input;
+
+      return apiRequest<{
+        session: AttendanceSession;
+        event: AttendanceEvent | null;
+        duplicateIgnored?: boolean;
+        resolvedEventType?: 'ENTRY' | 'EXIT';
+        scanMethod?: ScanMethod;
+      }>('/attendance/scan', {
         method: 'POST',
         body: {
-          tokenValue,
+          tokenValue: normalized.tokenValue,
+          cardUid: normalized.cardUid,
           eventType: scanMode,
-          deviceReference: cameraActive ? 'Browser Camera Scanner' : 'Manual / Hardware Scanner',
+          scanMethod: normalized.scanMethod,
+          deviceReference: normalized.deviceReference || 'Web Gate Terminal',
         },
       });
     },
     onSuccess: (res) => {
       const nowIso = new Date().toISOString();
+      const effectiveMode = res.data?.resolvedEventType || scanMode;
       playScanTone('success', soundEnabledRef.current);
       setLastResult({
         ok: true,
         message: res.message,
         timestamp: nowIso,
-        mode: scanMode,
+        mode: effectiveMode,
       });
       setScanFeedback({
         status: 'success',
-        mode: scanMode,
+        mode: effectiveMode,
         personName: res.data?.session.personName,
         personId: res.data?.session.personId,
         personType: res.data?.session.personType,
@@ -230,7 +286,10 @@ export function QrScannerView() {
         setScanFeedback({ status: 'idle' });
       }, 2600);
 
-      notify({ variant: 'success', title: res.message });
+      notify({
+        variant: res.data?.duplicateIgnored ? 'info' : 'success',
+        title: res.message,
+      });
       setManualToken('');
       queryClient.invalidateQueries({ queryKey: ['attendance'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
@@ -259,6 +318,46 @@ export function QrScannerView() {
       notify({ variant: 'error', title: 'Attendance scan rejected', description: err.message });
     },
   });
+
+  const stopWebNfc = () => {
+    nfcAbortRef.current?.abort();
+    nfcAbortRef.current = null;
+    setWebNfcActive(false);
+  };
+
+  const startWebNfc = async () => {
+    setWebNfcError(null);
+    stopWebNfc();
+    const ctrl = new AbortController();
+    nfcAbortRef.current = ctrl;
+    try {
+      await startContinuousWebNfcScanner({
+        signal: ctrl.signal,
+        onTagRead: ({ cardUid, tokenPayload }) => {
+          const dedupeKey = cardUid || tokenPayload || '';
+          const now = Date.now();
+          const prev = lastScannedRef.current;
+          if (!prev || prev.token !== dedupeKey || now - prev.at > 3500) {
+            lastScannedRef.current = { token: dedupeKey, at: now };
+            scanMutation.mutate({
+              cardUid: cardUid || undefined,
+              tokenValue: tokenPayload || undefined,
+              scanMethod: 'NFC',
+              deviceReference: 'Samsung S24 Web NFC',
+            });
+          }
+        },
+        onReadError: (msg) => {
+          setWebNfcError(msg);
+          playScanTone('error', soundEnabledRef.current);
+        },
+      });
+      setWebNfcActive(true);
+    } catch (err) {
+      setWebNfcError(err instanceof Error ? err.message : 'Unable to start Web NFC reader.');
+      setWebNfcActive(false);
+    }
+  };
 
   const stopCamera = () => {
     if (rafRef.current) {
@@ -399,6 +498,7 @@ export function QrScannerView() {
       clearFeedbackTimer();
       if (lockTimerRef.current) window.clearTimeout(lockTimerRef.current);
       stopCamera();
+      stopWebNfc();
     };
   }, []);
 
@@ -512,10 +612,28 @@ export function QrScannerView() {
   return (
     <div className="space-y-5">
       <PageHeader
-        title="QR Attendance Scanner"
-        description="Institutional gate terminal with explicit manual ENTRY / EXIT control and live optical verification."
+        title="QR & NFC Attendance Scanner"
+        description="Unified gate terminal supporting Camera QR, MIFARE Classic 1K NFC cards (via Samsung S24 Companion or USB reader), and zero-conflict Entry/Exit sync."
         actions={
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setPairModalOpen(true)}
+              className={`h-9 ${
+                companionOnline
+                  ? 'border-[#15966A]/45 bg-[#F2FBF7] text-[#0E6245]'
+                  : 'border-[#CBD5E1] text-[#243B64]'
+              }`}
+              data-testid="open-phone-nfc-companion-btn"
+            >
+              {companionOnline ? (
+                <Wifi className="h-4 w-4 text-[#15966A]" />
+              ) : (
+                <Smartphone className="h-4 w-4 text-[#4263EB]" />
+              )}
+              <span>{companionOnline ? 'S24 NFC Live' : 'Pair Phone NFC'}</span>
+            </Button>
             <div className="hidden sm:flex items-center gap-2 text-[13px] font-mono tabular-nums text-[#243B64] px-3 h-9 rounded-[8px] bg-white border border-[#E7EBF2]">
               <Clock className="h-3.5 w-3.5 text-[#64748B]" />
               <span>{clockText}</span>
@@ -639,8 +757,22 @@ export function QrScannerView() {
               </button>
             </div>
 
-            {/* Camera Controls */}
+            {/* Camera & Direct Web NFC Controls */}
             <div className="flex items-center gap-2 ml-auto">
+              {webNfcSupport.supported && (
+                <button
+                  type="button"
+                  onClick={webNfcActive ? stopWebNfc : startWebNfc}
+                  className={`h-10 px-3.5 rounded-[8px] text-[13px] font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    webNfcActive
+                      ? 'bg-[#15966A] text-white border border-[#34D399]'
+                      : 'bg-white/[0.08] hover:bg-white/[0.15] border border-white/12 text-slate-100'
+                  }`}
+                >
+                  <Nfc className="h-4 w-4" />
+                  <span>{webNfcActive ? 'NFC Tap Live' : 'Enable NFC'}</span>
+                </button>
+              )}
               {cameraActive && (
                 <button
                   type="button"
@@ -950,9 +1082,9 @@ export function QrScannerView() {
             )}
           </div>
 
-          {cameraError && (
+          {(cameraError || webNfcError) && (
             <div className="px-5 py-2.5 bg-[#FFF0F0] border-t border-[#F8C4C4] text-[12px] text-[#9E2A2A]">
-              {cameraError}
+              {cameraError || webNfcError}
             </div>
           )}
 
@@ -972,7 +1104,7 @@ export function QrScannerView() {
                     className="text-[13px] font-semibold text-[#172033] flex items-center gap-1.5"
                   >
                     <Keyboard className="h-4 w-4 text-[#64748B]" />
-                    <span>USB Barcode / Manual Token</span>
+                    <span>USB Barcode / RFID Reader / Manual Token</span>
                   </label>
                   <span className={`text-[12px] font-semibold ${activeAccentText}`}>
                     Mode: {scanMode}
@@ -993,7 +1125,7 @@ export function QrScannerView() {
                           ? 'border-[#CBD5E1] focus:border-[#15966A] focus:ring-[#15966A]/20'
                           : 'border-[#CBD5E1] focus:border-[#4263EB] focus:ring-[#4263EB]/20'
                       }`}
-                      placeholder="Enter or scan QR token..."
+                      placeholder="Scan QR token or NFC card UID (e.g. 04:A1:2B:3C)..."
                     />
                     {manualToken && (
                       <button
@@ -1172,8 +1304,19 @@ export function QrScannerView() {
                           )}
                         </div>
                         <div className="min-w-0">
-                          <div className="text-[13px] font-semibold text-[#172033] truncate">
-                            {info?.name || ev.personId}
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-[13px] font-semibold text-[#172033] truncate">
+                              {info?.name || ev.personId}
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-bold uppercase tracking-wider shrink-0 ${
+                                ev.scanMethod === 'NFC'
+                                  ? 'bg-[#EEF2FF] text-[#4263EB] border border-[#C7D2FE]'
+                                  : 'bg-[#F1F5F9] text-[#475569] border border-[#E2E8F0]'
+                              }`}
+                            >
+                              {ev.scanMethod === 'NFC' ? 'NFC' : 'QR'}
+                            </span>
                           </div>
                           <div className="text-[11px] text-[#64748B] flex items-center gap-1.5 truncate mt-0.5">
                             <span className="font-mono text-[#4263EB] font-medium">
@@ -1207,6 +1350,12 @@ export function QrScannerView() {
           </div>
         </section>
       </div>
+
+      <NfcCompanionPairModal
+        open={pairModalOpen}
+        onClose={() => setPairModalOpen(false)}
+        companionStatus={companionStatusQuery.data}
+      />
     </div>
   );
 }

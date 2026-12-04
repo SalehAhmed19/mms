@@ -607,6 +607,43 @@ export type AttendanceStatus =
   | 'Incomplete Session'
   | 'Excused';
 
+export type ScanMethod = 'QR' | 'NFC' | 'MANUAL';
+export type NfcCardType = 'MIFARE_CLASSIC_1K' | 'NTAG' | 'USB_RFID' | 'OTHER';
+
+export interface NfcCardBinding {
+  nfcCardId: string;
+  cardUid: string; // Normalized hardware UID (e.g. 04:A1:2B:3C)
+  tokenValue: string; // Linked opaque QR/NFC token value (zero PII)
+  personId: string;
+  personName: string;
+  personType: 'STUDENT' | 'TEACHER' | 'STAFF';
+  cardType: NfcCardType;
+  writeVerified: boolean; // True when NDEF token was written to chip
+  status: 'Active' | 'Revoked';
+  label?: string;
+  linkedAt: string;
+  linkedBy: string;
+  revokedAt?: string;
+}
+
+export interface NfcPairingRequest {
+  pairingId: string;
+  personId: string;
+  personName: string;
+  personType: 'STUDENT' | 'TEACHER' | 'STAFF';
+  subtitle?: string;
+  tokenValue: string;
+  requestedBy: string;
+  requestedByName: string;
+  status: 'WAITING' | 'COMPLETED' | 'CANCELLED' | 'EXPIRED';
+  createdAt: string;
+  expiresAt: string;
+  completedAt?: string;
+  completedCardUid?: string;
+  completedWriteVerified?: boolean;
+  note?: string;
+}
+
 export interface AttendanceSession {
   attendanceId: string;
   personId: string;
@@ -616,6 +653,8 @@ export interface AttendanceSession {
   date: string; // YYYY-MM-DD (Asia/Dhaka)
   entryTimestamp?: string;
   exitTimestamp?: string;
+  entryMethod?: ScanMethod;
+  exitMethod?: ScanMethod;
   durationMinutes?: number;
   status: AttendanceStatus;
   entryOperatorId?: string;
@@ -634,6 +673,8 @@ export interface AttendanceEvent {
   personType: 'STUDENT' | 'TEACHER' | 'STAFF';
   qrTokenId: string;
   eventType: 'ENTRY' | 'EXIT';
+  scanMethod?: ScanMethod;
+  nfcCardUid?: string;
   eventTimestamp: string;
   operatorId: string;
   deviceReference: string;
