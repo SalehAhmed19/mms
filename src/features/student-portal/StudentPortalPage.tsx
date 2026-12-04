@@ -64,8 +64,10 @@ import {
   type InstitutionalReceiptData,
 } from '../../lib/receiptBuilder';
 import { downloadReceiptPdf } from '../../lib/receiptPdf';
+import { downloadStudentReportCardPdf } from '../../lib/reportCardPdf';
 import {
   getActiveBillingPolicySummary,
+  getDhakaDateString,
   resolveBillingSchedule,
 } from '../../lib/businessRules';
 import {
@@ -179,6 +181,9 @@ interface StudentPortalPayload {
   institution: {
     nameEn: string;
     nameBn: string;
+    address?: string;
+    phone?: string;
+    email?: string;
     dailyLateFineBdt: number;
     paymentWindowStartDay: number;
     paymentWindowEndDay: number;
@@ -220,6 +225,7 @@ export function StudentPortalPage() {
   const [examFilter, setExamFilter] = useState<'ALL' | ExamType>('ALL');
   const [qrOpen, setQrOpen] = useState(false);
   const [selectedReceipt, setSelectedReceipt] = useState<InstitutionalReceiptData | null>(null);
+  const [downloadingReportCard, setDownloadingReportCard] = useState(false);
 
   // Pay Due Fee Modal State
   const [payObligation, setPayObligation] = useState<FeeObligation | null>(null);
@@ -691,9 +697,42 @@ export function StudentPortalPage() {
                   </button>
                 ))}
               </div>
-              <Button size="sm" onClick={printCurrentReport}>
-                <Printer className="h-4 w-4" />
-                Print Report Card
+              <Button
+                size="sm"
+                disabled={downloadingReportCard}
+                onClick={async () => {
+                  setDownloadingReportCard(true);
+                  try {
+                    const fileName = await downloadStudentReportCardPdf({
+                      reportCard: data.reportCard,
+                      institution: data.institution,
+                      studentMeta: {
+                        guardianName: data.student.guardianName,
+                        guardianPhone: data.student.guardianPhone,
+                        academicLevel: data.student.academicLevel,
+                        admissionDate: data.student.admissionDate,
+                        batchNames: data.batches.map((b) => b.name),
+                      },
+                      generatedDate: getDhakaDateString(),
+                    });
+                    notify({
+                      variant: 'success',
+                      title: 'A4 PDF Report Card downloaded',
+                      description: fileName,
+                    });
+                  } catch (err) {
+                    notify({
+                      variant: 'error',
+                      title: 'PDF generation failed',
+                      description: (err as Error).message || 'Failed to generate PDF report card',
+                    });
+                  } finally {
+                    setDownloadingReportCard(false);
+                  }
+                }}
+              >
+                <Download className="h-4 w-4" />
+                {downloadingReportCard ? 'Generating A4 PDF...' : 'Download A4 Report Card (PDF)'}
               </Button>
             </div>
 

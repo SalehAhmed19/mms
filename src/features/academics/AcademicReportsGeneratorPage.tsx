@@ -4,10 +4,11 @@ import {
   Award,
   ClipboardCheck,
   Crown,
+  Download,
   FileSpreadsheet,
+  FileText,
   Pencil,
   Plus,
-  Printer,
   Trash2,
   Trophy,
   Users,
@@ -39,7 +40,11 @@ import {
   type StudentReportCard,
 } from '../../lib/academicReports';
 import { getDhakaDateString } from '../../lib/businessRules';
-import { exportToCsv, formatMonthYear, printCurrentReport } from '../../lib/utils';
+import {
+  buildAcademicEvaluationSummary,
+  downloadStudentReportCardPdf,
+} from '../../lib/reportCardPdf';
+import { exportToCsv, formatMonthYear } from '../../lib/utils';
 
 interface AcademicReportsPayload {
   exams: ExamRecord[];
@@ -49,7 +54,11 @@ interface AcademicReportsPayload {
     fullName: string;
     currentClass: string;
     academicGroup: string;
+    academicLevel?: string;
     institution: string;
+    guardianName?: string;
+    guardianPhone?: string;
+    admissionDate?: string;
     status: StudentStatus;
     batchIds: string[];
     subjectIds: string[];
@@ -75,6 +84,9 @@ interface AcademicReportsPayload {
   institution: {
     nameEn: string;
     nameBn: string;
+    address?: string;
+    phone?: string;
+    email?: string;
   };
 }
 
@@ -137,8 +149,9 @@ export function AcademicReportsGeneratorPage() {
   const [marksExam, setMarksExam] = useState<ExamRecord | null>(null);
   const [scoreDrafts, setScoreDrafts] = useState<Record<string, ScoreDraftRow>>({});
 
-  // Report Card Modal
+  // Report Card Modal & Direct A4 PDF Download
   const [reportCardStudentId, setReportCardStudentId] = useState<string | null>(null);
+  const [downloadingPdfFor, setDownloadingPdfFor] = useState<string | null>(null);
 
   const canRead = can('academics.read');
   const canWrite = can('academics.write');
@@ -356,6 +369,70 @@ export function AcademicReportsGeneratorPage() {
       allStudents: data.students || [],
     });
   }, [data, reportCardStudentId]);
+
+  const activeReportCardStudent = useMemo(() => {
+    if (!data || !reportCardStudentId) return null;
+    return (data.students || []).find((s) => s.studentId === reportCardStudentId) || null;
+  }, [data, reportCardStudentId]);
+
+  const handleDownloadStudentReportCardPdf = async (studentId: string) => {
+    if (!data) return;
+    const student = (data.students || []).find((s) => s.studentId === studentId);
+    if (!student) return;
+    setDownloadingPdfFor(studentId);
+    try {
+      const card =
+        activeReportCard && activeReportCard.studentId === studentId
+          ? activeReportCard
+          : buildStudentReportCard({
+              student: {
+                ...student,
+                academicGroup: student.academicGroup as 'Science' | 'Commerce' | 'Humanities' | 'General',
+              },
+              exams: data.exams || [],
+              scores: data.examScores || [],
+              subjects: data.subjects || [],
+              attendanceSessions: (data.attendanceSessions || []).map((a) => ({
+                personId: a.personId,
+                personType: a.personType as 'STUDENT' | 'TEACHER' | 'STAFF',
+                date: a.date,
+                status: a.status as 'Present' | 'Absent' | 'Late' | 'Left Early' | 'Incomplete Session' | 'Excused',
+              })),
+              allStudents: data.students || [],
+            });
+
+      const batchNameMap = new Map((data.batches || []).map((b) => [b.batchId, b.name]));
+      const batchNames = (student.batchIds || [])
+        .map((bid) => batchNameMap.get(bid))
+        .filter((name): name is string => Boolean(name));
+
+      const fileName = await downloadStudentReportCardPdf({
+        reportCard: card,
+        institution: data.institution,
+        studentMeta: {
+          guardianName: student.guardianName,
+          guardianPhone: student.guardianPhone,
+          academicLevel: student.academicLevel,
+          admissionDate: student.admissionDate,
+          batchNames,
+        },
+        generatedDate: today,
+      });
+      notify({
+        variant: 'success',
+        title: 'A4 PDF Report Card downloaded',
+        description: fileName,
+      });
+    } catch (err) {
+      notify({
+        variant: 'error',
+        title: 'PDF generation failed',
+        description: (err as Error).message || 'Failed to generate A4 PDF report card',
+      });
+    } finally {
+      setDownloadingPdfFor(null);
+    }
+  };
 
   const marksEligibleStudents = useMemo(() => {
     if (!marksExam || !data) return [];
@@ -793,14 +870,27 @@ export function AcademicReportsGeneratorPage() {
                           {entry.firstPlaceCount}
                         </td>
                         <td className="px-4 py-3">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => setReportCardStudentId(entry.studentId)}
-                          >
-                            <Printer className="h-3.5 w-3.5" />
-                            Report Card
-                          </Button>
+                          <div className="flex items-center gap-1.5">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setReportCardStudentId(entry.studentId)}
+                            >
+                              <FileText className="h-3.5 w-3.5" />
+                              Report Card
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              disabled={downloadingPdfFor === entry.studentId}
+                              aria-label={`Download A4 PDF Report Card for ${entry.fullName}`}
+                              title="Download A4 PDF Report Card"
+                              onClick={() => void handleDownloadStudentReportCardPdf(entry.studentId)}
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                              PDF
+                            </Button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -1014,14 +1104,27 @@ export function AcademicReportsGeneratorPage() {
                         </td>
                         <td className="px-4 py-3 text-center font-bold text-[#243B64]">{row.grade.letter}</td>
                         <td className="px-4 py-3">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => setReportCardStudentId(row.studentId)}
-                          >
-                            <Printer className="h-3.5 w-3.5" />
-                            Report Card
-                          </Button>
+                          <div className="flex items-center gap-1.5">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setReportCardStudentId(row.studentId)}
+                            >
+                              <FileText className="h-3.5 w-3.5" />
+                              Report Card
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              disabled={downloadingPdfFor === row.studentId}
+                              aria-label={`Download A4 PDF Report Card for ${row.fullName}`}
+                              title="Download A4 PDF Report Card"
+                              onClick={() => void handleDownloadStudentReportCardPdf(row.studentId)}
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                              PDF
+                            </Button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -1305,36 +1408,51 @@ export function AcademicReportsGeneratorPage() {
         )}
       </Modal>
 
-      {/* ================= PRINTABLE ACADEMIC REPORT CARD MODAL ================= */}
+      {/* ================= ACADEMIC REPORT CARD PREVIEW & DIRECT A4 PDF MODAL ================= */}
       <Modal
         open={Boolean(activeReportCard)}
         onClose={() => setReportCardStudentId(null)}
         title="Official Academic Progress Report Card"
-        description="Complete exam transcript across Weekly, Monthly, and Model Test assessments."
+        description="Preview academic transcript and download a print-ready A4 PDF document."
         size="xl"
         footer={
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" size="sm" onClick={() => setReportCardStudentId(null)}>
-              Close
-            </Button>
-            <Button size="sm" onClick={printCurrentReport}>
-              <Printer className="h-4 w-4" />
-              Print / Save PDF
-            </Button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[12px] text-[#64748B]">
+              Direct A4 (210 × 297 mm) official PDF transcript with QR verification &amp; full subject breakdown.
+            </span>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" size="sm" onClick={() => setReportCardStudentId(null)}>
+                Close
+              </Button>
+              <Button
+                size="sm"
+                disabled={!activeReportCard || downloadingPdfFor === activeReportCard.studentId}
+                onClick={() => activeReportCard && void handleDownloadStudentReportCardPdf(activeReportCard.studentId)}
+              >
+                <Download className="h-4 w-4" />
+                {downloadingPdfFor === activeReportCard?.studentId
+                  ? 'Generating A4 PDF...'
+                  : 'Download A4 Report Card (PDF)'}
+              </Button>
+            </div>
           </div>
         }
       >
         {activeReportCard && (
-          <div className="border border-[#E7EBF2] rounded-[12px] overflow-hidden bg-white print-sheet">
+          <div className="border border-[#CBD5E1] rounded-[12px] overflow-hidden bg-white shadow-sm">
             {/* Institutional Banner */}
-            <div className="bg-[#243B64] text-white px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="bg-[#1B2E4B] text-white px-6 py-4 border-b-[3px] border-[#C9972C] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div>
-                <h3 className="text-[18px] font-bold">{data?.institution.nameEn || 'Mentorium: Institute of Excellence'}</h3>
-                <p className="text-[12px] text-white/75">{data?.institution.nameBn} · Official Academic Report Card</p>
+                <h3 className="text-[18px] font-bold tracking-tight">
+                  {data?.institution.nameEn || 'Mentorium: Institute of Excellence'}
+                </h3>
+                <p className="text-[12px] text-[#F6D376] font-semibold tracking-wide uppercase mt-0.5">
+                  Official Academic Progress Report Card
+                </p>
               </div>
               <div className="sm:text-right">
                 <div className="font-mono text-[14px] font-bold">{activeReportCard.studentId}</div>
-                <div className="text-[12px] text-white/80">Generated: {today}</div>
+                <div className="text-[12px] text-white/80">Issued: {today}</div>
               </div>
             </div>
 
@@ -1347,6 +1465,11 @@ export function AcademicReportsGeneratorPage() {
                   <div className="text-[12px] text-[#64748B]">
                     {activeReportCard.currentClass} · {activeReportCard.academicGroup}
                   </div>
+                  {activeReportCardStudent?.guardianName && (
+                    <div className="text-[11.5px] text-[#64748B] mt-0.5">
+                      Guardian: {activeReportCardStudent.guardianName}
+                    </div>
+                  )}
                 </div>
                 <div>
                   <div className="text-[11px] uppercase tracking-wider text-[#64748B]">Overall Average &amp; Grade</div>
@@ -1354,17 +1477,17 @@ export function AcademicReportsGeneratorPage() {
                     {activeReportCard.summary.overallPercentage}% ({activeReportCard.summary.overallGrade.letter})
                   </div>
                   <div className="text-[12px] text-[#64748B] tabular-nums">
-                    GPA {activeReportCard.summary.overallGrade.gpa.toFixed(2)} · {activeReportCard.summary.examsTaken} exams
+                    GPA {activeReportCard.summary.overallGrade.gpa.toFixed(2)} · {activeReportCard.summary.totalObtained} / {activeReportCard.summary.totalMax} marks
                   </div>
                 </div>
                 <div>
                   <div className="text-[11px] uppercase tracking-wider text-[#64748B]">Class Standing</div>
-                  <div className="font-bold text-[#243B64] text-[18px] tabular-nums">
+                  <div className="font-bold text-[#1B2E4B] text-[18px] tabular-nums">
                     {activeReportCard.summary.classRank
                       ? `#${activeReportCard.summary.classRank} of ${activeReportCard.summary.classSize}`
                       : '—'}
                   </div>
-                  <div className="text-[12px] text-[#D99020] font-semibold tabular-nums">
+                  <div className="text-[12px] text-[#B45309] font-semibold tabular-nums">
                     {activeReportCard.summary.firstPlaceCount} Class 1st-Place Finishes
                   </div>
                 </div>
@@ -1380,13 +1503,13 @@ export function AcademicReportsGeneratorPage() {
               </div>
 
               {/* Exam Type Breakdown */}
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {(['WEEKLY', 'MONTHLY', 'MODEL_TEST'] as ExamType[]).map((et) => {
                   const stat = activeReportCard.byExamType[et];
                   return (
                     <div key={et} className="p-3.5 rounded-[10px] border border-[#E7EBF2] bg-white">
                       <div className="text-[12px] font-semibold text-[#64748B]">{EXAM_TYPE_LABELS[et].en}</div>
-                      <div className="text-[18px] font-bold text-[#243B64] tabular-nums mt-1">
+                      <div className="text-[18px] font-bold text-[#1B2E4B] tabular-nums mt-1">
                         {stat.count > 0 ? `${stat.averagePercentage}%` : '—'}
                       </div>
                       <div className="text-[11px] text-[#64748B] tabular-nums">
@@ -1397,11 +1520,44 @@ export function AcademicReportsGeneratorPage() {
                 })}
               </div>
 
+              {/* Subject-Wise Breakdown */}
+              {activeReportCard.subjectAverages.length > 0 && (
+                <div className="border border-[#E7EBF2] rounded-[10px] overflow-hidden">
+                  <div className="px-3.5 py-2 bg-[#F8FAFC] border-b border-[#E7EBF2] text-[11px] font-bold uppercase tracking-wider text-[#1B2E4B]">
+                    Subject-Wise Performance Breakdown
+                  </div>
+                  <div className="divide-y divide-[#E7EBF2]">
+                    {activeReportCard.subjectAverages.map((sub) => (
+                      <div key={sub.subjectName} className="px-3.5 py-2.5 flex items-center justify-between gap-4 text-[12.5px]">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-[#172033] truncate">{sub.subjectName}</div>
+                          <div className="text-[11px] text-[#64748B] tabular-nums">
+                            {sub.examsTaken} exam{sub.examsTaken > 1 ? 's' : ''} · {sub.totalObtained} / {sub.totalMax} marks
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-3 shrink-0">
+                          <div className="w-24 h-2 rounded-full bg-[#E2E8F0] overflow-hidden hidden sm:block">
+                            <div
+                              className="h-full rounded-full bg-[#0F766E]"
+                              style={{ width: `${Math.min(100, Math.max(4, sub.averagePercentage))}%` }}
+                            />
+                          </div>
+                          <span className="font-bold text-[#0F766E] tabular-nums w-12 text-right">
+                            {sub.averagePercentage}%
+                          </span>
+                          <span className="font-bold text-[#1B2E4B] w-7 text-center">{sub.grade.letter}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Full Exam-by-Exam Table */}
               <div className="overflow-x-auto border border-[#E7EBF2] rounded-[10px]">
                 <table className="w-full text-left border-collapse text-[12.5px]">
                   <thead>
-                    <tr className="bg-[#F8FAFC] border-b border-[#E7EBF2] text-[11px] uppercase text-[#64748B]">
+                    <tr className="bg-[#1B2E4B] text-white text-[11px] uppercase">
                       <th className="px-3 py-2.5">Date</th>
                       <th className="px-3 py-2.5">Exam Title</th>
                       <th className="px-3 py-2.5">Category</th>
@@ -1414,9 +1570,12 @@ export function AcademicReportsGeneratorPage() {
                   </thead>
                   <tbody className="divide-y divide-[#E7EBF2]">
                     {activeReportCard.exams.map((e) => (
-                      <tr key={e.examId}>
+                      <tr key={e.examId} className="even:bg-[#F8FAFC]">
                         <td className="px-3 py-2 tabular-nums text-[#64748B] whitespace-nowrap">{e.examDate}</td>
-                        <td className="px-3 py-2 font-medium text-[#172033]">{e.title}</td>
+                        <td className="px-3 py-2 font-medium text-[#172033]">
+                          <div>{e.title}</div>
+                          {e.remarks && <div className="text-[11px] italic text-[#64748B]">{e.remarks}</div>}
+                        </td>
                         <td className="px-3 py-2 text-[#64748B]">{EXAM_TYPE_LABELS[e.examType].en}</td>
                         <td className="px-3 py-2 text-[#64748B]">{e.subjectName || 'Combined'}</td>
                         <td className="px-3 py-2 text-right tabular-nums font-semibold text-[#172033]">
@@ -1425,8 +1584,8 @@ export function AcademicReportsGeneratorPage() {
                         <td className="px-3 py-2 text-right tabular-nums text-[#15966A] font-semibold">
                           {e.absent ? '—' : `${e.percentage}%`}
                         </td>
-                        <td className="px-3 py-2 text-center font-bold text-[#243B64]">{e.grade.letter}</td>
-                        <td className="px-3 py-2 text-right tabular-nums text-[#243B64]">
+                        <td className="px-3 py-2 text-center font-bold text-[#1B2E4B]">{e.grade.letter}</td>
+                        <td className="px-3 py-2 text-right tabular-nums text-[#1B2E4B]">
                           {e.classRank ? `#${e.classRank}/${e.totalParticipants}` : '—'}
                         </td>
                       </tr>
@@ -1435,11 +1594,14 @@ export function AcademicReportsGeneratorPage() {
                 </table>
               </div>
 
-              {/* Signature Lines */}
-              <div className="grid grid-cols-3 gap-8 pt-8 text-center text-[12px] text-[#64748B]">
-                <div className="border-t border-[#CBD5E1] pt-2">Guardian Signature</div>
-                <div className="border-t border-[#CBD5E1] pt-2">Class Coordinator</div>
-                <div className="border-t border-[#CBD5E1] pt-2">Director / Principal</div>
+              {/* Mentor Evaluation Preview */}
+              <div className="p-4 rounded-[10px] bg-[#F8FAFC] border border-[#E7EBF2]">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[#1B2E4B] mb-1">
+                  Academic Evaluation &amp; Mentor Remarks
+                </div>
+                <p className="text-[12.5px] leading-relaxed text-[#334155]">
+                  {buildAcademicEvaluationSummary(activeReportCard)}
+                </p>
               </div>
             </div>
           </div>

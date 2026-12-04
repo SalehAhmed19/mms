@@ -57,7 +57,7 @@ export const DEFAULT_ADMISSION_OFFERS: AdmissionOffer[] = [
 
 export const DEFAULT_WEBSITE_SETTINGS: WebsiteSettings = {
   taglineEn:
-    "Structured academic mentorship for Class 1–12, SSC, and HSC excellence.",
+    "Structured academic mentorship for Class 6–12, SSC, and HSC excellence.",
   taglineBn:
     "১ম–১২শ শ্রেণি, এসএসসি ও এইচএসসি শিক্ষার্থীদের জন্য সুশৃঙ্খল একাডেমিক মেন্টরশিপ।",
   aboutEn:

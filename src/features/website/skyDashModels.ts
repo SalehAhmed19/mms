@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from "three";
 
 /**
  * Zero-dependency procedural Web Audio synthesizer for Sky Dash 3D.
@@ -9,13 +9,16 @@ export class SkyDashAudio {
   public muted = false;
 
   private ensureContext(): AudioContext | null {
-    if (this.muted || typeof window === 'undefined') return null;
+    if (this.muted || typeof window === "undefined") return null;
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
     }
-    if (this.ctx.state === 'suspended') {
+    if (this.ctx.state === "suspended") {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
@@ -31,7 +34,7 @@ export class SkyDashAudio {
     duration: number,
     type: OscillatorType,
     volume: number,
-    delay = 0
+    delay = 0,
   ) {
     const ctx = this.ensureContext();
     if (!ctx) return;
@@ -40,7 +43,10 @@ export class SkyDashAudio {
     const gain = ctx.createGain();
     osc.type = type;
     osc.frequency.setValueAtTime(freq, now);
-    osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + duration);
+    osc.frequency.exponentialRampToValueAtTime(
+      Math.max(40, endFreq),
+      now + duration,
+    );
     gain.gain.setValueAtTime(0.0001, now);
     gain.gain.linearRampToValueAtTime(volume, now + 0.015);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
@@ -52,59 +58,59 @@ export class SkyDashAudio {
 
   public playLane() {
     const jitter = 0.94 + Math.random() * 0.12;
-    this.playTone(340 * jitter, 460 * jitter, 0.08, 'triangle', 0.06);
+    this.playTone(340 * jitter, 460 * jitter, 0.08, "triangle", 0.06);
   }
 
   public playJump() {
     const jitter = 0.95 + Math.random() * 0.1;
-    this.playTone(260 * jitter, 620 * jitter, 0.16, 'sine', 0.1);
+    this.playTone(260 * jitter, 620 * jitter, 0.16, "sine", 0.1);
   }
 
   public playLand() {
-    this.playTone(150, 75, 0.08, 'triangle', 0.07);
+    this.playTone(150, 75, 0.08, "triangle", 0.07);
   }
 
   public playStar(combo: number) {
     const semitone = Math.min(12, combo);
     const base = 523.25 * Math.pow(2, semitone / 12);
-    this.playTone(base, base * 1.25, 0.14, 'sine', 0.11);
-    this.playTone(base * 1.5, base * 1.5, 0.11, 'triangle', 0.06, 0.045);
+    this.playTone(base, base * 1.25, 0.14, "sine", 0.11);
+    this.playTone(base * 1.5, base * 1.5, 0.11, "triangle", 0.06, 0.045);
   }
 
   public playBook() {
-    this.playTone(523.25, 523.25, 0.14, 'triangle', 0.11, 0);
-    this.playTone(659.25, 659.25, 0.14, 'triangle', 0.11, 0.06);
-    this.playTone(783.99, 1046.5, 0.22, 'sine', 0.12, 0.12);
+    this.playTone(523.25, 523.25, 0.14, "triangle", 0.11, 0);
+    this.playTone(659.25, 659.25, 0.14, "triangle", 0.11, 0.06);
+    this.playTone(783.99, 1046.5, 0.22, "sine", 0.12, 0.12);
   }
 
   public playShieldBreak() {
-    this.playTone(620, 220, 0.2, 'sawtooth', 0.08);
-    this.playTone(880, 320, 0.16, 'triangle', 0.07, 0.04);
+    this.playTone(620, 220, 0.2, "sawtooth", 0.08);
+    this.playTone(880, 320, 0.16, "triangle", 0.07, 0.04);
   }
 
   public playHit() {
-    this.playTone(190, 68, 0.22, 'sawtooth', 0.12);
-    this.playTone(125, 52, 0.26, 'square', 0.07, 0.03);
+    this.playTone(190, 68, 0.22, "sawtooth", 0.12);
+    this.playTone(125, 52, 0.26, "square", 0.07, 0.03);
   }
 
   public playGameOver() {
-    this.playTone(392, 330, 0.2, 'triangle', 0.1, 0);
-    this.playTone(330, 261.6, 0.22, 'triangle', 0.1, 0.14);
-    this.playTone(261.6, 196, 0.34, 'sine', 0.11, 0.3);
+    this.playTone(392, 330, 0.2, "triangle", 0.1, 0);
+    this.playTone(330, 261.6, 0.22, "triangle", 0.1, 0.14);
+    this.playTone(261.6, 196, 0.34, "sine", 0.11, 0.3);
   }
 }
 
 export function createSkyBackdropTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
+  const canvas = document.createElement("canvas");
   canvas.width = 64;
   canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext("2d")!;
   const grad = ctx.createLinearGradient(0, 0, 0, 512);
-  grad.addColorStop(0.0, '#3B82F6');
-  grad.addColorStop(0.32, '#60A5FA');
-  grad.addColorStop(0.58, '#BAE6FD');
-  grad.addColorStop(0.76, '#FEF3C7');
-  grad.addColorStop(1.0, '#E0F2FE');
+  grad.addColorStop(0.0, "#3B82F6");
+  grad.addColorStop(0.32, "#60A5FA");
+  grad.addColorStop(0.58, "#BAE6FD");
+  grad.addColorStop(0.76, "#FEF3C7");
+  grad.addColorStop(1.0, "#E0F2FE");
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 64, 512);
 
@@ -114,47 +120,47 @@ export function createSkyBackdropTexture(): THREE.CanvasTexture {
 }
 
 export function createTrackTexture(maxAnisotropy: number): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
+  const canvas = document.createElement("canvas");
   canvas.width = 512;
   canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext("2d")!;
 
   // Rich soft lavender-slate deck so white hover pod & golden stars pop with high contrast
-  ctx.fillStyle = '#E2E8F0';
+  ctx.fillStyle = "#E2E8F0";
   ctx.fillRect(0, 0, 512, 512);
 
   // Subtle horizontal plank joints for strong sense of speed
-  ctx.fillStyle = '#CBD5E1';
+  ctx.fillStyle = "#CBD5E1";
   for (let y = 0; y < 512; y += 64) {
     ctx.fillRect(0, y, 512, 6);
   }
 
   // Colored outer edge safety stripes (coral & indigo)
-  ctx.fillStyle = '#FF5A36';
+  ctx.fillStyle = "#FF5A36";
   ctx.fillRect(0, 0, 24, 512);
-  ctx.fillStyle = '#4F46E5';
+  ctx.fillStyle = "#4F46E5";
   ctx.fillRect(488, 0, 24, 512);
 
   // Distinctly tinted 3-lane tracks for effortless lane readability
-  ctx.fillStyle = 'rgba(255, 90, 54, 0.11)';
+  ctx.fillStyle = "rgba(255, 90, 54, 0.11)";
   ctx.fillRect(26, 0, 146, 512);
-  ctx.fillStyle = 'rgba(99, 102, 241, 0.10)';
+  ctx.fillStyle = "rgba(99, 102, 241, 0.10)";
   ctx.fillRect(182, 0, 148, 512);
-  ctx.fillStyle = 'rgba(16, 185, 129, 0.11)';
+  ctx.fillStyle = "rgba(16, 185, 129, 0.11)";
   ctx.fillRect(340, 0, 146, 512);
 
   // High-contrast dashed lane divider lines
-  ctx.fillStyle = '#FFFFFF';
+  ctx.fillStyle = "#FFFFFF";
   for (let y = 14; y < 512; y += 64) {
     ctx.fillRect(171, y, 10, 36);
     ctx.fillRect(331, y, 10, 36);
   }
 
   // Forward speed chevrons in center lane
-  ctx.strokeStyle = 'rgba(79, 70, 229, 0.28)';
+  ctx.strokeStyle = "rgba(79, 70, 229, 0.28)";
   ctx.lineWidth = 7;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
   for (let y = 96; y < 512; y += 256) {
     ctx.beginPath();
     ctx.moveTo(220, y + 28);
@@ -173,14 +179,14 @@ export function createTrackTexture(maxAnisotropy: number): THREE.CanvasTexture {
 }
 
 export function createContactShadowMesh(): THREE.Mesh {
-  const canvas = document.createElement('canvas');
+  const canvas = document.createElement("canvas");
   canvas.width = 128;
   canvas.height = 128;
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext("2d")!;
   const grad = ctx.createRadialGradient(64, 64, 8, 64, 64, 60);
-  grad.addColorStop(0, 'rgba(15, 23, 42, 0.48)');
-  grad.addColorStop(0.6, 'rgba(15, 23, 42, 0.18)');
-  grad.addColorStop(1, 'rgba(15, 23, 42, 0)');
+  grad.addColorStop(0, "rgba(15, 23, 42, 0.48)");
+  grad.addColorStop(0.6, "rgba(15, 23, 42, 0.18)");
+  grad.addColorStop(1, "rgba(15, 23, 42, 0)");
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 128, 128);
 
@@ -323,12 +329,18 @@ export function createHoverJetPod(): {
   fin.rotation.x = -0.35;
   group.add(fin);
 
-  const capBoard = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.04, 0.42), indigoPodMat);
+  const capBoard = new THREE.Mesh(
+    new THREE.BoxGeometry(0.42, 0.04, 0.42),
+    indigoPodMat,
+  );
   capBoard.position.set(0, 1.15, -0.05);
   capBoard.rotation.y = Math.PI / 4;
   group.add(capBoard);
 
-  const capTassel = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 10), goldMat);
+  const capTassel = new THREE.Mesh(
+    new THREE.SphereGeometry(0.06, 10, 10),
+    goldMat,
+  );
   capTassel.position.set(0.24, 1.11, -0.05);
   group.add(capTassel);
 
@@ -344,7 +356,7 @@ export function createHoverJetPod(): {
       transparent: true,
       opacity: 0.28,
       depthWrite: false,
-    })
+    }),
   );
   shieldMesh.position.set(0, 0.72, 0);
   shieldMesh.visible = false;
@@ -538,7 +550,7 @@ export function createEntityPrefabFactory() {
     const ring = new THREE.Mesh(pillarRingGeo, goldMat);
     ring.position.y = 1.65;
     ring.rotation.x = Math.PI / 2;
-    ring.name = 'spin-ring';
+    ring.name = "spin-ring";
     g.add(ring);
     const beacon = new THREE.Mesh(pillarBeaconGeo, beaconMat);
     beacon.position.y = 3.06;
@@ -564,7 +576,7 @@ export function createEntityPrefabFactory() {
       g.add(rotorRing);
       const blade = new THREE.Mesh(droneBladeGeo, whiteTrimMat);
       blade.position.set(side, 0.14, 0);
-      blade.name = 'rotor-blade';
+      blade.name = "rotor-blade";
       g.add(blade);
     }
     return g;
@@ -608,7 +620,14 @@ export function createEntityPrefabFactory() {
     ].forEach((mat) => mat.dispose());
   };
 
-  return { buildStar, buildBook, buildHurdle, buildPillar, buildDrone, dispose };
+  return {
+    buildStar,
+    buildBook,
+    buildHurdle,
+    buildPillar,
+    buildDrone,
+    dispose,
+  };
 }
 
 /**
@@ -621,12 +640,12 @@ function createAdmissionBillboardTexture(
   badge: string,
   accentStart: string,
   accentEnd: string,
-  maxAnisotropy: number
+  maxAnisotropy: number,
 ): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
+  const canvas = document.createElement("canvas");
   canvas.width = 1024;
   canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext("2d")!;
 
   // Rich rounded studio gradient card
   const grad = ctx.createLinearGradient(0, 0, 1024, 256);
@@ -636,7 +655,7 @@ function createAdmissionBillboardTexture(
   ctx.fillRect(0, 0, 1024, 256);
 
   // Subtle geometric diagonal sheen lines
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+  ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
   ctx.beginPath();
   ctx.moveTo(720, 0);
   ctx.lineTo(860, 0);
@@ -646,17 +665,17 @@ function createAdmissionBillboardTexture(
   ctx.fill();
 
   // Crisp inner highlight border
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.55)";
   ctx.lineWidth = 8;
   ctx.strokeRect(12, 12, 1000, 232);
 
   // Left circular Mentorium badge with golden graduation cap silhouette
-  ctx.fillStyle = '#FFFFFF';
+  ctx.fillStyle = "#FFFFFF";
   ctx.beginPath();
   ctx.arc(110, 128, 66, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = '#1E1B4B';
+  ctx.fillStyle = "#1E1B4B";
   ctx.beginPath();
   ctx.moveTo(110, 88);
   ctx.lineTo(156, 112);
@@ -665,30 +684,30 @@ function createAdmissionBillboardTexture(
   ctx.closePath();
   ctx.fill();
 
-  ctx.fillStyle = '#F59E0B';
+  ctx.fillStyle = "#F59E0B";
   ctx.fillRect(84, 130, 52, 22);
   ctx.beginPath();
   ctx.arc(152, 140, 8, 0, Math.PI * 2);
   ctx.fill();
 
   // Top-right bright pill badge
-  ctx.fillStyle = '#FEF08A';
+  ctx.fillStyle = "#FEF08A";
   ctx.fillRect(740, 34, 240, 46);
-  ctx.fillStyle = '#111827';
+  ctx.fillStyle = "#111827";
   ctx.font = '800 24px "Plus Jakarta Sans", "Hind Siliguri", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
   ctx.fillText(badge, 860, 58);
 
   // Primary bold headline
-  ctx.fillStyle = '#FFFFFF';
+  ctx.fillStyle = "#FFFFFF";
   ctx.font = '800 54px "Hind Siliguri", "Bricolage Grotesque", sans-serif';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
   ctx.fillText(headline, 206, 108);
 
   // Clean high-contrast subline
-  ctx.fillStyle = '#FEF3C7';
+  ctx.fillStyle = "#FEF3C7";
   ctx.font = '700 34px "Hind Siliguri", "Plus Jakarta Sans", sans-serif';
   ctx.fillText(subline, 206, 182);
 
@@ -709,10 +728,10 @@ export interface ScenicWorldOptions {
 export function buildScenicSkyWorld(
   scene: THREE.Scene,
   maxAnisotropy: number,
-  options?: ScenicWorldOptions
+  options?: ScenicWorldOptions,
 ) {
   const disposables: Array<{ dispose: () => void }> = [];
-  const helplinePhone = (options?.helplinePhone || '01410-419239').trim();
+  const helplinePhone = (options?.helplinePhone || "01410-419239").trim();
 
   // 1. Main sky-bridge deck with scrolling procedural CanvasTexture
   const trackTex = createTrackTexture(maxAnisotropy);
@@ -746,8 +765,16 @@ export function buildScenicSkyWorld(
 
   // Side curb rails
   const railGeo = new THREE.BoxGeometry(0.28, 0.36, 120);
-  const railMatL = new THREE.MeshStandardMaterial({ color: 0xff5a36, roughness: 0.35, metalness: 0.2 });
-  const railMatR = new THREE.MeshStandardMaterial({ color: 0x6366f1, roughness: 0.35, metalness: 0.2 });
+  const railMatL = new THREE.MeshStandardMaterial({
+    color: 0xff5a36,
+    roughness: 0.35,
+    metalness: 0.2,
+  });
+  const railMatR = new THREE.MeshStandardMaterial({
+    color: 0x6366f1,
+    roughness: 0.35,
+    metalness: 0.2,
+  });
   const railL = new THREE.Mesh(railGeo, railMatL);
   railL.position.set(-4.52, 0.16, -45);
   scene.add(railL);
@@ -758,7 +785,11 @@ export function buildScenicSkyWorld(
 
   // 2. Repeating side beacon arches along the bridge (InstancedMesh for low draw calls)
   const postGeo = new THREE.CylinderGeometry(0.09, 0.11, 1.35, 8);
-  const postMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35, metalness: 0.3 });
+  const postMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.35,
+    metalness: 0.3,
+  });
   const postCount = 28;
   const postsMesh = new THREE.InstancedMesh(postGeo, postMat, postCount);
   postsMesh.frustumCulled = false;
@@ -767,19 +798,51 @@ export function buildScenicSkyWorld(
 
   // 3. Floating stylized sky islands & tall distant Mentorium spire landmarks
   const scenicGroup = new THREE.Group();
-  const islandTopMat = new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.8, metalness: 0.02 });
-  const islandRockMat = new THREE.MeshStandardMaterial({ color: 0xfdba74, roughness: 0.85, metalness: 0.05 });
-  const spireMat = new THREE.MeshStandardMaterial({ color: 0x6366f1, roughness: 0.42, metalness: 0.22 });
-  const spireGoldMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.24, metalness: 0.78 });
-  const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0.0 });
-  disposables.push(islandTopMat, islandRockMat, spireMat, spireGoldMat, cloudMat);
+  const islandTopMat = new THREE.MeshStandardMaterial({
+    color: 0x10b981,
+    roughness: 0.8,
+    metalness: 0.02,
+  });
+  const islandRockMat = new THREE.MeshStandardMaterial({
+    color: 0xfdba74,
+    roughness: 0.85,
+    metalness: 0.05,
+  });
+  const spireMat = new THREE.MeshStandardMaterial({
+    color: 0x6366f1,
+    roughness: 0.42,
+    metalness: 0.22,
+  });
+  const spireGoldMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    roughness: 0.24,
+    metalness: 0.78,
+  });
+  const cloudMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.9,
+    metalness: 0.0,
+  });
+  disposables.push(
+    islandTopMat,
+    islandRockMat,
+    spireMat,
+    spireGoldMat,
+    cloudMat,
+  );
 
   const islandTopGeo = new THREE.CylinderGeometry(3.4, 2.8, 0.9, 7);
   const islandConeGeo = new THREE.ConeGeometry(2.8, 3.8, 7);
   const spireBaseGeo = new THREE.CylinderGeometry(0.9, 1.3, 6.2, 6);
   const spireCapGeo = new THREE.ConeGeometry(1.15, 2.4, 6);
   const cloudPuffGeo = new THREE.SphereGeometry(1.4, 12, 10);
-  disposables.push(islandTopGeo, islandConeGeo, spireBaseGeo, spireCapGeo, cloudPuffGeo);
+  disposables.push(
+    islandTopGeo,
+    islandConeGeo,
+    spireBaseGeo,
+    spireCapGeo,
+    cloudPuffGeo,
+  );
 
   const islands: THREE.Group[] = [];
   const islandConfigs = [
@@ -847,7 +910,7 @@ export function buildScenicSkyWorld(
         emissiveIntensity: 0.16,
         roughness: 0.3,
         metalness: 0.25,
-      })
+      }),
   );
   const frameGeo = new THREE.BoxGeometry(6.3, 1.56, 0.22);
   const frameMat = new THREE.MeshStandardMaterial({
@@ -862,29 +925,37 @@ export function buildScenicSkyWorld(
     metalness: 0.72,
   });
   const panelGeo = new THREE.PlaneGeometry(6.05, 1.38);
-  disposables.push(archGeo, ...archMats, frameGeo, frameMat, strutGeo, strutMat, panelGeo);
+  disposables.push(
+    archGeo,
+    ...archMats,
+    frameGeo,
+    frameMat,
+    strutGeo,
+    strutMat,
+    panelGeo,
+  );
 
   const billboardSpecs = [
     {
-      headline: 'মেন্টরিয়াম · ভর্তি চলছে!',
-      subline: '৬ষ্ঠ–১২শ · SSC ও HSC নতুন ব্যাচ',
-      badge: 'ADMISSION OPEN',
-      c1: '#C2410C',
-      c2: '#9A3412',
+      headline: "মেন্টরিয়াম · ভর্তি চলছে!",
+      subline: "১ম–১২শ · SSC ও HSC নতুন ব্যাচ",
+      badge: "ADMISSION OPEN",
+      c1: "#C2410C",
+      c2: "#9A3412",
     },
     {
-      headline: 'MENTORIUM COACHING',
+      headline: "MENTORIUM COACHING",
       subline: `ভর্তি হেল্পলাইন: ${helplinePhone}`,
-      badge: 'CALL NOW',
-      c1: '#312E81',
-      c2: '#4338CA',
+      badge: "CALL NOW",
+      c1: "#312E81",
+      c2: "#4338CA",
     },
     {
-      headline: 'বোর্ড প্রস্তুতি ও মেধাবৃত্তি',
-      subline: 'সাপ্তাহিক পরীক্ষা · ছোট ব্যাচে মেন্টরশিপ',
-      badge: 'EXCELLENCE',
-      c1: '#065F46',
-      c2: '#047857',
+      headline: "বোর্ড প্রস্তুতি ও মেধাবৃত্তি",
+      subline: "সাপ্তাহিক পরীক্ষা · ছোট ব্যাচে মেন্টরশিপ",
+      badge: "EXCELLENCE",
+      c1: "#065F46",
+      c2: "#047857",
     },
   ];
 
@@ -914,7 +985,7 @@ export function buildScenicSkyWorld(
       spec.badge,
       spec.c1,
       spec.c2,
-      maxAnisotropy
+      maxAnisotropy,
     );
     const panelMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
@@ -985,10 +1056,12 @@ export function buildScenicSkyWorld(
     }
 
     for (let i = 0; i < islands.length; i++) {
-      islands[i].position.y = islandConfigs[i].y + Math.sin(elapsed * 0.9 + i * 1.4) * 0.45;
+      islands[i].position.y =
+        islandConfigs[i].y + Math.sin(elapsed * 0.9 + i * 1.4) * 0.45;
     }
     for (let i = 0; i < clouds.length; i++) {
-      clouds[i].position.x = cloudCoords[i][0] + Math.sin(elapsed * 0.35 + i) * 1.1;
+      clouds[i].position.x =
+        cloudCoords[i][0] + Math.sin(elapsed * 0.35 + i) * 1.1;
     }
   };
 
@@ -1001,4 +1074,3 @@ export function buildScenicSkyWorld(
     },
   };
 }
-

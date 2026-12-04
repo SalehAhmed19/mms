@@ -4416,7 +4416,11 @@ export const mmsService = {
         fullName: s.fullName,
         currentClass: s.currentClass,
         academicGroup: s.academicGroup,
+        academicLevel: s.academicLevel,
         institution: s.institution,
+        guardianName: s.guardianName,
+        guardianPhone: s.guardianPhone,
+        admissionDate: s.admissionDate,
         status: s.status,
         batchIds: allowPrivate
           ? s.batchIds
@@ -4446,6 +4450,9 @@ export const mmsService = {
       institution: {
         nameEn: db.systemSettings.institutionNameEn,
         nameBn: db.systemSettings.institutionNameBn,
+        address: db.websiteSettings?.addressEn,
+        phone: db.websiteSettings?.helplinePhone,
+        email: db.websiteSettings?.email,
       },
     };
   },
@@ -5198,6 +5205,9 @@ export const mmsService = {
       institution: {
         nameEn: db.systemSettings.institutionNameEn,
         nameBn: db.systemSettings.institutionNameBn,
+        address: db.websiteSettings?.addressEn,
+        phone: db.websiteSettings?.helplinePhone,
+        email: db.websiteSettings?.email,
         dailyLateFineBdt: db.systemSettings.dailyLateFineBdt,
         paymentWindowStartDay: db.systemSettings.paymentWindowStartDay,
         paymentWindowEndDay: db.systemSettings.paymentWindowEndDay,
