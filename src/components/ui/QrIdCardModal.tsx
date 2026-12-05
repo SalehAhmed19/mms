@@ -809,7 +809,7 @@ export function QrIdCardModal({
         cards: NfcCardBinding[];
         activeCard: NfcCardBinding | null;
       }>(`/nfc/cards?personId=${encodeURIComponent(personId)}`);
-      return res.data?.activeCard || null;
+      return res.data || { cards: [], activeCard: null };
     },
     enabled: open && canManageNfc && Boolean(personId),
   });
@@ -1046,8 +1046,8 @@ export function QrIdCardModal({
     }
   };
 
-  const handleUnlinkCard = async () => {
-    const activeCard = nfcCardQuery.data;
+  const handleUnlinkCard = async (cardOverride?: NfcCardBinding) => {
+    const activeCard = cardOverride || nfcCardQuery.data?.activeCard;
     if (!activeCard) return;
     setUnlinkBusy(true);
     setNfcBanner(null);
@@ -1077,7 +1077,19 @@ export function QrIdCardModal({
     }
   };
 
-  const activeCard = nfcCardQuery.data;
+  const activeCard = nfcCardQuery.data?.activeCard || null;
+  const activeCards = (nfcCardQuery.data?.cards || []).filter(
+    (c) => c.status === "Active",
+  );
+  const extraCards = activeCards.filter(
+    (c) => c.nfcCardId !== activeCard?.nfcCardId,
+  );
+  // Only the institute owner (MIE-T001) may hold a second Active NFC item
+  // (ID card + key-tag); the backend enforces the same rule.
+  const canLinkAnother =
+    personId === "MIE-T001" &&
+    activeCards.length >= 1 &&
+    activeCards.length < 2;
   const companionOnline = Boolean(companionStatusQuery.data?.online);
   const isWaitingForPhone = activePairing?.status === "WAITING";
 
@@ -1243,7 +1255,7 @@ export function QrIdCardModal({
                         <Button
                           variant="outline"
                           size="sm"
-                          onClick={handleUnlinkCard}
+                          onClick={() => handleUnlinkCard()}
                           loading={unlinkBusy}
                           className="text-[#D94848] border-[#F8C4C4] hover:bg-[#FFF0F0]"
                           aria-label="Unlink NFC card"
@@ -1264,6 +1276,32 @@ export function QrIdCardModal({
                       </div>
                     </div>
                   )}
+
+                  {/* Additional Active Cards/Tags (owner's second item) */}
+                  {extraCards.map((card) => (
+                    <div
+                      key={card.nfcCardId}
+                      className="rounded-[10px] border border-[#BCEAD5] bg-[#F2FBF7] px-3.5 py-2.5 flex items-center justify-between gap-2"
+                    >
+                      <span className="inline-flex items-center gap-1.5 text-[12px] font-bold text-[#0E6245]">
+                        <CheckCircle2 className="h-4 w-4 text-[#15966A] shrink-0" />
+                        {card.label || "NFC Tag"}
+                      </span>
+                      <span className="font-mono font-bold text-[12px] text-[#172033]">
+                        {card.cardUid}
+                      </span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => handleUnlinkCard(card)}
+                        loading={unlinkBusy}
+                        className="text-[#D94848] border-[#F8C4C4] hover:bg-[#FFF0F0]"
+                        aria-label="Unlink additional NFC item"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  ))}
 
                   {/* Live Waiting / Connecting Banner */}
                   {isWaitingForPhone && (
@@ -1339,7 +1377,7 @@ export function QrIdCardModal({
                   {/* Primary Connect Actions */}
                   {!isWaitingForPhone && (
                     <div className="space-y-2">
-                      {!activeCard && (
+                      {(!activeCard || canLinkAnother) && (
                         <Button
                           size="sm"
                           onClick={handleStartRemotePairing}
@@ -1349,7 +1387,9 @@ export function QrIdCardModal({
                           data-testid="connect-nfc-card-btn"
                         >
                           <Nfc className="h-4 w-4" />
-                          Connect NFC Card (via Phone)
+                          {activeCard && canLinkAnother
+                            ? "Connect Another Tag (via Phone)"
+                            : "Connect NFC Card (via Phone)"}
                         </Button>
                       )}
 

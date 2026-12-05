@@ -347,7 +347,6 @@ function bindNfcCardInDb(
     );
   }
 
-  // Revoke any previous Active card held by the same person so lost/old cards cannot linger
   // Only MIE-T001 (the institute owner) may hold 2 simultaneously Active
   // NFC items (ID card + key-tag). Everyone else keeps the standard rule:
   // a new link revokes all previous Active cards so lost/old cards cannot
