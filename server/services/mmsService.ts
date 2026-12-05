@@ -174,6 +174,12 @@ interface CompanionDeviceHeartbeat {
   webNfcReady: boolean;
   lastSeenAt: number;
 }
+export interface HardwareScanInput {
+  cardUid: string;
+  eventType?: RequestedScanMode; // 'ENTRY' | 'EXIT' | 'AUTO'
+  deviceReference?: string;
+  terminalId?: string;
+}
 
 const companionHeartbeats = new Map<string, CompanionDeviceHeartbeat>();
 const COMPANION_ONLINE_TTL_MS = 18_000;
@@ -4860,6 +4866,36 @@ export const mmsService = {
         scanMethod: resolvedMethod,
       };
     });
+  },
+  // mmsService অবজেক্টের ভেতরে যুক্ত করার জন্য:
+  async scanHardwareTerminalAttendance(
+    actor: PublicUser,
+    input: HardwareScanInput,
+    requestId: string,
+  ) {
+    const normalizedUid = normalizeNfcUid(input.cardUid || "");
+    if (!isValidNfcUid(normalizedUid)) {
+      throw appError(
+        "Invalid NFC card UID received from hardware terminal.",
+        "VALIDATION_ERROR",
+        400,
+      );
+    }
+
+    return this.scanQrAttendance(
+      actor,
+      {
+        cardUid: normalizedUid,
+        eventType: input.eventType || "AUTO",
+        scanMethod: "NFC",
+        deviceReference:
+          input.deviceReference ||
+          (input.terminalId
+            ? `ESP32-${input.terminalId}`
+            : "ESP32 PN532 Terminal"),
+      },
+      requestId,
+    );
   },
 
   // ======================= NFC CARD & MOBILE COMPANION BRIDGE =======================
