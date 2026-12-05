@@ -348,11 +348,29 @@ function bindNfcCardInDb(
   }
 
   // Revoke any previous Active card held by the same person so lost/old cards cannot linger
+  // Only MIE-T001 (the institute owner) may hold 2 simultaneously Active
+  // NFC items (ID card + key-tag). Everyone else keeps the standard rule:
+  // a new link revokes all previous Active cards so lost/old cards cannot
+  // linger. Re-linking the same UID always replaces its old binding, and
+  // when a link would exceed the cap, the OLDEST Active binding is revoked.
+  const MAX_ACTIVE_NFC_PER_PERSON = input.personId === "MIE-T001" ? 2 : 1;
   for (const prev of db.nfcCards) {
-    if (prev.personId === input.personId && prev.status === "Active") {
+    if (
+      prev.personId === input.personId &&
+      prev.status === "Active" &&
+      prev.cardUid === normalizedUid
+    ) {
       prev.status = "Revoked";
       prev.revokedAt = nowIso;
     }
+  }
+  const activeForPerson = db.nfcCards.filter(
+    (c) => c.personId === input.personId && c.status === "Active",
+  );
+  // db.nfcCards is newest-first; keep the newest (cap - 1), revoke the rest
+  for (const prev of activeForPerson.slice(MAX_ACTIVE_NFC_PER_PERSON - 1)) {
+    prev.status = "Revoked";
+    prev.revokedAt = nowIso;
   }
 
   const nfcCard: NfcCardBinding = {
