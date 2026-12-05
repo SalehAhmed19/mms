@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import React, { useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Clock,
   QrCode,
@@ -10,10 +10,16 @@ import {
   ShieldCheck,
   Trash2,
   UserX,
-} from 'lucide-react';
-import { apiRequest } from '../../services/api/apiClient';
-import { useAuth } from '../../contexts/AuthContext';
-import type { AttendanceEvent, AttendanceSession, AttendanceStatus, QRToken } from '../../types/mms';
+  RefreshCw,
+} from "lucide-react";
+import { apiRequest } from "../../services/api/apiClient";
+import { useAuth } from "../../contexts/AuthContext";
+import type {
+  AttendanceEvent,
+  AttendanceSession,
+  AttendanceStatus,
+  QRToken,
+} from "../../types/mms";
 import {
   AccessRestrictedPanel,
   Button,
@@ -27,16 +33,16 @@ import {
   inputClass,
   selectClass,
   textareaClass,
-} from '../../components/ui/primitives';
-import { QrIdCardModal } from '../../components/ui/QrIdCardModal';
+} from "../../components/ui/primitives";
+import { QrIdCardModal } from "../../components/ui/QrIdCardModal";
 import {
   exportToCsv,
   exportToXlsx,
   formatTimeDhaka,
   printCurrentReport,
-} from '../../lib/utils';
-import { getDhakaDateString } from '../../lib/businessRules';
-export { QrScannerView as QrScannerPage } from './QrScannerView';
+} from "../../lib/utils";
+import { getDhakaDateString } from "../../lib/businessRules";
+export { QrScannerView as QrScannerPage } from "./QrScannerView";
 import {
   canRolePerformCustomAttendance,
   canRoleTakeAttendanceForPerson,
@@ -44,11 +50,11 @@ import {
   extractDhakaTimeHHmm,
   validateCustomAttendanceTimes,
   type AttendancePersonType,
-} from '../../lib/attendanceHelpers';
+} from "../../lib/attendanceHelpers";
 import {
   CustomAttendanceModal,
   type CustomAttendanceInitialPerson,
-} from './CustomAttendanceModal';
+} from "./CustomAttendanceModal";
 
 interface AttendancePayload {
   date: string;
@@ -86,16 +92,25 @@ interface QrModalTarget {
   tokenValue?: string;
 }
 
+// Attendance Records page auto-refresh: NFC/device records arrive externally,
+// so the list re-fetches on this interval (change to 8000 for 8 seconds).
+const ATTENDANCE_AUTO_REFRESH_MS = 5000;
 
-
-function useAttendanceData(date: string, enabled: boolean) {
+function useAttendanceData(
+  date: string,
+  enabled: boolean,
+  autoRefresh = false,
+) {
   return useQuery({
-    queryKey: ['attendance', date],
+    queryKey: ["attendance", date],
     queryFn: async () => {
-      const res = await apiRequest<AttendancePayload>(`/attendance?date=${encodeURIComponent(date)}`);
+      const res = await apiRequest<AttendancePayload>(
+        `/attendance?date=${encodeURIComponent(date)}`,
+      );
       return res.data!;
     },
     enabled,
+    refetchInterval: autoRefresh ? ATTENDANCE_AUTO_REFRESH_MS : false,
   });
 }
 
@@ -103,24 +118,29 @@ export function AttendanceRecordsPage() {
   const { user, can, notify } = useAuth();
   const queryClient = useQueryClient();
   const [date, setDate] = useState(getDhakaDateString());
-  const [personFilter, setPersonFilter] = useState<'ALL' | AttendancePersonType>('ALL');
-  const [dateScope, setDateScope] = useState<'all' | 'selected'>('all');
-  const [sectionTab, setSectionTab] = useState<'both' | 'sessions' | 'absent'>('both');
+  const [personFilter, setPersonFilter] = useState<
+    "ALL" | AttendancePersonType
+  >("ALL");
+  const [dateScope, setDateScope] = useState<"all" | "selected">("all");
+  const [sectionTab, setSectionTab] = useState<"both" | "sessions" | "absent">(
+    "both",
+  );
   const [editTarget, setEditTarget] = useState<AttendanceSession | null>(null);
   const [qrTarget, setQrTarget] = useState<QrModalTarget | null>(null);
-  const [newStatus, setNewStatus] = useState<AttendanceStatus>('Present');
-  const [editEntryTime, setEditEntryTime] = useState('');
-  const [editExitTime, setEditExitTime] = useState('');
-  const [reason, setReason] = useState('');
+  const [newStatus, setNewStatus] = useState<AttendanceStatus>("Present");
+  const [editEntryTime, setEditEntryTime] = useState("");
+  const [editExitTime, setEditExitTime] = useState("");
+  const [reason, setReason] = useState("");
   const [customModalOpen, setCustomModalOpen] = useState(false);
   const [customInitialPerson, setCustomInitialPerson] =
     useState<CustomAttendanceInitialPerson | null>(null);
-  const [deleteSessionTarget, setDeleteSessionTarget] = useState<AttendanceSession | null>(null);
+  const [deleteSessionTarget, setDeleteSessionTarget] =
+    useState<AttendanceSession | null>(null);
 
-  const canRead = can('attendance.read');
-  const canCorrect = can('attendance.correct');
+  const canRead = can("attendance.read");
+  const canCorrect = can("attendance.correct");
   const isSuperAdmin = canRolePerformCustomAttendance(user?.role).allowed;
-  const query = useAttendanceData(date, canRead);
+  const query = useAttendanceData(date, canRead, true);
 
   const editTimeValidation = useMemo(() => {
     if (!editTarget || !isSuperAdmin) return { valid: true as const };
@@ -144,38 +164,51 @@ export function AttendanceRecordsPage() {
         body.clearExit = !editExitTime.trim();
       }
       return apiRequest(`/attendance/${editTarget!.attendanceId}`, {
-        method: 'PATCH',
+        method: "PATCH",
         body,
       });
     },
     onSuccess: (res) => {
-      notify({ variant: 'success', title: res.message });
-      queryClient.invalidateQueries({ queryKey: ['attendance'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      notify({ variant: "success", title: res.message });
+      queryClient.invalidateQueries({ queryKey: ["attendance"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
       setEditTarget(null);
-      setReason('');
+      setReason("");
     },
-    onError: (err: Error) => notify({ variant: 'error', title: 'Correction failed', description: err.message }),
+    onError: (err: Error) =>
+      notify({
+        variant: "error",
+        title: "Correction failed",
+        description: err.message,
+      }),
   });
 
   const deleteSessionMutation = useMutation({
     mutationFn: (attendanceId: string) =>
       apiRequest(`/attendance/${attendanceId}`, {
-        method: 'DELETE',
+        method: "DELETE",
       }),
     onSuccess: (res) => {
-      notify({ variant: 'success', title: res.message || 'Attendance session deleted' });
-      queryClient.invalidateQueries({ queryKey: ['attendance'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      notify({
+        variant: "success",
+        title: res.message || "Attendance session deleted",
+      });
+      queryClient.invalidateQueries({ queryKey: ["attendance"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
       setDeleteSessionTarget(null);
     },
-    onError: (err: Error) => notify({ variant: 'error', title: 'Delete failed', description: err.message }),
+    onError: (err: Error) =>
+      notify({
+        variant: "error",
+        title: "Delete failed",
+        description: err.message,
+      }),
   });
 
   const qrTokenByPersonId = useMemo(() => {
     const map = new Map<string, string>();
     for (const tk of query.data?.qrTokens || []) {
-      if (tk.status === 'Active' && !map.has(tk.personId)) {
+      if (tk.status === "Active" && !map.has(tk.personId)) {
         map.set(tk.personId, tk.tokenValue);
       }
     }
@@ -185,13 +218,13 @@ export function AttendanceRecordsPage() {
   const personSubtitleById = useMemo(() => {
     const map = new Map<string, string>();
     for (const s of query.data?.students || []) {
-      map.set(s.studentId, s.currentClass || 'Student');
+      map.set(s.studentId, s.currentClass || "Student");
     }
     for (const t of query.data?.teachers || []) {
-      map.set(t.teacherId, t.specialization || 'Faculty Member');
+      map.set(t.teacherId, t.specialization || "Faculty Member");
     }
     for (const st of query.data?.staff || []) {
-      map.set(st.staffId, st.designation || 'Staff Member');
+      map.set(st.staffId, st.designation || "Staff Member");
     }
     return map;
   }, [query.data?.students, query.data?.teachers, query.data?.staff]);
@@ -215,28 +248,34 @@ export function AttendanceRecordsPage() {
       query.data?.staff,
       query.data?.qrTokens,
       personFilter,
-    ]
+    ],
   );
 
   if (!canRead) return <AccessRestrictedPanel />;
 
   const sourceSessions =
-    dateScope === 'selected' ? query.data?.dailySessions || [] : query.data?.allSessions || [];
+    dateScope === "selected"
+      ? query.data?.dailySessions || []
+      : query.data?.allSessions || [];
   const sessions = sourceSessions.filter(
-    (s) => personFilter === 'ALL' || s.personType === personFilter
+    (s) => personFilter === "ALL" || s.personType === personFilter,
   );
 
   const dailyFiltered = (query.data?.dailySessions || []).filter(
-    (s) => personFilter === 'ALL' || s.personType === personFilter
+    (s) => personFilter === "ALL" || s.personType === personFilter,
   );
-  const dailyCompletedCount = dailyFiltered.filter((s) => s.status === 'Present').length;
-  const dailyIncompleteCount = dailyFiltered.filter((s) => s.status === 'Incomplete Session').length;
+  const dailyCompletedCount = dailyFiltered.filter(
+    (s) => s.status === "Present",
+  ).length;
+  const dailyIncompleteCount = dailyFiltered.filter(
+    (s) => s.status === "Incomplete Session",
+  ).length;
 
   const openQrForPerson = (
     personId: string,
     personName: string,
     personType: AttendancePersonType,
-    subtitle?: string
+    subtitle?: string,
   ) => {
     setQrTarget({
       personId,
@@ -254,6 +293,18 @@ export function AttendanceRecordsPage() {
         description="Complete entry/exit session history, direct QR code access for quick exit scanning, and daily absent list."
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => query.refetch()}
+              disabled={query.isFetching}
+              title="Reload now — this page also auto-refreshes every 5 seconds"
+            >
+              <RefreshCw
+                className={`h-4 w-4 ${query.isFetching ? "animate-spin" : ""}`}
+              />
+              {query.isFetching ? "Reloading…" : "Reload"}
+            </Button>
             {isSuperAdmin && (
               <Button
                 size="sm"
@@ -277,9 +328,9 @@ export function AttendanceRecordsPage() {
                     PersonID: a.personId,
                     Name: a.fullName,
                     Role: a.personType,
-                    Details: a.subtitle || '',
-                    Status: 'Absent',
-                  }))
+                    Details: a.subtitle || "",
+                    Status: "Absent",
+                  })),
                 )
               }
             >
@@ -291,7 +342,7 @@ export function AttendanceRecordsPage() {
               size="sm"
               onClick={() =>
                 exportToCsv(
-                  'mentorium-attendance-records',
+                  "mentorium-attendance-records",
                   sessions.map((s) => ({
                     Date: s.date,
                     PersonID: s.personId,
@@ -299,9 +350,9 @@ export function AttendanceRecordsPage() {
                     Type: s.personType,
                     Entry: formatTimeDhaka(s.entryTimestamp),
                     Exit: formatTimeDhaka(s.exitTimestamp),
-                    DurationMin: s.durationMinutes ?? '',
+                    DurationMin: s.durationMinutes ?? "",
                     Status: s.status,
-                  }))
+                  })),
                 )
               }
             >
@@ -327,14 +378,16 @@ export function AttendanceRecordsPage() {
           </div>
         </Card>
         <Card className="p-4">
-          <div className="text-[12px] text-[#64748B]">In Building (Exit Pending)</div>
+          <div className="text-[12px] text-[#64748B]">
+            In Building (Exit Pending)
+          </div>
           <div className="text-[22px] font-bold text-[#D99020] tabular-nums mt-1">
             {dailyIncompleteCount}
           </div>
         </Card>
         <button
           type="button"
-          onClick={() => setSectionTab('absent')}
+          onClick={() => setSectionTab("absent")}
           className="text-left bg-white rounded-[12px] border border-[#F8C4C4] p-4 hover:bg-[#FFF8F8] transition-colors cursor-pointer"
         >
           <div className="text-[12px] text-[#9E2A2A] font-medium flex items-center justify-between">
@@ -350,13 +403,15 @@ export function AttendanceRecordsPage() {
       {/* Filters & Section Controls */}
       <Card className="p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          {(['ALL', 'STUDENT', 'TEACHER', 'STAFF'] as const).map((pt) => (
+          {(["ALL", "STUDENT", "TEACHER", "STAFF"] as const).map((pt) => (
             <button
               key={pt}
               type="button"
               onClick={() => setPersonFilter(pt)}
               className={`h-8 px-3 rounded-[8px] text-[12px] font-semibold cursor-pointer ${
-                personFilter === pt ? 'bg-[#EEF2FF] text-[#4263EB]' : 'text-[#64748B] hover:bg-[#F8FAFC]'
+                personFilter === pt
+                  ? "bg-[#EEF2FF] text-[#4263EB]"
+                  : "text-[#64748B] hover:bg-[#F8FAFC]"
               }`}
             >
               {pt}
@@ -368,27 +423,33 @@ export function AttendanceRecordsPage() {
           <div className="inline-flex rounded-[8px] border border-[#E7EBF2] bg-[#F8FAFC] p-0.5">
             <button
               type="button"
-              onClick={() => setSectionTab('both')}
+              onClick={() => setSectionTab("both")}
               className={`h-7 px-2.5 rounded-[6px] text-[12px] font-semibold cursor-pointer ${
-                sectionTab === 'both' ? 'bg-white text-[#243B64] shadow-xs' : 'text-[#64748B]'
+                sectionTab === "both"
+                  ? "bg-white text-[#243B64] shadow-xs"
+                  : "text-[#64748B]"
               }`}
             >
               All
             </button>
             <button
               type="button"
-              onClick={() => setSectionTab('sessions')}
+              onClick={() => setSectionTab("sessions")}
               className={`h-7 px-2.5 rounded-[6px] text-[12px] font-semibold cursor-pointer ${
-                sectionTab === 'sessions' ? 'bg-white text-[#243B64] shadow-xs' : 'text-[#64748B]'
+                sectionTab === "sessions"
+                  ? "bg-white text-[#243B64] shadow-xs"
+                  : "text-[#64748B]"
               }`}
             >
               Recorded ({sessions.length})
             </button>
             <button
               type="button"
-              onClick={() => setSectionTab('absent')}
+              onClick={() => setSectionTab("absent")}
               className={`h-7 px-2.5 rounded-[6px] text-[12px] font-semibold cursor-pointer ${
-                sectionTab === 'absent' ? 'bg-white text-[#D94848] shadow-xs' : 'text-[#64748B]'
+                sectionTab === "absent"
+                  ? "bg-white text-[#D94848] shadow-xs"
+                  : "text-[#64748B]"
               }`}
             >
               Absent ({absentList.length})
@@ -398,18 +459,22 @@ export function AttendanceRecordsPage() {
           <div className="inline-flex rounded-[8px] border border-[#E7EBF2] bg-[#F8FAFC] p-0.5">
             <button
               type="button"
-              onClick={() => setDateScope('all')}
+              onClick={() => setDateScope("all")}
               className={`h-7 px-2.5 rounded-[6px] text-[12px] font-medium cursor-pointer ${
-                dateScope === 'all' ? 'bg-white text-[#172033] shadow-xs' : 'text-[#64748B]'
+                dateScope === "all"
+                  ? "bg-white text-[#172033] shadow-xs"
+                  : "text-[#64748B]"
               }`}
             >
               All Dates
             </button>
             <button
               type="button"
-              onClick={() => setDateScope('selected')}
+              onClick={() => setDateScope("selected")}
               className={`h-7 px-2.5 rounded-[6px] text-[12px] font-medium cursor-pointer ${
-                dateScope === 'selected' ? 'bg-white text-[#172033] shadow-xs' : 'text-[#64748B]'
+                dateScope === "selected"
+                  ? "bg-white text-[#172033] shadow-xs"
+                  : "text-[#64748B]"
               }`}
             >
               Selected Date
@@ -427,16 +492,17 @@ export function AttendanceRecordsPage() {
       </Card>
 
       {/* Recorded Attendance Sessions Table */}
-      {(sectionTab === 'both' || sectionTab === 'sessions') && (
+      {(sectionTab === "both" || sectionTab === "sessions") && (
         <Card className="overflow-hidden">
           <div className="px-4 py-3 border-b border-[#E7EBF2] bg-[#F8FAFC] flex items-center justify-between">
             <div>
               <h2 className="text-[14px] font-semibold text-[#243B64]">
-                Recorded Attendance Sessions{' '}
-                {dateScope === 'selected' ? `(${date})` : '(Recent History)'}
+                Recorded Attendance Sessions{" "}
+                {dateScope === "selected" ? `(${date})` : "(Recent History)"}
               </h2>
               <p className="text-[12px] text-[#64748B]">
-                Open any student&apos;s QR code directly from their row to scan EXIT or ENTRY.
+                Open any student&apos;s QR code directly from their row to scan
+                EXIT or ENTRY.
               </p>
             </div>
             <span className="text-[12px] font-semibold text-[#4263EB] bg-[#EEF2FF] px-2.5 py-0.5 rounded-full">
@@ -466,20 +532,36 @@ export function AttendanceRecordsPage() {
                   {sessions.map((s) => {
                     const hasActiveQr = qrTokenByPersonId.has(s.personId);
                     const canCorrectThisRow =
-                      canCorrect && canRoleTakeAttendanceForPerson(user?.role, s.personType).allowed;
+                      canCorrect &&
+                      canRoleTakeAttendanceForPerson(user?.role, s.personType)
+                        .allowed;
 
                     return (
                       <tr key={s.attendanceId} className="hover:bg-[#F8FAFC]">
-                        <td className="px-4 py-3 font-medium whitespace-nowrap">{s.date}</td>
-                        <td className="px-4 py-3">
-                          <div className="font-semibold text-[#172033]">{s.personName}</div>
-                          <div className="font-mono text-[11px] text-[#4263EB]">{s.personId}</div>
+                        <td className="px-4 py-3 font-medium whitespace-nowrap">
+                          {s.date}
                         </td>
-                        <td className="px-4 py-3 text-[12px] text-[#64748B]">{s.personType}</td>
-                        <td className="px-4 py-3 tabular-nums">{formatTimeDhaka(s.entryTimestamp)}</td>
-                        <td className="px-4 py-3 tabular-nums">{formatTimeDhaka(s.exitTimestamp)}</td>
+                        <td className="px-4 py-3">
+                          <div className="font-semibold text-[#172033]">
+                            {s.personName}
+                          </div>
+                          <div className="font-mono text-[11px] text-[#4263EB]">
+                            {s.personId}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-[12px] text-[#64748B]">
+                          {s.personType}
+                        </td>
                         <td className="px-4 py-3 tabular-nums">
-                          {s.durationMinutes !== undefined ? `${s.durationMinutes} min` : '—'}
+                          {formatTimeDhaka(s.entryTimestamp)}
+                        </td>
+                        <td className="px-4 py-3 tabular-nums">
+                          {formatTimeDhaka(s.exitTimestamp)}
+                        </td>
+                        <td className="px-4 py-3 tabular-nums">
+                          {s.durationMinutes !== undefined
+                            ? `${s.durationMinutes} min`
+                            : "—"}
                         </td>
                         <td className="px-4 py-3">
                           <StatusBadge status={s.status} />
@@ -492,7 +574,11 @@ export function AttendanceRecordsPage() {
                                 size="sm"
                                 aria-label={`Open QR code for ${s.personName}`}
                                 onClick={() =>
-                                  openQrForPerson(s.personId, s.personName, s.personType)
+                                  openQrForPerson(
+                                    s.personId,
+                                    s.personName,
+                                    s.personType,
+                                  )
                                 }
                               >
                                 <QrCode className="h-3.5 w-3.5" />
@@ -511,16 +597,22 @@ export function AttendanceRecordsPage() {
                                 onClick={() => {
                                   setEditTarget(s);
                                   setNewStatus(s.status);
-                                  setEditEntryTime(extractDhakaTimeHHmm(s.entryTimestamp));
-                                  setEditExitTime(extractDhakaTimeHHmm(s.exitTimestamp));
-                                  setReason(s.correctionReason || '');
+                                  setEditEntryTime(
+                                    extractDhakaTimeHHmm(s.entryTimestamp),
+                                  );
+                                  setEditExitTime(
+                                    extractDhakaTimeHHmm(s.exitTimestamp),
+                                  );
+                                  setReason(s.correctionReason || "");
                                 }}
                               >
                                 <Edit3 className="h-3.5 w-3.5" />
-                                {isSuperAdmin ? 'Edit Time' : 'Correct'}
+                                {isSuperAdmin ? "Edit Time" : "Correct"}
                               </Button>
-                            ) : canCorrect && s.personType === 'TEACHER' ? (
-                              <span className="text-[11px] text-[#94A3B8] italic">Super Admin only</span>
+                            ) : canCorrect && s.personType === "TEACHER" ? (
+                              <span className="text-[11px] text-[#94A3B8] italic">
+                                Super Admin only
+                              </span>
                             ) : null}
                             {isSuperAdmin && (
                               <Button
@@ -547,8 +639,11 @@ export function AttendanceRecordsPage() {
       )}
 
       {/* Absent List Section */}
-      {(sectionTab === 'both' || sectionTab === 'absent') && (
-        <Card className="overflow-hidden" data-testid="attendance-absent-section">
+      {(sectionTab === "both" || sectionTab === "absent") && (
+        <Card
+          className="overflow-hidden"
+          data-testid="attendance-absent-section"
+        >
           <div className="px-4 py-3 border-b border-[#F8C4C4] bg-[#FFF8F8] flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <UserX className="h-4 w-4 text-[#D94848]" />
@@ -557,7 +652,8 @@ export function AttendanceRecordsPage() {
                   Absent List ({date})
                 </h2>
                 <p className="text-[12px] text-[#B94A48]">
-                  Active students, teachers, and eligible staff with no attendance logged (or marked Absent) on {date}.
+                  Active students, teachers, and eligible staff with no
+                  attendance logged (or marked Absent) on {date}.
                 </p>
               </div>
             </div>
@@ -587,18 +683,31 @@ export function AttendanceRecordsPage() {
                 </thead>
                 <tbody className="divide-y divide-[#E7EBF2]">
                   {absentList.map((person) => (
-                    <tr key={`${person.personType}-${person.personId}`} className="hover:bg-[#FFFDFD]">
+                    <tr
+                      key={`${person.personType}-${person.personId}`}
+                      className="hover:bg-[#FFFDFD]"
+                    >
                       <td className="px-4 py-3">
-                        <div className="font-semibold text-[#172033]">{person.fullName}</div>
-                        <div className="font-mono text-[11px] text-[#4263EB]">{person.personId}</div>
+                        <div className="font-semibold text-[#172033]">
+                          {person.fullName}
+                        </div>
+                        <div className="font-mono text-[11px] text-[#4263EB]">
+                          {person.personId}
+                        </div>
                       </td>
-                      <td className="px-4 py-3 text-[12px] text-[#64748B]">{person.personType}</td>
+                      <td className="px-4 py-3 text-[12px] text-[#64748B]">
+                        {person.personType}
+                      </td>
                       <td className="px-4 py-3 text-[12px] text-[#475569]">
-                        {person.subtitle || '—'}
+                        {person.subtitle || "—"}
                       </td>
                       <td className="px-4 py-3">
                         <StatusBadge
-                          status={person.markedAbsentExplicitly ? 'Absent (Marked)' : 'Absent'}
+                          status={
+                            person.markedAbsentExplicitly
+                              ? "Absent (Marked)"
+                              : "Absent"
+                          }
                           tone="danger"
                         />
                       </td>
@@ -614,7 +723,7 @@ export function AttendanceRecordsPage() {
                                   person.personId,
                                   person.fullName,
                                   person.personType,
-                                  person.subtitle
+                                  person.subtitle,
                                 )
                               }
                             >
@@ -622,7 +731,9 @@ export function AttendanceRecordsPage() {
                               QR
                             </Button>
                           ) : (
-                            <span className="text-[12px] text-[#94A3B8]">No token</span>
+                            <span className="text-[12px] text-[#94A3B8]">
+                              No token
+                            </span>
                           )}
                           {isSuperAdmin && (
                             <Button
@@ -656,7 +767,11 @@ export function AttendanceRecordsPage() {
       <Modal
         open={Boolean(editTarget)}
         onClose={() => setEditTarget(null)}
-        title={isSuperAdmin ? 'Edit Check-In / Check-Out & Status' : 'Correct Attendance Session'}
+        title={
+          isSuperAdmin
+            ? "Edit Check-In / Check-Out & Status"
+            : "Correct Attendance Session"
+        }
         description={
           editTarget
             ? `${editTarget.personName} (${editTarget.personId}) · ${editTarget.date}`
@@ -682,11 +797,11 @@ export function AttendanceRecordsPage() {
                 const next = e.target.value as AttendanceStatus;
                 setNewStatus(next);
                 if (isSuperAdmin) {
-                  if (next === 'Absent' || next === 'Excused') {
-                    setEditEntryTime('');
-                    setEditExitTime('');
-                  } else if (next === 'Incomplete Session') {
-                    setEditExitTime('');
+                  if (next === "Absent" || next === "Excused") {
+                    setEditEntryTime("");
+                    setEditExitTime("");
+                  } else if (next === "Incomplete Session") {
+                    setEditExitTime("");
                   }
                 }
               }}
@@ -708,10 +823,10 @@ export function AttendanceRecordsPage() {
                   label="Check-In Time"
                   htmlFor="edit-att-entry"
                   required={
-                    newStatus === 'Present' ||
-                    newStatus === 'Late' ||
-                    newStatus === 'Left Early' ||
-                    newStatus === 'Incomplete Session'
+                    newStatus === "Present" ||
+                    newStatus === "Late" ||
+                    newStatus === "Left Early" ||
+                    newStatus === "Incomplete Session"
                   }
                 >
                   <div className="flex items-center gap-1.5">
@@ -725,7 +840,7 @@ export function AttendanceRecordsPage() {
                     {editEntryTime && (
                       <button
                         type="button"
-                        onClick={() => setEditEntryTime('')}
+                        onClick={() => setEditEntryTime("")}
                         className="text-[11px] font-medium text-[#64748B] hover:text-[#D94848] px-1.5 cursor-pointer"
                       >
                         Clear
@@ -733,7 +848,11 @@ export function AttendanceRecordsPage() {
                     )}
                   </div>
                 </Field>
-                <Field label="Check-Out Time" htmlFor="edit-att-exit" helperText="Optional">
+                <Field
+                  label="Check-Out Time"
+                  htmlFor="edit-att-exit"
+                  helperText="Optional"
+                >
                   <div className="flex items-center gap-1.5">
                     <input
                       id="edit-att-exit"
@@ -745,7 +864,7 @@ export function AttendanceRecordsPage() {
                     {editExitTime && (
                       <button
                         type="button"
-                        onClick={() => setEditExitTime('')}
+                        onClick={() => setEditExitTime("")}
                         className="text-[11px] font-medium text-[#64748B] hover:text-[#D94848] px-1.5 cursor-pointer"
                       >
                         Clear
@@ -756,12 +875,13 @@ export function AttendanceRecordsPage() {
               </div>
 
               {editTimeValidation.valid &&
-                'durationMinutes' in editTimeValidation &&
+                "durationMinutes" in editTimeValidation &&
                 editTimeValidation.durationMinutes !== undefined && (
                   <div className="flex items-center gap-2 px-3 py-2 rounded-[8px] bg-[#EAF8F1] border border-[#B7EBD2] text-[12px] text-[#0E6245] font-medium">
                     <Clock className="h-3.5 w-3.5 shrink-0" />
                     <span>
-                      Updated Duration: <strong>{editTimeValidation.durationMinutes} min</strong>
+                      Updated Duration:{" "}
+                      <strong>{editTimeValidation.durationMinutes} min</strong>
                     </span>
                   </div>
                 )}
@@ -777,7 +897,11 @@ export function AttendanceRecordsPage() {
             </>
           )}
 
-          <Field label="Audit Correction Reason" htmlFor="edit-att-reason" required>
+          <Field
+            label="Audit Correction Reason"
+            htmlFor="edit-att-reason"
+            required
+          >
             <textarea
               id="edit-att-reason"
               rows={3}
@@ -788,7 +912,9 @@ export function AttendanceRecordsPage() {
             />
           </Field>
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setEditTarget(null)}>Cancel</Button>
+            <Button variant="outline" onClick={() => setEditTarget(null)}>
+              Cancel
+            </Button>
             <Button
               onClick={() => correctMutation.mutate()}
               loading={correctMutation.isPending}
@@ -818,7 +944,7 @@ export function AttendanceRecordsPage() {
       <Modal
         open={Boolean(deleteSessionTarget)}
         onClose={() => setDeleteSessionTarget(null)}
-        title={`Delete Attendance Session — ${deleteSessionTarget?.date || ''}`}
+        title={`Delete Attendance Session — ${deleteSessionTarget?.date || ""}`}
         description="Super Admin cleanup action: permanently removes this attendance session and its linked scan events."
         size="sm"
       >
@@ -826,21 +952,32 @@ export function AttendanceRecordsPage() {
           <div className="space-y-4">
             <div className="p-3.5 rounded-[10px] bg-[#FEF2F2] border border-[#FECACA] text-[12.5px] text-[#991B1B] space-y-1">
               <div className="font-semibold">
-                {deleteSessionTarget.personName} (<span className="font-mono">{deleteSessionTarget.personId}</span>)
+                {deleteSessionTarget.personName} (
+                <span className="font-mono">
+                  {deleteSessionTarget.personId}
+                </span>
+                )
               </div>
               <div>
-                Role: {deleteSessionTarget.personType} · Status: <strong>{deleteSessionTarget.status}</strong>
+                Role: {deleteSessionTarget.personType} · Status:{" "}
+                <strong>{deleteSessionTarget.status}</strong>
               </div>
             </div>
             <div className="flex justify-end gap-2">
-              <Button variant="outline" size="sm" onClick={() => setDeleteSessionTarget(null)}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setDeleteSessionTarget(null)}
+              >
                 Cancel
               </Button>
               <Button
                 variant="danger"
                 size="sm"
                 loading={deleteSessionMutation.isPending}
-                onClick={() => deleteSessionMutation.mutate(deleteSessionTarget.attendanceId)}
+                onClick={() =>
+                  deleteSessionMutation.mutate(deleteSessionTarget.attendanceId)
+                }
               >
                 <Trash2 className="h-4 w-4" />
                 Delete Session
@@ -853,9 +990,9 @@ export function AttendanceRecordsPage() {
       <QrIdCardModal
         open={Boolean(qrTarget)}
         onClose={() => setQrTarget(null)}
-        personId={qrTarget?.personId || ''}
-        personName={qrTarget?.personName || ''}
-        personType={qrTarget?.personType || 'STUDENT'}
+        personId={qrTarget?.personId || ""}
+        personName={qrTarget?.personName || ""}
+        personType={qrTarget?.personType || "STUDENT"}
         subtitle={qrTarget?.subtitle}
         tokenValue={qrTarget?.tokenValue}
       />
@@ -870,14 +1007,14 @@ export function DailyAttendancePage() {
   const [customModalOpen, setCustomModalOpen] = useState(false);
   const [customInitialPerson, setCustomInitialPerson] =
     useState<CustomAttendanceInitialPerson | null>(null);
-  const canRead = can('attendance.read');
+  const canRead = can("attendance.read");
   const isSuperAdmin = canRolePerformCustomAttendance(user?.role).allowed;
   const query = useAttendanceData(date, canRead);
 
   const qrTokenByPersonId = useMemo(() => {
     const map = new Map<string, string>();
     for (const tk of query.data?.qrTokens || []) {
-      if (tk.status === 'Active' && !map.has(tk.personId)) {
+      if (tk.status === "Active" && !map.has(tk.personId)) {
         map.set(tk.personId, tk.tokenValue);
       }
     }
@@ -893,7 +1030,7 @@ export function DailyAttendancePage() {
         teachers: query.data?.teachers || [],
         staff: query.data?.staff || [],
         qrTokens: query.data?.qrTokens || [],
-        personFilter: 'ALL',
+        personFilter: "ALL",
       }),
     [
       date,
@@ -902,15 +1039,17 @@ export function DailyAttendancePage() {
       query.data?.teachers,
       query.data?.staff,
       query.data?.qrTokens,
-    ]
+    ],
   );
 
   if (!canRead) return <AccessRestrictedPanel />;
 
   const sessions = query.data?.dailySessions || [];
-  const present = sessions.filter((s) => s.status === 'Present').length;
-  const incomplete = sessions.filter((s) => s.status === 'Incomplete Session').length;
-  const late = sessions.filter((s) => s.status === 'Late').length;
+  const present = sessions.filter((s) => s.status === "Present").length;
+  const incomplete = sessions.filter(
+    (s) => s.status === "Incomplete Session",
+  ).length;
+  const late = sessions.filter((s) => s.status === "Late").length;
 
   return (
     <div className="space-y-5">
@@ -944,23 +1083,35 @@ export function DailyAttendancePage() {
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
         <Card className="p-4">
           <div className="text-[12px] text-[#64748B]">Sessions Logged</div>
-          <div className="text-[22px] font-bold text-[#243B64] tabular-nums mt-1">{sessions.length}</div>
+          <div className="text-[22px] font-bold text-[#243B64] tabular-nums mt-1">
+            {sessions.length}
+          </div>
         </Card>
         <Card className="p-4">
           <div className="text-[12px] text-[#64748B]">Completed (Present)</div>
-          <div className="text-[22px] font-bold text-[#15966A] tabular-nums mt-1">{present}</div>
+          <div className="text-[22px] font-bold text-[#15966A] tabular-nums mt-1">
+            {present}
+          </div>
         </Card>
         <Card className="p-4">
-          <div className="text-[12px] text-[#64748B]">In Building (Incomplete)</div>
-          <div className="text-[22px] font-bold text-[#D99020] tabular-nums mt-1">{incomplete}</div>
+          <div className="text-[12px] text-[#64748B]">
+            In Building (Incomplete)
+          </div>
+          <div className="text-[22px] font-bold text-[#D99020] tabular-nums mt-1">
+            {incomplete}
+          </div>
         </Card>
         <Card className="p-4">
           <div className="text-[12px] text-[#64748B]">Late Arrivals</div>
-          <div className="text-[22px] font-bold text-[#3978D6] tabular-nums mt-1">{late}</div>
+          <div className="text-[22px] font-bold text-[#3978D6] tabular-nums mt-1">
+            {late}
+          </div>
         </Card>
         <Card className="p-4 border-[#F8C4C4]">
           <div className="text-[12px] text-[#9E2A2A]">Absent ({date})</div>
-          <div className="text-[22px] font-bold text-[#D94848] tabular-nums mt-1">{absentList.length}</div>
+          <div className="text-[22px] font-bold text-[#D94848] tabular-nums mt-1">
+            {absentList.length}
+          </div>
         </Card>
       </div>
 
@@ -986,13 +1137,23 @@ export function DailyAttendancePage() {
                 {sessions.map((s) => (
                   <tr key={s.attendanceId}>
                     <td className="px-4 py-3">
-                      <span className="font-mono text-[#4263EB] font-semibold mr-2">{s.personId}</span>
-                      <span className="font-medium text-[#172033]">{s.personName}</span>
+                      <span className="font-mono text-[#4263EB] font-semibold mr-2">
+                        {s.personId}
+                      </span>
+                      <span className="font-medium text-[#172033]">
+                        {s.personName}
+                      </span>
                     </td>
                     <td className="px-4 py-3">{s.personType}</td>
-                    <td className="px-4 py-3 tabular-nums">{formatTimeDhaka(s.entryTimestamp)}</td>
-                    <td className="px-4 py-3 tabular-nums">{formatTimeDhaka(s.exitTimestamp)}</td>
-                    <td className="px-4 py-3"><StatusBadge status={s.status} /></td>
+                    <td className="px-4 py-3 tabular-nums">
+                      {formatTimeDhaka(s.entryTimestamp)}
+                    </td>
+                    <td className="px-4 py-3 tabular-nums">
+                      {formatTimeDhaka(s.exitTimestamp)}
+                    </td>
+                    <td className="px-4 py-3">
+                      <StatusBadge status={s.status} />
+                    </td>
                     <td className="px-4 py-3">
                       {qrTokenByPersonId.has(s.personId) && (
                         <Button
@@ -1053,11 +1214,19 @@ export function DailyAttendancePage() {
                 {absentList.map((a) => (
                   <tr key={`${a.personType}-${a.personId}`}>
                     <td className="px-4 py-3">
-                      <span className="font-mono text-[#4263EB] font-semibold mr-2">{a.personId}</span>
-                      <span className="font-medium text-[#172033]">{a.fullName}</span>
+                      <span className="font-mono text-[#4263EB] font-semibold mr-2">
+                        {a.personId}
+                      </span>
+                      <span className="font-medium text-[#172033]">
+                        {a.fullName}
+                      </span>
                     </td>
-                    <td className="px-4 py-3 text-[12px] text-[#64748B]">{a.personType}</td>
-                    <td className="px-4 py-3 text-[12px] text-[#475569]">{a.subtitle || '—'}</td>
+                    <td className="px-4 py-3 text-[12px] text-[#64748B]">
+                      {a.personType}
+                    </td>
+                    <td className="px-4 py-3 text-[12px] text-[#475569]">
+                      {a.subtitle || "—"}
+                    </td>
                     <td className="px-4 py-3">
                       <StatusBadge status="Absent" tone="danger" />
                     </td>
@@ -1127,9 +1296,9 @@ export function DailyAttendancePage() {
       <QrIdCardModal
         open={Boolean(qrTarget)}
         onClose={() => setQrTarget(null)}
-        personId={qrTarget?.personId || ''}
-        personName={qrTarget?.personName || ''}
-        personType={qrTarget?.personType || 'STUDENT'}
+        personId={qrTarget?.personId || ""}
+        personName={qrTarget?.personName || ""}
+        personType={qrTarget?.personType || "STUDENT"}
         subtitle={qrTarget?.subtitle}
         tokenValue={qrTarget?.tokenValue}
       />
@@ -1140,7 +1309,7 @@ export function DailyAttendancePage() {
 export function AttendanceReportsPage() {
   const { can } = useAuth();
   const today = getDhakaDateString();
-  const canRead = can('reports.attendance') || can('attendance.read');
+  const canRead = can("reports.attendance") || can("attendance.read");
   const query = useAttendanceData(today, canRead);
 
   if (!canRead) return <AccessRestrictedPanel />;
@@ -1164,11 +1333,21 @@ export function AttendanceReportsPage() {
         description="Export institutional attendance logs in CSV, Excel (.xlsx), or printable PDF format."
         actions={
           <>
-            <Button variant="outline" size="sm" onClick={() => exportToCsv('attendance-report', rows)}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => exportToCsv("attendance-report", rows)}
+            >
               <Download className="h-4 w-4" />
               CSV
             </Button>
-            <Button variant="outline" size="sm" onClick={() => exportToXlsx('attendance-report', 'Attendance', rows)}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                exportToXlsx("attendance-report", "Attendance", rows)
+              }
+            >
               <Download className="h-4 w-4" />
               Excel
             </Button>
@@ -1201,12 +1380,20 @@ export function AttendanceReportsPage() {
                 {sessions.map((s) => (
                   <tr key={s.attendanceId}>
                     <td className="px-4 py-3">{s.date}</td>
-                    <td className="px-4 py-3 font-mono text-[#4263EB] font-semibold">{s.personId}</td>
+                    <td className="px-4 py-3 font-mono text-[#4263EB] font-semibold">
+                      {s.personId}
+                    </td>
                     <td className="px-4 py-3 font-medium">{s.personName}</td>
                     <td className="px-4 py-3">{s.personType}</td>
-                    <td className="px-4 py-3 tabular-nums">{formatTimeDhaka(s.entryTimestamp)}</td>
-                    <td className="px-4 py-3 tabular-nums">{formatTimeDhaka(s.exitTimestamp)}</td>
-                    <td className="px-4 py-3"><StatusBadge status={s.status} /></td>
+                    <td className="px-4 py-3 tabular-nums">
+                      {formatTimeDhaka(s.entryTimestamp)}
+                    </td>
+                    <td className="px-4 py-3 tabular-nums">
+                      {formatTimeDhaka(s.exitTimestamp)}
+                    </td>
+                    <td className="px-4 py-3">
+                      <StatusBadge status={s.status} />
+                    </td>
                   </tr>
                 ))}
               </tbody>
