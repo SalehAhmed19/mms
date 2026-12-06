@@ -2760,6 +2760,7 @@ export function createApiRouter() {
     req: AuthenticatedRequest,
     res: Response,
   ) => {
+    const areq = req;
     try {
       const normalized = normalizeMachineScanPayload(req.body);
       const parsed = z
