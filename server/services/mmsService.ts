@@ -4567,73 +4567,45 @@ export const mmsService = {
     },
     requestId: string,
   ) {
-    return mmsRepository.withWriteLock((db) => {
-      if (!Array.isArray(db.nfcCards)) db.nfcCards = [];
+    return mmsRepository.withWriteLock(
+      (db) => {
+        if (!Array.isArray(db.nfcCards)) db.nfcCards = [];
 
-      const rawToken = (input.tokenValue || "").trim();
-      const rawUid = (input.cardUid || "").trim();
-      if (!rawToken && !rawUid) {
-        throw appError(
-          "Please provide a valid QR token or NFC card tap.",
-          "VALIDATION_ERROR",
-          400,
-        );
-      }
-
-      let tokenRecord: QRToken | undefined;
-      let matchedNfcCard: NfcCardBinding | undefined;
-      let resolvedMethod: ScanMethod = input.scanMethod || "QR";
-
-      // 1. If a hardware NFC UID was explicitly passed (e.g., Samsung S24 Web NFC serialNumber)
-      if (rawUid) {
-        const normalizedUid = normalizeNfcUid(rawUid);
-        const activeCard = db.nfcCards.find(
-          (c) => c.cardUid === normalizedUid && c.status === "Active",
-        );
-        if (activeCard) {
-          matchedNfcCard = activeCard;
-          resolvedMethod = input.scanMethod || "NFC";
-          tokenRecord = db.qrTokens.find(
-            (q) => q.personId === activeCard.personId && q.status === "Active",
+        const rawToken = (input.tokenValue || "").trim();
+        const rawUid = (input.cardUid || "").trim();
+        if (!rawToken && !rawUid) {
+          throw appError(
+            "Please provide a valid QR token or NFC card tap.",
+            "VALIDATION_ERROR",
+            400,
           );
-        } else {
-          // Check if the UID belongs to a revoked card and no valid active token overrides it
-          const revokedCard = db.nfcCards.find(
-            (c) => c.cardUid === normalizedUid && c.status === "Revoked",
-          );
-          if (revokedCard && !rawToken) {
-            throw appError(
-              `This NFC card (${normalizedUid}) was revoked. Please tap an active card or re-link it.`,
-              "INVALID_TRANSITION",
-              409,
-            );
-          }
         }
-      }
 
-      // 2. Parse raw tokenValue (supports raw QR token, "MIE-NFC:<token>", or USB RFID UID pasted into input!)
-      if (!tokenRecord && rawToken) {
-        const parsed = parseAttendanceIdentifier(rawToken, input.scanMethod);
-        resolvedMethod = input.scanMethod || parsed.inferredMethod;
+        let tokenRecord: QRToken | undefined;
+        let matchedNfcCard: NfcCardBinding | undefined;
+        let resolvedMethod: ScanMethod = input.scanMethod || "QR";
 
-        if (parsed.kind === "NFC_UID") {
+        // 1. If a hardware NFC UID was explicitly passed (e.g., Samsung S24 Web NFC serialNumber)
+        if (rawUid) {
+          const normalizedUid = normalizeNfcUid(rawUid);
           const activeCard = db.nfcCards.find(
-            (c) => c.cardUid === parsed.value && c.status === "Active",
+            (c) => c.cardUid === normalizedUid && c.status === "Active",
           );
           if (activeCard) {
             matchedNfcCard = activeCard;
-            resolvedMethod = "NFC";
+            resolvedMethod = input.scanMethod || "NFC";
             tokenRecord = db.qrTokens.find(
               (q) =>
                 q.personId === activeCard.personId && q.status === "Active",
             );
           } else {
+            // Check if the UID belongs to a revoked card and no valid active token overrides it
             const revokedCard = db.nfcCards.find(
-              (c) => c.cardUid === parsed.value && c.status === "Revoked",
+              (c) => c.cardUid === normalizedUid && c.status === "Revoked",
             );
-            if (revokedCard) {
+            if (revokedCard && !rawToken) {
               throw appError(
-                `This NFC card (${parsed.value}) has been revoked. Please link a new card.`,
+                `This NFC card (${normalizedUid}) was revoked. Please tap an active card or re-link it.`,
                 "INVALID_TRANSITION",
                 409,
               );
@@ -4641,248 +4613,285 @@ export const mmsService = {
           }
         }
 
-        if (!tokenRecord) {
-          tokenRecord = db.qrTokens.find((q) => q.tokenValue === parsed.value);
-          // Fallback: user may have scanned a non-hex USB RFID card ID into the token input
-          if (!tokenRecord) {
-            const fallbackUid = normalizeNfcUid(rawToken);
-            const fallbackCard = db.nfcCards.find(
-              (c) => c.cardUid === fallbackUid && c.status === "Active",
+        // 2. Parse raw tokenValue (supports raw QR token, "MIE-NFC:<token>", or USB RFID UID pasted into input!)
+        if (!tokenRecord && rawToken) {
+          const parsed = parseAttendanceIdentifier(rawToken, input.scanMethod);
+          resolvedMethod = input.scanMethod || parsed.inferredMethod;
+
+          if (parsed.kind === "NFC_UID") {
+            const activeCard = db.nfcCards.find(
+              (c) => c.cardUid === parsed.value && c.status === "Active",
             );
-            if (fallbackCard) {
-              matchedNfcCard = fallbackCard;
+            if (activeCard) {
+              matchedNfcCard = activeCard;
               resolvedMethod = "NFC";
               tokenRecord = db.qrTokens.find(
                 (q) =>
-                  q.personId === fallbackCard.personId && q.status === "Active",
+                  q.personId === activeCard.personId && q.status === "Active",
               );
+            } else {
+              const revokedCard = db.nfcCards.find(
+                (c) => c.cardUid === parsed.value && c.status === "Revoked",
+              );
+              if (revokedCard) {
+                throw appError(
+                  `This NFC card (${parsed.value}) has been revoked. Please link a new card.`,
+                  "INVALID_TRANSITION",
+                  409,
+                );
+              }
+            }
+          }
+
+          if (!tokenRecord) {
+            tokenRecord = db.qrTokens.find(
+              (q) => q.tokenValue === parsed.value,
+            );
+            // Fallback: user may have scanned a non-hex USB RFID card ID into the token input
+            if (!tokenRecord) {
+              const fallbackUid = normalizeNfcUid(rawToken);
+              const fallbackCard = db.nfcCards.find(
+                (c) => c.cardUid === fallbackUid && c.status === "Active",
+              );
+              if (fallbackCard) {
+                matchedNfcCard = fallbackCard;
+                resolvedMethod = "NFC";
+                tokenRecord = db.qrTokens.find(
+                  (q) =>
+                    q.personId === fallbackCard.personId &&
+                    q.status === "Active",
+                );
+              }
             }
           }
         }
-      }
 
-      if (!tokenRecord) {
-        throw appError(
-          rawUid
-            ? `Unregistered NFC card (${normalizeNfcUid(rawUid)}). Link it to a student from their QR / NFC card modal first.`
-            : "Invalid QR token or unregistered NFC card: no matching institutional profile found.",
-          "RECORD_NOT_FOUND",
-          404,
+        if (!tokenRecord) {
+          throw appError(
+            rawUid
+              ? `Unregistered NFC card (${normalizeNfcUid(rawUid)}). Link it to a student from their QR / NFC card modal first.`
+              : "Invalid QR token or unregistered NFC card: no matching institutional profile found.",
+            "RECORD_NOT_FOUND",
+            404,
+          );
+        }
+
+        if (tokenRecord.status !== "Active") {
+          throw appError(
+            "This QR/NFC token has been revoked. Please use the newly issued QR code or re-link the NFC card.",
+            "INVALID_TRANSITION",
+            409,
+          );
+        }
+
+        const teacherAuth = canRoleTakeAttendanceForPerson(
+          actor.role,
+          tokenRecord.personType,
         );
-      }
+        if (!teacherAuth.allowed) {
+          throw appError(
+            teacherAuth.message ||
+              "Only Super Administrator can record teacher attendance.",
+            "FORBIDDEN",
+            403,
+          );
+        }
 
-      if (tokenRecord.status !== "Active") {
-        throw appError(
-          "This QR/NFC token has been revoked. Please use the newly issued QR code or re-link the NFC card.",
-          "INVALID_TRANSITION",
-          409,
+        const profile = resolvePersonProfile(
+          db,
+          tokenRecord.personId,
+          tokenRecord.personType,
         );
-      }
+        if (!profile.exists || !profile.personActive) {
+          throw appError(
+            `Attendance blocked: ${profile.personName || tokenRecord.personId} is not currently active/eligible for attendance.`,
+            "INVALID_TRANSITION",
+            409,
+          );
+        }
 
-      const teacherAuth = canRoleTakeAttendanceForPerson(
-        actor.role,
-        tokenRecord.personType,
-      );
-      if (!teacherAuth.allowed) {
-        throw appError(
-          teacherAuth.message ||
-            "Only Super Administrator can record teacher attendance.",
-          "FORBIDDEN",
-          403,
+        const todayDhaka = getDhakaDateString();
+        const existingSession = db.attendanceSessions.find(
+          (a) => a.personId === tokenRecord!.personId && a.date === todayDhaka,
         );
-      }
 
-      const profile = resolvePersonProfile(
-        db,
-        tokenRecord.personId,
-        tokenRecord.personType,
-      );
-      if (!profile.exists || !profile.personActive) {
-        throw appError(
-          `Attendance blocked: ${profile.personName || tokenRecord.personId} is not currently active/eligible for attendance.`,
-          "INVALID_TRANSITION",
-          409,
+        const todayEventsForPerson = db.attendanceEvents.filter(
+          (ev) =>
+            ev.personId === tokenRecord!.personId &&
+            ev.attendanceId === existingSession?.attendanceId,
         );
-      }
 
-      const todayDhaka = getDhakaDateString();
-      const existingSession = db.attendanceSessions.find(
-        (a) => a.personId === tokenRecord!.personId && a.date === todayDhaka,
-      );
-
-      const todayEventsForPerson = db.attendanceEvents.filter(
-        (ev) =>
-          ev.personId === tokenRecord!.personId &&
-          ev.attendanceId === existingSession?.attendanceId,
-      );
-
-      const decision = evaluateZeroConflictScan({
-        requestedMode: input.eventType,
-        existingSession,
-        recentPersonEvents: todayEventsForPerson,
-      });
-
-      // Safe rapid double-tap protection: return 200 without duplicating events or corrupting state
-      if (decision.outcome === "DUPLICATE_IGNORED" && existingSession) {
-        return {
-          session: existingSession,
-          event: todayEventsForPerson[0] || null,
-          syncJob: null,
-          duplicateIgnored: true,
-          resolvedEventType: decision.resolvedEventType || "ENTRY",
-          scanMethod: resolvedMethod,
-          notice: decision.message,
-        };
-      }
-
-      if (decision.outcome === "CONFLICT" || !decision.resolvedEventType) {
-        // Also keep exact SRS transition check message parity
-        const codeMap =
-          decision.code === "DUPLICATE_ENTRY"
-            ? "DUPLICATE_ENTRY"
-            : "INVALID_TRANSITION";
-        throw appError(decision.message, codeMap, 409);
-      }
-
-      const resolvedEventType = decision.resolvedEventType;
-
-      // Cross-check SRS transition rules for explicit ENTRY/EXIT when no Absent override is happening
-      if (
-        !(
-          resolvedEventType === "ENTRY" &&
-          existingSession &&
-          !existingSession.entryTimestamp &&
-          (existingSession.status === "Absent" ||
-            existingSession.status === "Excused")
-        )
-      ) {
-        const validation = validateAttendanceTransition({
-          eventType: resolvedEventType,
-          existingSessionForDate: existingSession,
-          tokenStatus: tokenRecord.status,
-          personActive: profile.personActive,
+        const decision = evaluateZeroConflictScan({
+          requestedMode: input.eventType,
+          existingSession,
+          recentPersonEvents: todayEventsForPerson,
         });
-        if (!validation.valid) {
-          throw appError(validation.message, validation.code, 409);
-        }
-      }
 
-      const nowIso = new Date().toISOString();
-      let session: AttendanceSession;
-
-      if (resolvedEventType === "ENTRY") {
-        if (existingSession && !existingSession.entryTimestamp) {
-          // Upgrade an Absent/Excused placeholder seamlessly without duplicate rows
-          session = existingSession;
-          session.entryTimestamp = nowIso;
-          session.entryMethod = resolvedMethod;
-          session.entryOperatorId = actor.userId;
-          session.status = "Incomplete Session";
-          session.qrTokenId = tokenRecord.qrTokenId;
-          session.updatedAt = nowIso;
-        } else {
-          session = {
-            attendanceId: `ATT-${todayDhaka.replace(/-/g, "")}-${tokenRecord.personId}`,
-            personId: tokenRecord.personId,
-            personName: profile.personName,
-            personType: tokenRecord.personType,
-            batchId: profile.batchId,
-            date: todayDhaka,
-            entryTimestamp: nowIso,
-            entryMethod: resolvedMethod,
-            status: "Incomplete Session",
-            entryOperatorId: actor.userId,
-            qrTokenId: tokenRecord.qrTokenId,
-            createdAt: nowIso,
-            updatedAt: nowIso,
+        // Safe rapid double-tap protection: return 200 without duplicating events or corrupting state
+        if (decision.outcome === "DUPLICATE_IGNORED" && existingSession) {
+          return {
+            session: existingSession,
+            event: todayEventsForPerson[0] || null,
+            syncJob: null,
+            duplicateIgnored: true,
+            resolvedEventType: decision.resolvedEventType || "ENTRY",
+            scanMethod: resolvedMethod,
+            notice: decision.message,
           };
-          db.attendanceSessions.unshift(session);
         }
-      } else {
-        session = existingSession!;
-        session.exitTimestamp = nowIso;
-        session.exitMethod = resolvedMethod;
-        session.exitOperatorId = actor.userId;
-        session.durationMinutes = session.entryTimestamp
-          ? computeDurationMinutes(session.entryTimestamp, nowIso)
-          : 0;
-        session.status = "Present";
-        session.updatedAt = nowIso;
-      }
 
-      const event: AttendanceEvent = {
-        attendanceEventId: `AEV-${Date.now()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`,
-        attendanceId: session.attendanceId,
-        personId: tokenRecord.personId,
-        personType: tokenRecord.personType,
-        qrTokenId: tokenRecord.qrTokenId,
-        eventType: resolvedEventType,
-        scanMethod: resolvedMethod,
-        nfcCardUid: matchedNfcCard?.cardUid,
-        eventTimestamp: nowIso,
-        operatorId: actor.userId,
-        deviceReference:
-          input.deviceReference ||
-          (resolvedMethod === "NFC" ? "Samsung S24 Web NFC" : "Web QR Scanner"),
-        status: "Recorded",
-        createdAt: nowIso,
-      };
-      db.attendanceEvents.unshift(event);
+        if (decision.outcome === "CONFLICT" || !decision.resolvedEventType) {
+          // Also keep exact SRS transition check message parity
+          const codeMap =
+            decision.code === "DUPLICATE_ENTRY"
+              ? "DUPLICATE_ENTRY"
+              : "INVALID_TRANSITION";
+          throw appError(decision.message, codeMap, 409);
+        }
 
-      // Enqueue Google Sheets sync job (attendance remains valid regardless of Sheets availability — SRS §13.5)
-      const dest: GoogleSyncLog["destination"] =
-        tokenRecord.personType === "STUDENT"
-          ? "StudentAttendance"
-          : tokenRecord.personType === "TEACHER"
-            ? "TeacherAttendance"
-            : "StaffAttendance";
+        const resolvedEventType = decision.resolvedEventType;
 
-      const syncJob: GoogleSyncLog = {
-        syncLogId: `SYN-${Date.now()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`,
-        sourceRecordId: session.attendanceId,
-        destination: dest,
-        operationType: resolvedEventType === "ENTRY" ? "CREATE" : "UPDATE",
-        status: db.systemSettings.googleSheetsConnected
-          ? "Pending"
-          : "Retry Scheduled",
-        attemptCount: 0,
-        payloadSummary: `${tokenRecord.personId} ${resolvedEventType} via ${resolvedMethod} (${todayDhaka})`,
-        errorCode: db.systemSettings.googleSheetsConnected
-          ? undefined
-          : "SHEETS_AWAITING_DEPLOYMENT",
-        errorMessage: db.systemSettings.googleSheetsConnected
-          ? undefined
-          : "Queued locally; deploy Apps Script workbook to complete live sync.",
-        createdAt: nowIso,
-      };
-      db.googleSyncLogs.unshift(syncJob);
+        // Cross-check SRS transition rules for explicit ENTRY/EXIT when no Absent override is happening
+        if (
+          !(
+            resolvedEventType === "ENTRY" &&
+            existingSession &&
+            !existingSession.entryTimestamp &&
+            (existingSession.status === "Absent" ||
+              existingSession.status === "Excused")
+          )
+        ) {
+          const validation = validateAttendanceTransition({
+            eventType: resolvedEventType,
+            existingSessionForDate: existingSession,
+            tokenStatus: tokenRecord.status,
+            personActive: profile.personActive,
+          });
+          if (!validation.valid) {
+            throw appError(validation.message, validation.code, 409);
+          }
+        }
 
-      addAudit(
-        db,
-        actor,
-        `ATTENDANCE_${resolvedEventType}`,
-        "AttendanceSession",
-        session.attendanceId,
-        requestId,
-        undefined,
-        {
+        const nowIso = new Date().toISOString();
+        let session: AttendanceSession;
+
+        if (resolvedEventType === "ENTRY") {
+          if (existingSession && !existingSession.entryTimestamp) {
+            // Upgrade an Absent/Excused placeholder seamlessly without duplicate rows
+            session = existingSession;
+            session.entryTimestamp = nowIso;
+            session.entryMethod = resolvedMethod;
+            session.entryOperatorId = actor.userId;
+            session.status = "Incomplete Session";
+            session.qrTokenId = tokenRecord.qrTokenId;
+            session.updatedAt = nowIso;
+          } else {
+            session = {
+              attendanceId: `ATT-${todayDhaka.replace(/-/g, "")}-${tokenRecord.personId}`,
+              personId: tokenRecord.personId,
+              personName: profile.personName,
+              personType: tokenRecord.personType,
+              batchId: profile.batchId,
+              date: todayDhaka,
+              entryTimestamp: nowIso,
+              entryMethod: resolvedMethod,
+              status: "Incomplete Session",
+              entryOperatorId: actor.userId,
+              qrTokenId: tokenRecord.qrTokenId,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            };
+            db.attendanceSessions.unshift(session);
+          }
+        } else {
+          session = existingSession!;
+          session.exitTimestamp = nowIso;
+          session.exitMethod = resolvedMethod;
+          session.exitOperatorId = actor.userId;
+          session.durationMinutes = session.entryTimestamp
+            ? computeDurationMinutes(session.entryTimestamp, nowIso)
+            : 0;
+          session.status = "Present";
+          session.updatedAt = nowIso;
+        }
+
+        const event: AttendanceEvent = {
+          attendanceEventId: `AEV-${Date.now()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`,
+          attendanceId: session.attendanceId,
           personId: tokenRecord.personId,
+          personType: tokenRecord.personType,
+          qrTokenId: tokenRecord.qrTokenId,
           eventType: resolvedEventType,
           scanMethod: resolvedMethod,
           nfcCardUid: matchedNfcCard?.cardUid,
-          status: session.status,
-        },
-      );
+          eventTimestamp: nowIso,
+          operatorId: actor.userId,
+          deviceReference:
+            input.deviceReference ||
+            (resolvedMethod === "NFC"
+              ? "Samsung S24 Web NFC"
+              : "Web QR Scanner"),
+          status: "Recorded",
+          createdAt: nowIso,
+        };
+        db.attendanceEvents.unshift(event);
 
-      return {
-        session,
-        event,
-        syncJob,
-        duplicateIgnored: false,
-        resolvedEventType,
-        scanMethod: resolvedMethod,
-      };
-    });
+        // Enqueue Google Sheets sync job (attendance remains valid regardless of Sheets availability — SRS §13.5)
+        const dest: GoogleSyncLog["destination"] =
+          tokenRecord.personType === "STUDENT"
+            ? "StudentAttendance"
+            : tokenRecord.personType === "TEACHER"
+              ? "TeacherAttendance"
+              : "StaffAttendance";
+
+        const syncJob: GoogleSyncLog = {
+          syncLogId: `SYN-${Date.now()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`,
+          sourceRecordId: session.attendanceId,
+          destination: dest,
+          operationType: resolvedEventType === "ENTRY" ? "CREATE" : "UPDATE",
+          status: db.systemSettings.googleSheetsConnected
+            ? "Pending"
+            : "Retry Scheduled",
+          attemptCount: 0,
+          payloadSummary: `${tokenRecord.personId} ${resolvedEventType} via ${resolvedMethod} (${todayDhaka})`,
+          errorCode: db.systemSettings.googleSheetsConnected
+            ? undefined
+            : "SHEETS_AWAITING_DEPLOYMENT",
+          errorMessage: db.systemSettings.googleSheetsConnected
+            ? undefined
+            : "Queued locally; deploy Apps Script workbook to complete live sync.",
+          createdAt: nowIso,
+        };
+        db.googleSyncLogs.unshift(syncJob);
+
+        addAudit(
+          db,
+          actor,
+          `ATTENDANCE_${resolvedEventType}`,
+          "AttendanceSession",
+          session.attendanceId,
+          requestId,
+          undefined,
+          {
+            personId: tokenRecord.personId,
+            eventType: resolvedEventType,
+            scanMethod: resolvedMethod,
+            nfcCardUid: matchedNfcCard?.cardUid,
+            status: session.status,
+          },
+        );
+
+        return {
+          session,
+          event,
+          syncJob,
+          duplicateIgnored: false,
+          resolvedEventType,
+          scanMethod: resolvedMethod,
+        };
+      },
+      { skipSheetTables: true },
+    );
   },
   // mmsService অবজেক্টের ভেতরে যুক্ত করার জন্য:
   async scanHardwareTerminalAttendance(
