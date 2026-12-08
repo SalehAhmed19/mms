@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import React, { useEffect, useState } from "react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   QrCode,
@@ -17,9 +17,9 @@ import {
   Pencil,
   KeyRound,
   Copy,
-} from 'lucide-react';
-import { apiRequest } from '../../services/api/apiClient';
-import { useAuth } from '../../contexts/AuthContext';
+} from "lucide-react";
+import { apiRequest } from "../../services/api/apiClient";
+import { useAuth } from "../../contexts/AuthContext";
 import type {
   AttendanceSession,
   AuditLog,
@@ -34,7 +34,7 @@ import type {
   StudentPortalAccountSummary,
   StudentStatus,
   Subject,
-} from '../../types/mms';
+} from "../../types/mms";
 import {
   AccessRestrictedPanel,
   Button,
@@ -46,29 +46,29 @@ import {
   StatusBadge,
   inputClass,
   selectClass,
-} from '../../components/ui/primitives';
-import { QrIdCardModal } from '../../components/ui/QrIdCardModal';
-import { ReceiptPreviewModal } from '../../components/ui/ReceiptPreviewModal';
-import { HelpTooltip } from '../../components/ui/HelpTooltip';
-import { SensitiveAmount } from '../../components/ui/SensitiveAmount';
-import { FEATURE_GUIDES } from '../../lib/featureGuides';
+} from "../../components/ui/primitives";
+import { QrIdCardModal } from "../../components/ui/QrIdCardModal";
+import { ReceiptPreviewModal } from "../../components/ui/ReceiptPreviewModal";
+import { HelpTooltip } from "../../components/ui/HelpTooltip";
+import { SensitiveAmount } from "../../components/ui/SensitiveAmount";
+import { FEATURE_GUIDES } from "../../lib/featureGuides";
 import {
   buildStudentPaymentReceipt,
   type InstitutionalReceiptData,
-} from '../../lib/receiptBuilder';
-import { downloadReceiptPdf } from '../../lib/receiptPdf';
+} from "../../lib/receiptBuilder";
+import { downloadReceiptPdf } from "../../lib/receiptPdf";
 import {
   buildWhatsAppLink,
   formatBdt,
   formatDateTimeDhaka,
   formatMonthYear,
   formatTimeDhaka,
-} from '../../lib/utils';
+} from "../../lib/utils";
 import {
   calculateSubjectFeeBreakdown,
   resolveBatchSubjects,
   resolveStudentMonthlyGrossFee,
-} from '../../lib/subjectRevenue';
+} from "../../lib/subjectRevenue";
 
 interface StudentDetailResponse {
   student: Student;
@@ -86,39 +86,49 @@ interface StudentDetailResponse {
 }
 
 type DetailTab =
-  | 'overview'
-  | 'academic'
-  | 'batches'
-  | 'fees'
-  | 'attendance'
-  | 'guardian'
-  | 'documents'
-  | 'activity';
+  | "overview"
+  | "academic"
+  | "batches"
+  | "fees"
+  | "attendance"
+  | "guardian"
+  | "documents"
+  | "activity";
 
-const TABS: Array<{ id: DetailTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-  { id: 'overview', label: 'Overview', icon: User },
-  { id: 'academic', label: 'Academic Info', icon: BookOpen },
-  { id: 'batches', label: 'Batch & Subjects', icon: Calendar },
-  { id: 'fees', label: 'Fee History', icon: CreditCard },
-  { id: 'attendance', label: 'Attendance', icon: Clock },
-  { id: 'guardian', label: 'Guardian Info', icon: MessageCircle },
-  { id: 'documents', label: 'Documents', icon: FileText },
-  { id: 'activity', label: 'Activity Log', icon: Shield },
+const TABS: Array<{
+  id: DetailTab;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: "overview", label: "Overview", icon: User },
+  { id: "academic", label: "Academic Info", icon: BookOpen },
+  { id: "batches", label: "Batch & Subjects", icon: Calendar },
+  { id: "fees", label: "Fee History", icon: CreditCard },
+  { id: "attendance", label: "Attendance", icon: Clock },
+  { id: "guardian", label: "Guardian Info", icon: MessageCircle },
+  { id: "documents", label: "Documents", icon: FileText },
+  { id: "activity", label: "Activity Log", icon: Shield },
 ];
 
-const STUDENT_STATUSES: StudentStatus[] = ['Active', 'Inactive', 'Suspended', 'Completed', 'Withdrawn'];
+const STUDENT_STATUSES: StudentStatus[] = [
+  "Active",
+  "Inactive",
+  "Suspended",
+  "Completed",
+  "Withdrawn",
+];
 
 const CLASS_SUGGESTIONS = [
-  'Class 6',
-  'Class 7',
-  'Class 8',
-  'Class 9',
-  'Class 10 (SSC)',
-  'Class 11 (HSC 1st Year)',
-  'Class 12 (HSC 2nd Year)',
-  'O Level',
-  'A Level',
-  'Admission Candidate',
+  "Class 6",
+  "Class 7",
+  "Class 8",
+  "Class 9",
+  "Class 10 (SSC)",
+  "Class 11 (HSC 1st Year)",
+  "Class 12 (HSC 2nd Year)",
+  "O Level",
+  "A Level",
+  "Admission Candidate",
 ];
 
 export function StudentDetailsPage() {
@@ -126,48 +136,53 @@ export function StudentDetailsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { can, notify } = useAuth();
   const queryClient = useQueryClient();
-  const [activeTab, setActiveTab] = useState<DetailTab>('overview');
+  const [activeTab, setActiveTab] = useState<DetailTab>("overview");
   const [qrOpen, setQrOpen] = useState(false);
-  const [selectedReceipt, setSelectedReceipt] = useState<InstitutionalReceiptData | null>(null);
+  const [selectedReceipt, setSelectedReceipt] =
+    useState<InstitutionalReceiptData | null>(null);
   const [editProfileOpen, setEditProfileOpen] = useState(false);
   const [portalModalOpen, setPortalModalOpen] = useState(false);
-  const [customPortalPassword, setCustomPortalPassword] = useState('');
-  const [issuedPortalPassword, setIssuedPortalPassword] = useState<string | null>(null);
+  const [customPortalPassword, setCustomPortalPassword] = useState("");
+  const [issuedPortalPassword, setIssuedPortalPassword] = useState<
+    string | null
+  >(null);
   const [profileForm, setProfileForm] = useState({
-    fullName: '',
-    status: 'Active' as StudentStatus,
-    dateOfBirth: '',
-    gender: '' as '' | 'Male' | 'Female' | 'Other',
-    bloodGroup: '',
-    presentAddress: '',
-    permanentAddress: '',
-    institution: '',
-    academicLevel: '',
-    currentClass: '',
-    academicGroup: 'Science' as Student['academicGroup'],
-    sessionId: '',
-    admissionDate: '',
-    guardianName: '',
-    guardianRelationship: '',
-    guardianPhone: '',
-    guardianWhatsapp: '',
-    guardianSecondaryPhone: '',
-    emergencyContact: '',
-    scholarshipInfo: '',
-    remarks: '',
+    fullName: "",
+    nickname: "",
+    status: "Active" as StudentStatus,
+    dateOfBirth: "",
+    gender: "" as "" | "Male" | "Female" | "Other",
+    bloodGroup: "",
+    presentAddress: "",
+    permanentAddress: "",
+    institution: "",
+    academicLevel: "",
+    currentClass: "",
+    academicGroup: "Science" as Student["academicGroup"],
+    sessionId: "",
+    admissionDate: "",
+    guardianName: "",
+    guardianRelationship: "",
+    guardianPhone: "",
+    guardianWhatsapp: "",
+    guardianSecondaryPhone: "",
+    emergencyContact: "",
+    scholarshipInfo: "",
+    remarks: "",
   });
   const [editSubjectsOpen, setEditSubjectsOpen] = useState(false);
   const [editSubjectIds, setEditSubjectIds] = useState<string[]>([]);
-  const [editOverride, setEditOverride] = useState('');
-  const [editDiscountType, setEditDiscountType] = useState<Student['discountType']>('NONE');
-  const [editDiscountValue, setEditDiscountValue] = useState('0');
-  const [editWaiverAmount, setEditWaiverAmount] = useState('0');
+  const [editOverride, setEditOverride] = useState("");
+  const [editDiscountType, setEditDiscountType] =
+    useState<Student["discountType"]>("NONE");
+  const [editDiscountValue, setEditDiscountValue] = useState("0");
+  const [editWaiverAmount, setEditWaiverAmount] = useState("0");
 
-  const canRead = can('students.read');
-  const canWrite = can('students.write');
+  const canRead = can("students.read");
+  const canWrite = can("students.write");
 
   const detailQuery = useQuery({
-    queryKey: ['student-detail', id],
+    queryKey: ["student-detail", id],
     queryFn: async () => {
       const res = await apiRequest<StudentDetailResponse>(`/students/${id}`);
       return res.data!;
@@ -176,9 +191,11 @@ export function StudentDetailsPage() {
   });
 
   const academicsQuery = useQuery({
-    queryKey: ['academics'],
+    queryKey: ["academics"],
     queryFn: async () => {
-      const res = await apiRequest<{ subjects: Subject[]; batches: Batch[] }>('/academics');
+      const res = await apiRequest<{ subjects: Subject[]; batches: Batch[] }>(
+        "/academics",
+      );
       return res.data!;
     },
     enabled: canRead,
@@ -187,18 +204,22 @@ export function StudentDetailsPage() {
   const updateProfileMutation = useMutation({
     mutationFn: async () => {
       const fullName = profileForm.fullName.trim();
+      const nickname = profileForm.nickname.trim();
       const currentClass = profileForm.currentClass.trim();
       const institution = profileForm.institution.trim();
       const presentAddress = profileForm.presentAddress.trim();
       const guardianName = profileForm.guardianName.trim();
       const guardianRelationship = profileForm.guardianRelationship.trim();
       const guardianPhone = profileForm.guardianPhone.trim();
-      const guardianWhatsapp = profileForm.guardianWhatsapp.trim() || guardianPhone;
+      const guardianWhatsapp =
+        profileForm.guardianWhatsapp.trim() || guardianPhone;
 
-      if (fullName.length < 2) throw new Error('Full name must be at least 2 characters.');
+      if (fullName.length < 2)
+        throw new Error("Full name must be at least 2 characters.");
 
       const payload: Record<string, unknown> = {
         fullName,
+        nickname,
         status: profileForm.status,
         dateOfBirth: profileForm.dateOfBirth.trim(),
         bloodGroup: profileForm.bloodGroup.trim(),
@@ -218,35 +239,43 @@ export function StudentDetailsPage() {
         emergencyContact: profileForm.emergencyContact.trim(),
         scholarshipInfo: profileForm.scholarshipInfo.trim(),
         remarks: profileForm.remarks.trim(),
-        gender: profileForm.gender || '',
+        gender: profileForm.gender || "",
       };
 
       return apiRequest(`/students/${id}`, {
-        method: 'PATCH',
+        method: "PATCH",
         body: payload,
       });
     },
     onSuccess: (res) => {
-      notify({ variant: 'success', title: res.message || 'Student profile updated' });
-      queryClient.invalidateQueries({ queryKey: ['student-detail', id] });
-      queryClient.invalidateQueries({ queryKey: ['students'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard-summary-shell'] });
+      notify({
+        variant: "success",
+        title: res.message || "Student profile updated",
+      });
+      queryClient.invalidateQueries({ queryKey: ["student-detail", id] });
+      queryClient.invalidateQueries({ queryKey: ["students"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard-summary"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard-summary-shell"] });
       setEditProfileOpen(false);
     },
     onError: (err: Error) => {
-      notify({ variant: 'error', title: 'Profile update failed', description: err.message });
+      notify({
+        variant: "error",
+        title: "Profile update failed",
+        description: err.message,
+      });
     },
   });
 
   const updateSubjectsMutation = useMutation({
     mutationFn: async () => {
       return apiRequest(`/students/${id}`, {
-        method: 'PATCH',
+        method: "PATCH",
         body: {
           subjectIds: editSubjectIds,
-          monthlyFeeOverride: editOverride.trim() === '' ? null : Number(editOverride),
+          monthlyFeeOverride:
+            editOverride.trim() === "" ? null : Number(editOverride),
           discountType: editDiscountType,
           discountValue: Number(editDiscountValue) || 0,
           waiverAmount: Number(editWaiverAmount) || 0,
@@ -254,30 +283,38 @@ export function StudentDetailsPage() {
       });
     },
     onSuccess: (res) => {
-      notify({ variant: 'success', title: res.message });
-      queryClient.invalidateQueries({ queryKey: ['student-detail', id] });
-      queryClient.invalidateQueries({ queryKey: ['students'] });
-      queryClient.invalidateQueries({ queryKey: ['finance-overview'] });
+      notify({ variant: "success", title: res.message });
+      queryClient.invalidateQueries({ queryKey: ["student-detail", id] });
+      queryClient.invalidateQueries({ queryKey: ["students"] });
+      queryClient.invalidateQueries({ queryKey: ["finance-overview"] });
       setEditSubjectsOpen(false);
     },
     onError: (err: Error) => {
-      notify({ variant: 'error', title: 'Update failed', description: err.message });
+      notify({
+        variant: "error",
+        title: "Update failed",
+        description: err.message,
+      });
     },
   });
 
   const regenQrMutation = useMutation({
     mutationFn: async () => {
       return apiRequest<{ qrToken: QRToken }>(`/qr/${id}/regenerate`, {
-        method: 'POST',
-        body: { personType: 'STUDENT' },
+        method: "POST",
+        body: { personType: "STUDENT" },
       });
     },
     onSuccess: (res) => {
-      notify({ variant: 'success', title: res.message });
-      queryClient.invalidateQueries({ queryKey: ['student-detail', id] });
+      notify({ variant: "success", title: res.message });
+      queryClient.invalidateQueries({ queryKey: ["student-detail", id] });
     },
     onError: (err: Error) => {
-      notify({ variant: 'error', title: 'QR regeneration failed', description: err.message });
+      notify({
+        variant: "error",
+        title: "QR regeneration failed",
+        description: err.message,
+      });
     },
   });
 
@@ -285,61 +322,73 @@ export function StudentDetailsPage() {
     mutationFn: async (opts: {
       password?: string;
       autoGenerate?: boolean;
-      status?: 'Active' | 'Disabled';
+      status?: "Active" | "Disabled";
     }) => {
-      return apiRequest<{ account: StudentPortalAccountSummary; issuedPassword?: string }>(
-        `/students/${id}/portal-password`,
-        {
-          method: 'POST',
-          body: opts,
-        }
-      );
+      return apiRequest<{
+        account: StudentPortalAccountSummary;
+        issuedPassword?: string;
+      }>(`/students/${id}/portal-password`, {
+        method: "POST",
+        body: opts,
+      });
     },
     onSuccess: (res) => {
-      notify({ variant: 'success', title: res.message || 'Student portal credentials updated' });
+      notify({
+        variant: "success",
+        title: res.message || "Student portal credentials updated",
+      });
       if (res.data?.issuedPassword) {
         setIssuedPortalPassword(res.data.issuedPassword);
-        setCustomPortalPassword('');
+        setCustomPortalPassword("");
       }
-      queryClient.invalidateQueries({ queryKey: ['student-detail', id] });
+      queryClient.invalidateQueries({ queryKey: ["student-detail", id] });
     },
     onError: (err: Error) => {
-      notify({ variant: 'error', title: 'Portal update failed', description: err.message });
+      notify({
+        variant: "error",
+        title: "Portal update failed",
+        description: err.message,
+      });
     },
   });
 
   const populateProfileForm = (st: Student) => {
     setProfileForm({
-      fullName: st.fullName || '',
+      fullName: st.fullName || "",
+      nickname: st.nickname || "",
       status: st.status,
-      dateOfBirth: st.dateOfBirth || '',
-      gender: st.gender || '',
-      bloodGroup: st.bloodGroup || '',
-      presentAddress: st.presentAddress || '',
-      permanentAddress: st.permanentAddress || '',
-      institution: st.institution || '',
-      academicLevel: st.academicLevel || '',
-      currentClass: st.currentClass || '',
-      academicGroup: st.academicGroup || 'General',
-      sessionId: st.sessionId || '',
-      admissionDate: st.admissionDate || '',
-      guardianName: st.guardianName || '',
-      guardianRelationship: st.guardianRelationship || '',
-      guardianPhone: st.guardianPhone || '',
-      guardianWhatsapp: st.guardianWhatsapp || st.guardianPhone || '',
-      guardianSecondaryPhone: st.guardianSecondaryPhone || '',
-      emergencyContact: st.emergencyContact || '',
-      scholarshipInfo: st.scholarshipInfo || '',
-      remarks: st.remarks || '',
+      dateOfBirth: st.dateOfBirth || "",
+      gender: st.gender || "",
+      bloodGroup: st.bloodGroup || "",
+      presentAddress: st.presentAddress || "",
+      permanentAddress: st.permanentAddress || "",
+      institution: st.institution || "",
+      academicLevel: st.academicLevel || "",
+      currentClass: st.currentClass || "",
+      academicGroup: st.academicGroup || "General",
+      sessionId: st.sessionId || "",
+      admissionDate: st.admissionDate || "",
+      guardianName: st.guardianName || "",
+      guardianRelationship: st.guardianRelationship || "",
+      guardianPhone: st.guardianPhone || "",
+      guardianWhatsapp: st.guardianWhatsapp || st.guardianPhone || "",
+      guardianSecondaryPhone: st.guardianSecondaryPhone || "",
+      emergencyContact: st.emergencyContact || "",
+      scholarshipInfo: st.scholarshipInfo || "",
+      remarks: st.remarks || "",
     });
   };
 
   useEffect(() => {
-    if (searchParams.get('edit') === '1' && canWrite && detailQuery.data?.student) {
+    if (
+      searchParams.get("edit") === "1" &&
+      canWrite &&
+      detailQuery.data?.student
+    ) {
       populateProfileForm(detailQuery.data.student);
       setEditProfileOpen(true);
       const next = new URLSearchParams(searchParams);
-      next.delete('edit');
+      next.delete("edit");
       setSearchParams(next, { replace: true });
     }
   }, [searchParams, canWrite, detailQuery.data?.student, setSearchParams]);
@@ -355,7 +404,10 @@ export function StudentDetailsPage() {
           title="Student record not found"
           description="The requested institutional student ID could not be located."
           action={
-            <Link to="/mms-administration/students" className="text-[14px] font-semibold text-[#4263EB] hover:underline">
+            <Link
+              to="/mms-administration/students"
+              className="text-[14px] font-semibold text-[#4263EB] hover:underline"
+            >
               Back to Students
             </Link>
           }
@@ -364,17 +416,39 @@ export function StudentDetailsPage() {
     );
   }
 
-  const { student, batches, subjects, obligations, payments, fines, applications, attendance, qrToken, auditLogs } =
-    data;
-  const totalOutstanding = obligations.reduce((s, o) => s + o.totalOutstanding, 0);
-  const totalOutstandingPrincipal = obligations.reduce((s, o) => s + o.outstandingPrincipal, 0);
+  const {
+    student,
+    batches,
+    subjects,
+    obligations,
+    payments,
+    fines,
+    applications,
+    attendance,
+    qrToken,
+    auditLogs,
+  } = data;
+  const totalOutstanding = obligations.reduce(
+    (s, o) => s + o.totalOutstanding,
+    0,
+  );
+  const totalOutstandingPrincipal = obligations.reduce(
+    (s, o) => s + o.outstandingPrincipal,
+    0,
+  );
   const totalOutstandingFine = obligations.reduce(
     (s, o) => s + Math.max(0, o.finalFine - o.paidFine),
-    0
+    0,
   );
-  const unpaidBillCount = obligations.filter((o) => o.totalOutstanding > 0).length;
-  const totalPaid = payments.filter((p) => p.status === 'Completed').reduce((s, p) => s + p.totalAmount, 0);
-  const presentDays = attendance.filter((a) => a.status === 'Present' || a.status === 'Late').length;
+  const unpaidBillCount = obligations.filter(
+    (o) => o.totalOutstanding > 0,
+  ).length;
+  const totalPaid = payments
+    .filter((p) => p.status === "Completed")
+    .reduce((s, p) => s + p.totalAmount, 0);
+  const presentDays = attendance.filter(
+    (a) => a.status === "Present" || a.status === "Late",
+  ).length;
 
   return (
     <div className="space-y-5">
@@ -391,7 +465,7 @@ export function StudentDetailsPage() {
             <a
               href={buildWhatsAppLink(
                 student.guardianWhatsapp || student.guardianPhone,
-                `Assalamu Alaikum${student.guardianName ? ` ${student.guardianName}` : ''}, Mentorium: Institute of Excellence update regarding ${student.fullName} (${student.studentId}).`
+                `Assalamu Alaikum${student.guardianName ? ` ${student.guardianName}` : ""}, Mentorium: Institute of Excellence update regarding ${student.fullName} (${student.studentId}).`,
               )}
               target="_blank"
               rel="noopener noreferrer"
@@ -402,7 +476,10 @@ export function StudentDetailsPage() {
             </a>
           )}
           {canWrite && (
-            <HelpTooltip guide={FEATURE_GUIDES['action-edit-student']} placement="bottom">
+            <HelpTooltip
+              guide={FEATURE_GUIDES["action-edit-student"]}
+              placement="bottom"
+            >
               <Button
                 variant="outline"
                 size="sm"
@@ -422,7 +499,7 @@ export function StudentDetailsPage() {
               size="sm"
               onClick={() => {
                 setIssuedPortalPassword(null);
-                setCustomPortalPassword('');
+                setCustomPortalPassword("");
                 setPortalModalOpen(true);
               }}
             >
@@ -446,25 +523,35 @@ export function StudentDetailsPage() {
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2.5">
-                <h1 className="text-[22px] font-bold text-[#243B64]">{student.fullName}</h1>
+                <h1 className="text-[22px] font-bold text-[#243B64]">
+                  {student.fullName}
+                </h1>
                 <StatusBadge status={student.status} />
               </div>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-[#64748B] mt-1">
-                <span className="font-mono font-semibold text-[#4263EB]">{student.studentId}</span>
+                <span className="font-mono font-semibold text-[#4263EB]">
+                  {student.studentId}
+                </span>
                 {(student.currentClass || student.academicGroup) && (
                   <span>
-                    {[student.currentClass, student.academicGroup].filter(Boolean).join(' · ')}
+                    {[student.currentClass, student.academicGroup]
+                      .filter(Boolean)
+                      .join(" · ")}
                   </span>
                 )}
                 {student.institution && <span>{student.institution}</span>}
-                {student.admissionDate && <span>Admitted {student.admissionDate}</span>}
+                {student.admissionDate && (
+                  <span>Admitted {student.admissionDate}</span>
+                )}
               </div>
             </div>
           </div>
 
           <div className="grid grid-cols-3 gap-4 sm:gap-6 pt-3 md:pt-0 border-t md:border-t-0 border-[#E7EBF2]">
             <div>
-              <div className="text-[11px] font-medium uppercase tracking-wider text-[#94A3B8]">Total Paid</div>
+              <div className="text-[11px] font-medium uppercase tracking-wider text-[#94A3B8]">
+                Total Paid
+              </div>
               <div className="mt-0.5">
                 <SensitiveAmount
                   amount={totalPaid}
@@ -475,7 +562,9 @@ export function StudentDetailsPage() {
               </div>
             </div>
             <div>
-              <div className="text-[11px] font-medium uppercase tracking-wider text-[#94A3B8]">Outstanding</div>
+              <div className="text-[11px] font-medium uppercase tracking-wider text-[#94A3B8]">
+                Outstanding
+              </div>
               <div className="mt-0.5">
                 <SensitiveAmount
                   amount={totalOutstanding}
@@ -488,11 +577,11 @@ export function StudentDetailsPage() {
                 <div
                   role="button"
                   tabIndex={0}
-                  onClick={() => setActiveTab('fees')}
+                  onClick={() => setActiveTab("fees")}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
+                    if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
-                      setActiveTab('fees');
+                      setActiveTab("fees");
                     }
                   }}
                   className="mt-1 text-left text-[11px] text-[#64748B] hover:text-[#4263EB] transition-colors cursor-pointer flex flex-wrap items-center gap-1"
@@ -521,15 +610,21 @@ export function StudentDetailsPage() {
                     </>
                   ) : (
                     <span>
-                      {unpaidBillCount} unpaid {unpaidBillCount === 1 ? 'bill' : 'bills'} · View Fee History
+                      {unpaidBillCount} unpaid{" "}
+                      {unpaidBillCount === 1 ? "bill" : "bills"} · View Fee
+                      History
                     </span>
                   )}
                 </div>
               )}
             </div>
             <div>
-              <div className="text-[11px] font-medium uppercase tracking-wider text-[#94A3B8]">Sessions</div>
-              <div className="text-[18px] font-bold text-[#172033] tabular-nums">{presentDays} / {attendance.length}</div>
+              <div className="text-[11px] font-medium uppercase tracking-wider text-[#94A3B8]">
+                Sessions
+              </div>
+              <div className="text-[18px] font-bold text-[#172033] tabular-nums">
+                {presentDays} / {attendance.length}
+              </div>
             </div>
           </div>
         </div>
@@ -546,8 +641,8 @@ export function StudentDetailsPage() {
                 onClick={() => setActiveTab(tab.id)}
                 className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-[8px] text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
                   active
-                    ? 'bg-[#EEF2FF] text-[#4263EB] font-semibold'
-                    : 'text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#172033]'
+                    ? "bg-[#EEF2FF] text-[#4263EB] font-semibold"
+                    : "text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#172033]"
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -559,11 +654,13 @@ export function StudentDetailsPage() {
       </Card>
 
       {/* Tab Content */}
-      {activeTab === 'overview' && (
+      {activeTab === "overview" && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <Card className="p-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-[15px] font-semibold text-[#243B64]">Personal Profile</h2>
+              <h2 className="text-[15px] font-semibold text-[#243B64]">
+                Personal Profile
+              </h2>
               {canWrite && (
                 <Button
                   size="sm"
@@ -580,60 +677,86 @@ export function StudentDetailsPage() {
             </div>
             <dl className="grid grid-cols-2 gap-y-3 text-[13px]">
               <dt className="text-[#64748B]">Institutional ID</dt>
-              <dd className="font-mono font-semibold text-[#172033]">{student.studentId}</dd>
+              <dd className="font-mono font-semibold text-[#172033]">
+                {student.studentId}
+              </dd>
               <dt className="text-[#64748B]">Date of Birth</dt>
-              <dd className="text-[#172033]">{student.dateOfBirth || '—'}</dd>
+              <dd className="text-[#172033]">{student.dateOfBirth || "—"}</dd>
               <dt className="text-[#64748B]">Gender</dt>
-              <dd className="text-[#172033]">{student.gender || '—'}</dd>
+              <dd className="text-[#172033]">{student.gender || "—"}</dd>
               <dt className="text-[#64748B]">Blood Group</dt>
-              <dd className="text-[#172033]">{student.bloodGroup || '—'}</dd>
+              <dd className="text-[#172033]">{student.bloodGroup || "—"}</dd>
               <dt className="text-[#64748B]">Present Address</dt>
-              <dd className="text-[#172033]">{student.presentAddress || '—'}</dd>
+              <dd className="text-[#172033]">
+                {student.presentAddress || "—"}
+              </dd>
               <dt className="text-[#64748B]">Permanent Address</dt>
-              <dd className="text-[#172033]">{student.permanentAddress || '—'}</dd>
+              <dd className="text-[#172033]">
+                {student.permanentAddress || "—"}
+              </dd>
               <dt className="text-[#64748B]">Remarks</dt>
-              <dd className="text-[#172033]">{student.remarks || '—'}</dd>
+              <dd className="text-[#172033]">{student.remarks || "—"}</dd>
             </dl>
           </Card>
 
           <Card className="p-5 space-y-3">
-            <h2 className="text-[15px] font-semibold text-[#243B64]">Fee & Discount Summary</h2>
+            <h2 className="text-[15px] font-semibold text-[#243B64]">
+              Fee & Discount Summary
+            </h2>
             <dl className="grid grid-cols-2 gap-y-3 text-[13px]">
               <dt className="text-[#64748B]">Monthly Fee Override</dt>
               <dd className="font-semibold text-[#172033] tabular-nums">
                 {student.monthlyFeeOverride ? (
-                  <SensitiveAmount amount={student.monthlyFeeOverride} size="sm" label="Monthly fee override" />
+                  <SensitiveAmount
+                    amount={student.monthlyFeeOverride}
+                    size="sm"
+                    label="Monthly fee override"
+                  />
                 ) : (
-                  'Batch Default'
+                  "Batch Default"
                 )}
               </dd>
               <dt className="text-[#64748B]">Discount Policy</dt>
               <dd className="text-[#172033]">
-                {student.discountType === 'PERCENTAGE' ? (
+                {student.discountType === "PERCENTAGE" ? (
                   `${student.discountValue || 0}%`
-                ) : student.discountType === 'FIXED' ? (
-                  <SensitiveAmount amount={student.discountValue || 0} size="sm" label="Fixed discount" />
+                ) : student.discountType === "FIXED" ? (
+                  <SensitiveAmount
+                    amount={student.discountValue || 0}
+                    size="sm"
+                    label="Fixed discount"
+                  />
                 ) : (
-                  'None'
+                  "None"
                 )}
               </dd>
               <dt className="text-[#64748B]">Waiver Amount</dt>
               <dd className="text-[#172033] tabular-nums">
-                <SensitiveAmount amount={student.waiverAmount || 0} size="sm" label="Waiver amount" />
+                <SensitiveAmount
+                  amount={student.waiverAmount || 0}
+                  size="sm"
+                  label="Waiver amount"
+                />
               </dd>
               <dt className="text-[#64748B]">Scholarship Info</dt>
-              <dd className="text-[#172033]">{student.scholarshipInfo || '—'}</dd>
+              <dd className="text-[#172033]">
+                {student.scholarshipInfo || "—"}
+              </dd>
               <dt className="text-[#64748B]">Active QR Token</dt>
-              <dd className="font-mono text-[12px] text-[#4263EB]">{qrToken?.tokenValue || 'Not Issued'}</dd>
+              <dd className="font-mono text-[12px] text-[#4263EB]">
+                {qrToken?.tokenValue || "Not Issued"}
+              </dd>
             </dl>
           </Card>
         </div>
       )}
 
-      {activeTab === 'academic' && (
+      {activeTab === "academic" && (
         <Card className="p-5">
           <div className="flex items-center justify-between gap-2 mb-4">
-            <h2 className="text-[15px] font-semibold text-[#243B64]">Academic Information</h2>
+            <h2 className="text-[15px] font-semibold text-[#243B64]">
+              Academic Information
+            </h2>
             {canWrite && (
               <Button
                 size="sm"
@@ -651,215 +774,261 @@ export function StudentDetailsPage() {
           <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-[13px]">
             <div className="p-3.5 rounded-[10px] bg-[#F8FAFC] border border-[#E7EBF2]">
               <dt className="text-[#64748B]">School / College</dt>
-              <dd className="font-semibold text-[#172033] mt-1">{student.institution || 'Not provided'}</dd>
+              <dd className="font-semibold text-[#172033] mt-1">
+                {student.institution || "Not provided"}
+              </dd>
             </div>
             <div className="p-3.5 rounded-[10px] bg-[#F8FAFC] border border-[#E7EBF2]">
               <dt className="text-[#64748B]">Academic Level</dt>
-              <dd className="font-semibold text-[#172033] mt-1">{student.academicLevel || 'Not provided'}</dd>
+              <dd className="font-semibold text-[#172033] mt-1">
+                {student.academicLevel || "Not provided"}
+              </dd>
             </div>
             <div className="p-3.5 rounded-[10px] bg-[#F8FAFC] border border-[#E7EBF2]">
               <dt className="text-[#64748B]">Current Class & Group</dt>
               <dd className="font-semibold text-[#172033] mt-1">
                 {student.currentClass
-                  ? `${student.currentClass}${student.academicGroup ? ` (${student.academicGroup})` : ''}`
-                  : student.academicGroup || 'Not provided'}
+                  ? `${student.currentClass}${student.academicGroup ? ` (${student.academicGroup})` : ""}`
+                  : student.academicGroup || "Not provided"}
               </dd>
             </div>
             <div className="p-3.5 rounded-[10px] bg-[#F8FAFC] border border-[#E7EBF2]">
               <dt className="text-[#64748B]">Academic Session</dt>
-              <dd className="font-semibold text-[#172033] mt-1">{student.sessionId || 'Not provided'}</dd>
+              <dd className="font-semibold text-[#172033] mt-1">
+                {student.sessionId || "Not provided"}
+              </dd>
             </div>
             <div className="p-3.5 rounded-[10px] bg-[#F8FAFC] border border-[#E7EBF2]">
               <dt className="text-[#64748B]">Admission Date</dt>
-              <dd className="font-semibold text-[#172033] mt-1">{student.admissionDate || 'Not provided'}</dd>
+              <dd className="font-semibold text-[#172033] mt-1">
+                {student.admissionDate || "Not provided"}
+              </dd>
             </div>
           </dl>
         </Card>
       )}
 
-      {activeTab === 'batches' && (() => {
-        const primaryBatch = batches[0];
-        const catalogSubjects = academicsQuery.data?.subjects || subjects;
-        const resolvedFee = resolveStudentMonthlyGrossFee({
-          enrollmentMode: student.enrollmentMode,
-          monthlyFeeOverride: student.monthlyFeeOverride,
-          studentSubjectIds: student.subjectIds,
-          batch: primaryBatch,
-          subjects: catalogSubjects,
-        });
-        const breakdown = calculateSubjectFeeBreakdown({
-          takenSubjects: resolvedFee.takenSubjects,
-          grossOverride: resolvedFee.grossFee,
-          discountType: student.discountType,
-          discountValue: student.discountValue ?? 0,
-          waiverAmount: student.waiverAmount ?? 0,
-        });
+      {activeTab === "batches" &&
+        (() => {
+          const primaryBatch = batches[0];
+          const catalogSubjects = academicsQuery.data?.subjects || subjects;
+          const resolvedFee = resolveStudentMonthlyGrossFee({
+            enrollmentMode: student.enrollmentMode,
+            monthlyFeeOverride: student.monthlyFeeOverride,
+            studentSubjectIds: student.subjectIds,
+            batch: primaryBatch,
+            subjects: catalogSubjects,
+          });
+          const breakdown = calculateSubjectFeeBreakdown({
+            takenSubjects: resolvedFee.takenSubjects,
+            grossOverride: resolvedFee.grossFee,
+            discountType: student.discountType,
+            discountValue: student.discountValue ?? 0,
+            waiverAmount: student.waiverAmount ?? 0,
+          });
 
-        const openEditModal = () => {
-          setEditSubjectIds(student.subjectIds || []);
-          setEditOverride(
-            student.monthlyFeeOverride !== undefined ? String(student.monthlyFeeOverride) : ''
-          );
-          setEditDiscountType(student.discountType);
-          setEditDiscountValue(String(student.discountValue || 0));
-          setEditWaiverAmount(String(student.waiverAmount || 0));
-          setEditSubjectsOpen(true);
-        };
+          const openEditModal = () => {
+            setEditSubjectIds(student.subjectIds || []);
+            setEditOverride(
+              student.monthlyFeeOverride !== undefined
+                ? String(student.monthlyFeeOverride)
+                : "",
+            );
+            setEditDiscountType(student.discountType);
+            setEditDiscountValue(String(student.discountValue || 0));
+            setEditWaiverAmount(String(student.waiverAmount || 0));
+            setEditSubjectsOpen(true);
+          };
 
-        return (
-          <div className="space-y-5">
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              <Card className="p-5">
-                <h2 className="text-[15px] font-semibold text-[#243B64] mb-3">Enrolled Batches</h2>
-                {batches.length === 0 ? (
-                  <EmptyState title="No active batch enrollments" />
-                ) : (
-                  <div className="space-y-3">
-                    {batches.map((b) => (
-                      <div key={b.batchId} className="p-3.5 rounded-[10px] border border-[#E7EBF2] bg-[#F8FAFC]">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold text-[#172033]">{b.name}</span>
-                          <StatusBadge status={b.visibility === 'PRIVATE' ? 'Private' : b.status} />
-                        </div>
-                        <div className="text-[12px] text-[#64748B] mt-1 flex flex-wrap items-center gap-1.5">
-                          <span>{b.category} · {b.schedule} · Batch Fee</span>
-                          <SensitiveAmount
-                            amount={b.monthlyFee}
-                            suffix="/mo"
-                            size="sm"
-                            label={`${b.name} monthly fee`}
-                            className="text-[12px] text-[#243B64]"
-                          />
-                        </div>
-                        <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11.5px]">
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-[5px] font-medium bg-[#EEF2FF] text-[#3550C4] border border-[#C7D2FE]">
-                            {student.enrollmentMode === 'SUBJECT_WISE' ? 'Subject-Wise Plan' : 'Complete Batch Plan'}
-                          </span>
-                          <span className="text-[#243B64] font-semibold tabular-nums inline-flex items-center gap-1">
-                            <span>Effective Gross:</span>
-                            <SensitiveAmount
-                              amount={resolvedFee.grossFee}
-                              suffix="/mo"
-                              size="sm"
-                              label="Effective monthly gross fee"
-                              className="text-[11.5px] font-semibold text-[#243B64]"
-                            />
-                          </span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </Card>
-
-              <Card className="p-5">
-                <div className="flex items-center justify-between gap-2 mb-3">
-                  <h2 className="text-[15px] font-semibold text-[#243B64]">
-                    Assigned Subjects &amp; Proportional Net Fee
+          return (
+            <div className="space-y-5">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                <Card className="p-5">
+                  <h2 className="text-[15px] font-semibold text-[#243B64] mb-3">
+                    Enrolled Batches
                   </h2>
-                  {canWrite && (
-                    <Button size="sm" variant="outline" onClick={openEditModal}>
-                      <Pencil className="h-3.5 w-3.5" />
-                      Edit Subjects &amp; Fee
-                    </Button>
-                  )}
-                </div>
-                {breakdown.items.length === 0 && subjects.length === 0 ? (
-                  <EmptyState title="No individual subjects assigned" />
-                ) : (
-                  <div className="space-y-3">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {(breakdown.items.length > 0
-                        ? breakdown.items
-                        : subjects.map((sub) => ({
-                            subjectId: sub.subjectId,
-                            subjectCode: sub.code,
-                            subjectName: sub.name,
-                            allocatedGross: sub.defaultSubjectFee,
-                            allocatedDiscount: 0,
-                            allocatedNet: sub.defaultSubjectFee,
-                          }))
-                      ).map((item) => (
-                        <div key={item.subjectId} className="p-3 rounded-[10px] border border-[#E7EBF2]">
+                  {batches.length === 0 ? (
+                    <EmptyState title="No active batch enrollments" />
+                  ) : (
+                    <div className="space-y-3">
+                      {batches.map((b) => (
+                        <div
+                          key={b.batchId}
+                          className="p-3.5 rounded-[10px] border border-[#E7EBF2] bg-[#F8FAFC]"
+                        >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-mono text-[11px] font-semibold text-[#4263EB]">
-                              {item.subjectCode}
+                            <span className="font-semibold text-[#172033]">
+                              {b.name}
                             </span>
-                            <SensitiveAmount
-                              amount={item.allocatedNet}
-                              withDecimals={item.allocatedNet % 1 !== 0}
-                              suffix="/mo"
-                              size="sm"
-                              label={`${item.subjectName} monthly fee`}
-                              className="text-[12px] font-semibold text-[#15966A]"
+                            <StatusBadge
+                              status={
+                                b.visibility === "PRIVATE"
+                                  ? "Private"
+                                  : b.status
+                              }
                             />
                           </div>
-                          <div className="text-[13px] font-semibold text-[#172033] mt-0.5">{item.subjectName}</div>
-                          {item.allocatedDiscount > 0 && (
-                            <div className="text-[11px] text-[#D99020] tabular-nums mt-1 flex flex-wrap items-center gap-1">
-                              <span>Gross</span>
+                          <div className="text-[12px] text-[#64748B] mt-1 flex flex-wrap items-center gap-1.5">
+                            <span>
+                              {b.category} · {b.schedule} · Batch Fee
+                            </span>
+                            <SensitiveAmount
+                              amount={b.monthlyFee}
+                              suffix="/mo"
+                              size="sm"
+                              label={`${b.name} monthly fee`}
+                              className="text-[12px] text-[#243B64]"
+                            />
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11.5px]">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-[5px] font-medium bg-[#EEF2FF] text-[#3550C4] border border-[#C7D2FE]">
+                              {student.enrollmentMode === "SUBJECT_WISE"
+                                ? "Subject-Wise Plan"
+                                : "Complete Batch Plan"}
+                            </span>
+                            <span className="text-[#243B64] font-semibold tabular-nums inline-flex items-center gap-1">
+                              <span>Effective Gross:</span>
                               <SensitiveAmount
-                                amount={item.allocatedGross}
-                                withDecimals={item.allocatedGross % 1 !== 0}
+                                amount={resolvedFee.grossFee}
+                                suffix="/mo"
                                 size="sm"
-                                label={`${item.subjectName} gross fee`}
-                                className="text-[11px] text-[#D99020]"
+                                label="Effective monthly gross fee"
+                                className="text-[11.5px] font-semibold text-[#243B64]"
                               />
-                              <span>− Discount</span>
-                              <SensitiveAmount
-                                amount={item.allocatedDiscount}
-                                withDecimals={item.allocatedDiscount % 1 !== 0}
-                                size="sm"
-                                label={`${item.subjectName} discount`}
-                                className="text-[11px] text-[#D99020]"
-                              />
-                            </div>
-                          )}
+                            </span>
+                          </div>
                         </div>
                       ))}
                     </div>
-                    {breakdown.items.length > 0 && (
-                      <div className="p-3 rounded-[8px] bg-[#F8FAFC] border border-[#E7EBF2] flex flex-wrap items-center justify-between gap-2 text-[12px]">
-                        <span className="text-[#64748B]">
-                          Total Monthly Payable ({breakdown.items.length} subject
-                          {breakdown.items.length === 1 ? '' : 's'})
-                        </span>
-                        <span className="font-semibold text-[#243B64] tabular-nums inline-flex flex-wrap items-center gap-1.5">
-                          <SensitiveAmount
-                            amount={breakdown.netPrincipal}
-                            suffix="/mo"
-                            size="sm"
-                            label="Total monthly payable"
-                            className="font-semibold text-[#243B64]"
-                          />
-                          {breakdown.discountAmount + breakdown.waiverAmount > 0 && (
-                            <span className="text-[#D99020] inline-flex items-center gap-1">
-                              <span>(saved</span>
-                              <SensitiveAmount
-                                amount={breakdown.discountAmount + breakdown.waiverAmount}
-                                size="sm"
-                                label="Total monthly savings"
-                                className="text-[11.5px] font-semibold text-[#D99020]"
-                              />
-                              <span>proportionally)</span>
-                            </span>
-                          )}
-                        </span>
-                      </div>
+                  )}
+                </Card>
+
+                <Card className="p-5">
+                  <div className="flex items-center justify-between gap-2 mb-3">
+                    <h2 className="text-[15px] font-semibold text-[#243B64]">
+                      Assigned Subjects &amp; Proportional Net Fee
+                    </h2>
+                    {canWrite && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={openEditModal}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        Edit Subjects &amp; Fee
+                      </Button>
                     )}
                   </div>
-                )}
-              </Card>
+                  {breakdown.items.length === 0 && subjects.length === 0 ? (
+                    <EmptyState title="No individual subjects assigned" />
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {(breakdown.items.length > 0
+                          ? breakdown.items
+                          : subjects.map((sub) => ({
+                              subjectId: sub.subjectId,
+                              subjectCode: sub.code,
+                              subjectName: sub.name,
+                              allocatedGross: sub.defaultSubjectFee,
+                              allocatedDiscount: 0,
+                              allocatedNet: sub.defaultSubjectFee,
+                            }))
+                        ).map((item) => (
+                          <div
+                            key={item.subjectId}
+                            className="p-3 rounded-[10px] border border-[#E7EBF2]"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono text-[11px] font-semibold text-[#4263EB]">
+                                {item.subjectCode}
+                              </span>
+                              <SensitiveAmount
+                                amount={item.allocatedNet}
+                                withDecimals={item.allocatedNet % 1 !== 0}
+                                suffix="/mo"
+                                size="sm"
+                                label={`${item.subjectName} monthly fee`}
+                                className="text-[12px] font-semibold text-[#15966A]"
+                              />
+                            </div>
+                            <div className="text-[13px] font-semibold text-[#172033] mt-0.5">
+                              {item.subjectName}
+                            </div>
+                            {item.allocatedDiscount > 0 && (
+                              <div className="text-[11px] text-[#D99020] tabular-nums mt-1 flex flex-wrap items-center gap-1">
+                                <span>Gross</span>
+                                <SensitiveAmount
+                                  amount={item.allocatedGross}
+                                  withDecimals={item.allocatedGross % 1 !== 0}
+                                  size="sm"
+                                  label={`${item.subjectName} gross fee`}
+                                  className="text-[11px] text-[#D99020]"
+                                />
+                                <span>− Discount</span>
+                                <SensitiveAmount
+                                  amount={item.allocatedDiscount}
+                                  withDecimals={
+                                    item.allocatedDiscount % 1 !== 0
+                                  }
+                                  size="sm"
+                                  label={`${item.subjectName} discount`}
+                                  className="text-[11px] text-[#D99020]"
+                                />
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                      {breakdown.items.length > 0 && (
+                        <div className="p-3 rounded-[8px] bg-[#F8FAFC] border border-[#E7EBF2] flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                          <span className="text-[#64748B]">
+                            Total Monthly Payable ({breakdown.items.length}{" "}
+                            subject
+                            {breakdown.items.length === 1 ? "" : "s"})
+                          </span>
+                          <span className="font-semibold text-[#243B64] tabular-nums inline-flex flex-wrap items-center gap-1.5">
+                            <SensitiveAmount
+                              amount={breakdown.netPrincipal}
+                              suffix="/mo"
+                              size="sm"
+                              label="Total monthly payable"
+                              className="font-semibold text-[#243B64]"
+                            />
+                            {breakdown.discountAmount + breakdown.waiverAmount >
+                              0 && (
+                              <span className="text-[#D99020] inline-flex items-center gap-1">
+                                <span>(saved</span>
+                                <SensitiveAmount
+                                  amount={
+                                    breakdown.discountAmount +
+                                    breakdown.waiverAmount
+                                  }
+                                  size="sm"
+                                  label="Total monthly savings"
+                                  className="text-[11.5px] font-semibold text-[#D99020]"
+                                />
+                                <span>proportionally)</span>
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </Card>
+              </div>
             </div>
-          </div>
-        );
-      })()}
+          );
+        })()}
 
-      {activeTab === 'fees' && (
+      {activeTab === "fees" && (
         <div className="space-y-5">
           <Card className="overflow-hidden">
             <div className="px-5 py-4 border-b border-[#E7EBF2]">
-              <h2 className="text-[15px] font-semibold text-[#243B64]">Monthly Fee Obligations</h2>
+              <h2 className="text-[15px] font-semibold text-[#243B64]">
+                Monthly Fee Obligations
+              </h2>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
@@ -878,14 +1047,21 @@ export function StudentDetailsPage() {
                     <tr key={o.obligationId}>
                       <td className="px-4 py-3 font-medium text-[#172033]">
                         {formatMonthYear(o.billingMonth, o.billingYear)}
-                        <div className="text-[11px] text-[#64748B]">Due: {o.dueDate}</div>
+                        <div className="text-[11px] text-[#64748B]">
+                          Due: {o.dueDate}
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums">
                         <div className="inline-flex flex-col items-end">
-                          <SensitiveAmount amount={o.netPrincipal} size="sm" label="Net principal" />
+                          <SensitiveAmount
+                            amount={o.netPrincipal}
+                            size="sm"
+                            label="Net principal"
+                          />
                           {(o.discountAmount > 0 || o.waiverAmount > 0) && (
                             <span className="text-[11px] text-[#64748B] mt-0.5">
-                              Gross {formatBdt(o.principalAmount)} − {formatBdt(o.discountAmount + o.waiverAmount)} off
+                              Gross {formatBdt(o.principalAmount)} −{" "}
+                              {formatBdt(o.discountAmount + o.waiverAmount)} off
                             </span>
                           )}
                         </div>
@@ -908,10 +1084,15 @@ export function StudentDetailsPage() {
                           />
                           {o.chargeableLateDays > 0 && (
                             <span className="block text-[10.5px] text-[#B7791F] mt-0.5">
-                              {o.chargeableLateDays} late {o.chargeableLateDays === 1 ? 'day' : 'days'}
+                              {o.chargeableLateDays} late{" "}
+                              {o.chargeableLateDays === 1 ? "day" : "days"}
                             </span>
                           )}
-                          {o.fineProvisional && <span className="block text-[10px] mt-0.5">Provisional</span>}
+                          {o.fineProvisional && (
+                            <span className="block text-[10px] mt-0.5">
+                              Provisional
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums font-semibold text-[#D94848]">
@@ -934,7 +1115,9 @@ export function StudentDetailsPage() {
 
           <Card className="overflow-hidden">
             <div className="px-5 py-4 border-b border-[#E7EBF2]">
-              <h2 className="text-[15px] font-semibold text-[#243B64]">Payment Receipts ({payments.length})</h2>
+              <h2 className="text-[15px] font-semibold text-[#243B64]">
+                Payment Receipts ({payments.length})
+              </h2>
             </div>
             {payments.length === 0 ? (
               <EmptyState title="No payments recorded yet" />
@@ -955,8 +1138,12 @@ export function StudentDetailsPage() {
                   </thead>
                   <tbody className="divide-y divide-[#E7EBF2]">
                     {payments.map((p) => {
-                      const obl = obligations.find((o) => o.obligationId === p.obligationId);
-                      const batchName = batches.find((b) => b.batchId === p.batchId)?.name;
+                      const obl = obligations.find(
+                        (o) => o.obligationId === p.obligationId,
+                      );
+                      const batchName = batches.find(
+                        (b) => b.batchId === p.batchId,
+                      )?.name;
                       const receiptObj = buildStudentPaymentReceipt({
                         payment: p,
                         obligation: obl,
@@ -965,14 +1152,24 @@ export function StudentDetailsPage() {
                       });
                       return (
                         <tr key={p.paymentId}>
-                          <td className="px-4 py-3 font-mono font-semibold text-[#4263EB]">{p.paymentId}</td>
+                          <td className="px-4 py-3 font-mono font-semibold text-[#4263EB]">
+                            {p.paymentId}
+                          </td>
                           <td className="px-4 py-3">{p.paymentDate}</td>
                           <td className="px-4 py-3">{p.paymentMethod}</td>
                           <td className="px-4 py-3 text-right tabular-nums">
-                            <SensitiveAmount amount={p.principalPaid} size="sm" label="Principal paid" />
+                            <SensitiveAmount
+                              amount={p.principalPaid}
+                              size="sm"
+                              label="Principal paid"
+                            />
                           </td>
                           <td className="px-4 py-3 text-right tabular-nums">
-                            <SensitiveAmount amount={p.finePaid} size="sm" label="Fine paid" />
+                            <SensitiveAmount
+                              amount={p.finePaid}
+                              size="sm"
+                              label="Fine paid"
+                            />
                           </td>
                           <td className="px-4 py-3 text-right tabular-nums font-semibold">
                             <SensitiveAmount
@@ -999,8 +1196,13 @@ export function StudentDetailsPage() {
                                 size="sm"
                                 variant="outline"
                                 onClick={() => {
-                                  const fileName = downloadReceiptPdf(receiptObj);
-                                  notify({ variant: 'success', title: 'Receipt PDF downloaded', description: fileName });
+                                  const fileName =
+                                    downloadReceiptPdf(receiptObj);
+                                  notify({
+                                    variant: "success",
+                                    title: "Receipt PDF downloaded",
+                                    description: fileName,
+                                  });
                                 }}
                               >
                                 <Download className="h-3.5 w-3.5" />
@@ -1019,10 +1221,12 @@ export function StudentDetailsPage() {
         </div>
       )}
 
-      {activeTab === 'attendance' && (
+      {activeTab === "attendance" && (
         <Card className="overflow-hidden">
           <div className="px-5 py-4 border-b border-[#E7EBF2]">
-            <h2 className="text-[15px] font-semibold text-[#243B64]">QR Attendance History</h2>
+            <h2 className="text-[15px] font-semibold text-[#243B64]">
+              QR Attendance History
+            </h2>
           </div>
           {attendance.length === 0 ? (
             <EmptyState title="No attendance sessions recorded yet" />
@@ -1042,10 +1246,16 @@ export function StudentDetailsPage() {
                   {attendance.map((a) => (
                     <tr key={a.attendanceId}>
                       <td className="px-4 py-3 font-medium">{a.date}</td>
-                      <td className="px-4 py-3 tabular-nums">{formatTimeDhaka(a.entryTimestamp)}</td>
-                      <td className="px-4 py-3 tabular-nums">{formatTimeDhaka(a.exitTimestamp)}</td>
                       <td className="px-4 py-3 tabular-nums">
-                        {a.durationMinutes !== undefined ? `${a.durationMinutes} min` : '—'}
+                        {formatTimeDhaka(a.entryTimestamp)}
+                      </td>
+                      <td className="px-4 py-3 tabular-nums">
+                        {formatTimeDhaka(a.exitTimestamp)}
+                      </td>
+                      <td className="px-4 py-3 tabular-nums">
+                        {a.durationMinutes !== undefined
+                          ? `${a.durationMinutes} min`
+                          : "—"}
                       </td>
                       <td className="px-4 py-3">
                         <StatusBadge status={a.status} />
@@ -1059,10 +1269,12 @@ export function StudentDetailsPage() {
         </Card>
       )}
 
-      {activeTab === 'guardian' && (
+      {activeTab === "guardian" && (
         <Card className="p-5">
           <div className="flex items-center justify-between gap-2 mb-4">
-            <h2 className="text-[15px] font-semibold text-[#243B64]">Guardian &amp; Emergency Contact</h2>
+            <h2 className="text-[15px] font-semibold text-[#243B64]">
+              Guardian &amp; Emergency Contact
+            </h2>
             {canWrite && (
               <Button
                 size="sm"
@@ -1080,33 +1292,45 @@ export function StudentDetailsPage() {
           <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-[13px]">
             <div>
               <dt className="text-[#64748B]">Guardian Name</dt>
-              <dd className="font-semibold text-[#172033] mt-0.5">{student.guardianName || 'Not provided'}</dd>
+              <dd className="font-semibold text-[#172033] mt-0.5">
+                {student.guardianName || "Not provided"}
+              </dd>
             </div>
             <div>
               <dt className="text-[#64748B]">Relationship</dt>
-              <dd className="font-semibold text-[#172033] mt-0.5">{student.guardianRelationship || 'Not provided'}</dd>
+              <dd className="font-semibold text-[#172033] mt-0.5">
+                {student.guardianRelationship || "Not provided"}
+              </dd>
             </div>
             <div>
               <dt className="text-[#64748B]">Primary Mobile</dt>
-              <dd className="font-semibold text-[#172033] tabular-nums mt-0.5">{student.guardianPhone || 'Not provided'}</dd>
+              <dd className="font-semibold text-[#172033] tabular-nums mt-0.5">
+                {student.guardianPhone || "Not provided"}
+              </dd>
             </div>
             <div>
               <dt className="text-[#64748B]">WhatsApp Number</dt>
-              <dd className="font-semibold text-[#15966A] tabular-nums mt-0.5">{student.guardianWhatsapp || 'Not provided'}</dd>
+              <dd className="font-semibold text-[#15966A] tabular-nums mt-0.5">
+                {student.guardianWhatsapp || "Not provided"}
+              </dd>
             </div>
             <div>
               <dt className="text-[#64748B]">Secondary / Emergency Contact</dt>
               <dd className="text-[#172033] mt-0.5">
-                {student.guardianSecondaryPhone || student.emergencyContact || 'Not provided'}
+                {student.guardianSecondaryPhone ||
+                  student.emergencyContact ||
+                  "Not provided"}
               </dd>
             </div>
           </dl>
         </Card>
       )}
 
-      {activeTab === 'documents' && (
+      {activeTab === "documents" && (
         <Card className="p-5 space-y-4">
-          <h2 className="text-[15px] font-semibold text-[#243B64]">Applications & Supporting References</h2>
+          <h2 className="text-[15px] font-semibold text-[#243B64]">
+            Applications & Supporting References
+          </h2>
           {applications.length === 0 && fines.length === 0 ? (
             <EmptyState
               title="No fee delay applications or fine documents"
@@ -1115,16 +1339,23 @@ export function StudentDetailsPage() {
           ) : (
             <div className="space-y-3">
               {applications.map((app) => (
-                <div key={app.applicationId} className="p-3.5 rounded-[10px] border border-[#E7EBF2] bg-[#F8FAFC]">
+                <div
+                  key={app.applicationId}
+                  className="p-3.5 rounded-[10px] border border-[#E7EBF2] bg-[#F8FAFC]"
+                >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-[#172033]">
-                      Delay Application · {formatMonthYear(app.billingMonth, app.billingYear)}
+                      Delay Application ·{" "}
+                      {formatMonthYear(app.billingMonth, app.billingYear)}
                     </span>
                     <StatusBadge status={app.reviewStatus} />
                   </div>
-                  <p className="text-[13px] text-[#64748B] mt-1">{app.reason}</p>
+                  <p className="text-[13px] text-[#64748B] mt-1">
+                    {app.reason}
+                  </p>
                   <div className="text-[11px] text-[#94A3B8] mt-1">
-                    Ref: {app.referenceNumber || app.applicationId} · Submitted {app.submissionDate}
+                    Ref: {app.referenceNumber || app.applicationId} · Submitted{" "}
+                    {app.submissionDate}
                   </div>
                 </div>
               ))}
@@ -1133,17 +1364,24 @@ export function StudentDetailsPage() {
         </Card>
       )}
 
-      {activeTab === 'activity' && (
+      {activeTab === "activity" && (
         <Card className="p-5">
-          <h2 className="text-[15px] font-semibold text-[#243B64] mb-3">Audit Activity Log</h2>
+          <h2 className="text-[15px] font-semibold text-[#243B64] mb-3">
+            Audit Activity Log
+          </h2>
           {auditLogs.length === 0 ? (
             <EmptyState title="No audit events logged yet" />
           ) : (
             <div className="divide-y divide-[#E7EBF2]">
               {auditLogs.map((log) => (
-                <div key={log.auditId} className="py-3 flex items-center justify-between gap-3 text-[13px]">
+                <div
+                  key={log.auditId}
+                  className="py-3 flex items-center justify-between gap-3 text-[13px]"
+                >
                   <div>
-                    <span className="font-semibold text-[#172033]">{log.actionType.replace(/_/g, ' ')}</span>
+                    <span className="font-semibold text-[#172033]">
+                      {log.actionType.replace(/_/g, " ")}
+                    </span>
                     <div className="text-[12px] text-[#64748B]">
                       By {log.userName} ({log.userRole}) · {log.requestId}
                     </div>
@@ -1182,7 +1420,10 @@ export function StudentDetailsPage() {
           const primaryBatch = batches[0];
           const catalogSubjects = academicsQuery.data?.subjects || subjects;
           const batchSubjects = primaryBatch
-            ? resolveBatchSubjects({ batch: primaryBatch, subjects: catalogSubjects })
+            ? resolveBatchSubjects({
+                batch: primaryBatch,
+                subjects: catalogSubjects,
+              })
             : [];
           const options =
             batchSubjects.length > 0
@@ -1195,7 +1436,9 @@ export function StudentDetailsPage() {
                   teacherId: undefined,
                 }));
           const parsedOverride =
-            editOverride.trim() !== '' && Number.isFinite(Number(editOverride)) ? Number(editOverride) : undefined;
+            editOverride.trim() !== "" && Number.isFinite(Number(editOverride))
+              ? Number(editOverride)
+              : undefined;
           const resolved = resolveStudentMonthlyGrossFee({
             enrollmentMode: student.enrollmentMode,
             monthlyFeeOverride: parsedOverride,
@@ -1227,7 +1470,9 @@ export function StudentDetailsPage() {
                       <label
                         key={sub.subjectId}
                         className={`flex items-center justify-between gap-2 p-2.5 rounded-[8px] border text-[13px] cursor-pointer ${
-                          checked ? 'bg-[#EEF2FF]/60 border-[#4263EB]/40 text-[#172033]' : 'bg-white border-[#E7EBF2] text-[#64748B]'
+                          checked
+                            ? "bg-[#EEF2FF]/60 border-[#4263EB]/40 text-[#172033]"
+                            : "bg-white border-[#E7EBF2] text-[#64748B]"
                         }`}
                       >
                         <span className="flex items-center gap-2">
@@ -1236,7 +1481,9 @@ export function StudentDetailsPage() {
                             checked={checked}
                             onChange={() =>
                               setEditSubjectIds((prev) =>
-                                checked ? prev.filter((sid) => sid !== sub.subjectId) : [...prev, sub.subjectId]
+                                checked
+                                  ? prev.filter((sid) => sid !== sub.subjectId)
+                                  : [...prev, sub.subjectId],
                               )
                             }
                           />
@@ -1265,7 +1512,11 @@ export function StudentDetailsPage() {
                 <Field label="Discount Type">
                   <select
                     value={editDiscountType}
-                    onChange={(e) => setEditDiscountType(e.target.value as Student['discountType'])}
+                    onChange={(e) =>
+                      setEditDiscountType(
+                        e.target.value as Student["discountType"],
+                      )
+                    }
                     className={selectClass}
                   >
                     <option value="NONE">None</option>
@@ -1296,7 +1547,9 @@ export function StudentDetailsPage() {
               {preview.items.length > 0 && (
                 <div className="p-3 rounded-[8px] bg-[#F8FAFC] border border-[#E7EBF2] text-[12px] space-y-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-semibold text-[#243B64]">Updated Proportional Fee Preview</span>
+                    <span className="font-semibold text-[#243B64]">
+                      Updated Proportional Fee Preview
+                    </span>
                     <span className="font-semibold text-[#15966A] tabular-nums">
                       Net {formatBdt(preview.netPrincipal)}/mo
                     </span>
@@ -1308,10 +1561,20 @@ export function StudentDetailsPage() {
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-white border border-[#E7EBF2] text-[11px] tabular-nums"
                       >
                         <span className="font-medium">{item.subjectName}:</span>
-                        <span>{formatBdt(item.allocatedNet, item.allocatedNet % 1 !== 0)}</span>
+                        <span>
+                          {formatBdt(
+                            item.allocatedNet,
+                            item.allocatedNet % 1 !== 0,
+                          )}
+                        </span>
                         {item.allocatedDiscount > 0 && (
                           <span className="text-[#D99020]">
-                            (−{formatBdt(item.allocatedDiscount, item.allocatedDiscount % 1 !== 0)})
+                            (−
+                            {formatBdt(
+                              item.allocatedDiscount,
+                              item.allocatedDiscount % 1 !== 0,
+                            )}
+                            )
                           </span>
                         )}
                       </span>
@@ -1321,10 +1584,16 @@ export function StudentDetailsPage() {
               )}
 
               <div className="flex justify-end gap-2 pt-2 border-t border-[#E7EBF2]">
-                <Button variant="outline" onClick={() => setEditSubjectsOpen(false)}>
+                <Button
+                  variant="outline"
+                  onClick={() => setEditSubjectsOpen(false)}
+                >
                   Cancel
                 </Button>
-                <Button onClick={() => updateSubjectsMutation.mutate()} loading={updateSubjectsMutation.isPending}>
+                <Button
+                  onClick={() => updateSubjectsMutation.mutate()}
+                  loading={updateSubjectsMutation.isPending}
+                >
                   Save Subjects &amp; Fee Settings
                 </Button>
               </div>
@@ -1341,7 +1610,11 @@ export function StudentDetailsPage() {
         size="lg"
         footer={
           <div className="flex justify-end gap-2">
-            <Button variant="outline" size="sm" onClick={() => setEditProfileOpen(false)}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setEditProfileOpen(false)}
+            >
               Cancel
             </Button>
             <Button
@@ -1364,15 +1637,32 @@ export function StudentDetailsPage() {
               <Field label="Full Name" required>
                 <input
                   value={profileForm.fullName}
-                  onChange={(e) => setProfileForm({ ...profileForm, fullName: e.target.value })}
+                  onChange={(e) =>
+                    setProfileForm({ ...profileForm, fullName: e.target.value })
+                  }
                   className={inputClass}
                   placeholder="Student full name"
+                />
+              </Field>
+              <Field label="Nickname (বাসায় ডাকা নাম)">
+                <input
+                  value={profileForm.nickname}
+                  onChange={(e) =>
+                    setProfileForm({ ...profileForm, nickname: e.target.value })
+                  }
+                  className={inputClass}
+                  placeholder="Name used at home — guardian SMS will use this (optional)"
                 />
               </Field>
               <Field label="Status">
                 <select
                   value={profileForm.status}
-                  onChange={(e) => setProfileForm({ ...profileForm, status: e.target.value as StudentStatus })}
+                  onChange={(e) =>
+                    setProfileForm({
+                      ...profileForm,
+                      status: e.target.value as StudentStatus,
+                    })
+                  }
                   className={selectClass}
                 >
                   {STUDENT_STATUSES.map((st) => (
@@ -1386,7 +1676,12 @@ export function StudentDetailsPage() {
                 <input
                   type="date"
                   value={profileForm.dateOfBirth}
-                  onChange={(e) => setProfileForm({ ...profileForm, dateOfBirth: e.target.value })}
+                  onChange={(e) =>
+                    setProfileForm({
+                      ...profileForm,
+                      dateOfBirth: e.target.value,
+                    })
+                  }
                   className={inputClass}
                 />
               </Field>
@@ -1396,7 +1691,11 @@ export function StudentDetailsPage() {
                   onChange={(e) =>
                     setProfileForm({
                       ...profileForm,
-                      gender: e.target.value as '' | 'Male' | 'Female' | 'Other',
+                      gender: e.target.value as
+                        | ""
+                        | "Male"
+                        | "Female"
+                        | "Other",
                     })
                   }
                   className={selectClass}
@@ -1410,7 +1709,12 @@ export function StudentDetailsPage() {
               <Field label="Blood Group">
                 <input
                   value={profileForm.bloodGroup}
-                  onChange={(e) => setProfileForm({ ...profileForm, bloodGroup: e.target.value })}
+                  onChange={(e) =>
+                    setProfileForm({
+                      ...profileForm,
+                      bloodGroup: e.target.value,
+                    })
+                  }
                   className={inputClass}
                   placeholder="e.g. A+, B+, O+"
                 />
@@ -1419,14 +1723,24 @@ export function StudentDetailsPage() {
                 <input
                   type="date"
                   value={profileForm.admissionDate}
-                  onChange={(e) => setProfileForm({ ...profileForm, admissionDate: e.target.value })}
+                  onChange={(e) =>
+                    setProfileForm({
+                      ...profileForm,
+                      admissionDate: e.target.value,
+                    })
+                  }
                   className={inputClass}
                 />
               </Field>
               <Field label="Present Address">
                 <input
                   value={profileForm.presentAddress}
-                  onChange={(e) => setProfileForm({ ...profileForm, presentAddress: e.target.value })}
+                  onChange={(e) =>
+                    setProfileForm({
+                      ...profileForm,
+                      presentAddress: e.target.value,
+                    })
+                  }
                   className={inputClass}
                   placeholder="House, Road, Area (optional)"
                 />
@@ -1434,7 +1748,12 @@ export function StudentDetailsPage() {
               <Field label="Permanent Address">
                 <input
                   value={profileForm.permanentAddress}
-                  onChange={(e) => setProfileForm({ ...profileForm, permanentAddress: e.target.value })}
+                  onChange={(e) =>
+                    setProfileForm({
+                      ...profileForm,
+                      permanentAddress: e.target.value,
+                    })
+                  }
                   className={inputClass}
                   placeholder="Optional permanent address"
                 />
@@ -1451,17 +1770,30 @@ export function StudentDetailsPage() {
               <Field label="School / College">
                 <input
                   value={profileForm.institution}
-                  onChange={(e) => setProfileForm({ ...profileForm, institution: e.target.value })}
+                  onChange={(e) =>
+                    setProfileForm({
+                      ...profileForm,
+                      institution: e.target.value,
+                    })
+                  }
                   className={inputClass}
                   placeholder="School or college name (optional)"
                 />
               </Field>
-              <Field label="Current Class" helperText="Type any custom class or choose a suggestion">
+              <Field
+                label="Current Class"
+                helperText="Type any custom class or choose a suggestion"
+              >
                 <input
                   type="text"
                   list="edit-student-class-suggestions"
                   value={profileForm.currentClass}
-                  onChange={(e) => setProfileForm({ ...profileForm, currentClass: e.target.value })}
+                  onChange={(e) =>
+                    setProfileForm({
+                      ...profileForm,
+                      currentClass: e.target.value,
+                    })
+                  }
                   className={inputClass}
                   placeholder="e.g. Class 8, Class 9 (EV), HSC 1st Year (optional)"
                 />
@@ -1477,7 +1809,7 @@ export function StudentDetailsPage() {
                   onChange={(e) =>
                     setProfileForm({
                       ...profileForm,
-                      academicGroup: e.target.value as Student['academicGroup'],
+                      academicGroup: e.target.value as Student["academicGroup"],
                     })
                   }
                   className={selectClass}
@@ -1491,7 +1823,12 @@ export function StudentDetailsPage() {
               <Field label="Academic Level">
                 <input
                   value={profileForm.academicLevel}
-                  onChange={(e) => setProfileForm({ ...profileForm, academicLevel: e.target.value })}
+                  onChange={(e) =>
+                    setProfileForm({
+                      ...profileForm,
+                      academicLevel: e.target.value,
+                    })
+                  }
                   className={inputClass}
                   placeholder="e.g. Secondary, Higher Secondary"
                 />
@@ -1499,7 +1836,12 @@ export function StudentDetailsPage() {
               <Field label="Academic Session">
                 <input
                   value={profileForm.sessionId}
-                  onChange={(e) => setProfileForm({ ...profileForm, sessionId: e.target.value })}
+                  onChange={(e) =>
+                    setProfileForm({
+                      ...profileForm,
+                      sessionId: e.target.value,
+                    })
+                  }
                   className={inputClass}
                   placeholder="e.g. 2026"
                 />
@@ -1507,7 +1849,12 @@ export function StudentDetailsPage() {
               <Field label="Scholarship Info">
                 <input
                   value={profileForm.scholarshipInfo}
-                  onChange={(e) => setProfileForm({ ...profileForm, scholarshipInfo: e.target.value })}
+                  onChange={(e) =>
+                    setProfileForm({
+                      ...profileForm,
+                      scholarshipInfo: e.target.value,
+                    })
+                  }
                   className={inputClass}
                   placeholder="Optional scholarship note"
                 />
@@ -1524,7 +1871,12 @@ export function StudentDetailsPage() {
               <Field label="Guardian Name">
                 <input
                   value={profileForm.guardianName}
-                  onChange={(e) => setProfileForm({ ...profileForm, guardianName: e.target.value })}
+                  onChange={(e) =>
+                    setProfileForm({
+                      ...profileForm,
+                      guardianName: e.target.value,
+                    })
+                  }
                   className={inputClass}
                   placeholder="Father / Mother / Guardian name (optional)"
                 />
@@ -1532,7 +1884,12 @@ export function StudentDetailsPage() {
               <Field label="Relationship">
                 <input
                   value={profileForm.guardianRelationship}
-                  onChange={(e) => setProfileForm({ ...profileForm, guardianRelationship: e.target.value })}
+                  onChange={(e) =>
+                    setProfileForm({
+                      ...profileForm,
+                      guardianRelationship: e.target.value,
+                    })
+                  }
                   className={inputClass}
                   placeholder="e.g. Father, Mother (optional)"
                 />
@@ -1540,7 +1897,12 @@ export function StudentDetailsPage() {
               <Field label="Guardian Primary Mobile">
                 <input
                   value={profileForm.guardianPhone}
-                  onChange={(e) => setProfileForm({ ...profileForm, guardianPhone: e.target.value })}
+                  onChange={(e) =>
+                    setProfileForm({
+                      ...profileForm,
+                      guardianPhone: e.target.value,
+                    })
+                  }
                   className={inputClass}
                   placeholder="+8801XXXXXXXXX (optional)"
                 />
@@ -1548,7 +1910,12 @@ export function StudentDetailsPage() {
               <Field label="Guardian WhatsApp">
                 <input
                   value={profileForm.guardianWhatsapp}
-                  onChange={(e) => setProfileForm({ ...profileForm, guardianWhatsapp: e.target.value })}
+                  onChange={(e) =>
+                    setProfileForm({
+                      ...profileForm,
+                      guardianWhatsapp: e.target.value,
+                    })
+                  }
                   className={inputClass}
                   placeholder="+8801XXXXXXXXX (optional)"
                 />
@@ -1556,7 +1923,12 @@ export function StudentDetailsPage() {
               <Field label="Secondary Phone">
                 <input
                   value={profileForm.guardianSecondaryPhone}
-                  onChange={(e) => setProfileForm({ ...profileForm, guardianSecondaryPhone: e.target.value })}
+                  onChange={(e) =>
+                    setProfileForm({
+                      ...profileForm,
+                      guardianSecondaryPhone: e.target.value,
+                    })
+                  }
                   className={inputClass}
                   placeholder="Optional backup number"
                 />
@@ -1564,7 +1936,12 @@ export function StudentDetailsPage() {
               <Field label="Emergency Contact">
                 <input
                   value={profileForm.emergencyContact}
-                  onChange={(e) => setProfileForm({ ...profileForm, emergencyContact: e.target.value })}
+                  onChange={(e) =>
+                    setProfileForm({
+                      ...profileForm,
+                      emergencyContact: e.target.value,
+                    })
+                  }
                   className={inputClass}
                   placeholder="Optional emergency number"
                 />
@@ -1576,7 +1953,9 @@ export function StudentDetailsPage() {
             <Field label="Administrative Remarks">
               <input
                 value={profileForm.remarks}
-                onChange={(e) => setProfileForm({ ...profileForm, remarks: e.target.value })}
+                onChange={(e) =>
+                  setProfileForm({ ...profileForm, remarks: e.target.value })
+                }
                 className={inputClass}
                 placeholder="Optional administrative notes"
               />
@@ -1594,7 +1973,11 @@ export function StudentDetailsPage() {
         size="md"
         footer={
           <div className="flex justify-end gap-2">
-            <Button variant="outline" size="sm" onClick={() => setPortalModalOpen(false)}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setPortalModalOpen(false)}
+            >
               Close
             </Button>
           </div>
@@ -1604,25 +1987,32 @@ export function StudentDetailsPage() {
           <div className="p-3.5 rounded-[10px] bg-[#F8FAFC] border border-[#E7EBF2] flex items-center justify-between gap-3 text-[13px]">
             <div>
               <div className="text-[12px] text-[#64748B]">Portal Login ID</div>
-              <div className="font-mono font-bold text-[#4263EB] text-[15px]">{student.studentId}</div>
+              <div className="font-mono font-bold text-[#4263EB] text-[15px]">
+                {student.studentId}
+              </div>
               <div className="text-[11px] text-[#64748B] mt-0.5">
                 {data.portalAccount?.lastLoginAt
                   ? `Last login: ${formatDateTimeDhaka(data.portalAccount.lastLoginAt)}`
-                  : 'Student has not logged in yet'}
+                  : "Student has not logged in yet"}
               </div>
             </div>
             <div className="flex flex-col items-end gap-1.5">
-              <StatusBadge status={data.portalAccount?.status || 'Active'} />
+              <StatusBadge status={data.portalAccount?.status || "Active"} />
               <button
                 type="button"
                 onClick={() =>
                   portalPasswordMutation.mutate({
-                    status: data.portalAccount?.status === 'Disabled' ? 'Active' : 'Disabled',
+                    status:
+                      data.portalAccount?.status === "Disabled"
+                        ? "Active"
+                        : "Disabled",
                   })
                 }
                 className="text-[11px] font-semibold text-[#4263EB] hover:underline cursor-pointer"
               >
-                {data.portalAccount?.status === 'Disabled' ? 'Enable Login' : 'Disable Login'}
+                {data.portalAccount?.status === "Disabled"
+                  ? "Enable Login"
+                  : "Disable Login"}
               </button>
             </div>
           </div>
@@ -1638,7 +2028,10 @@ export function StudentDetailsPage() {
                 onClick={() => {
                   const link = `${window.location.origin}/mms-administration/portal?id=${encodeURIComponent(student.studentId)}`;
                   navigator.clipboard?.writeText(link);
-                  notify({ variant: 'success', title: 'Student login link copied to clipboard' });
+                  notify({
+                    variant: "success",
+                    title: "Student login link copied to clipboard",
+                  });
                 }}
               >
                 <Copy className="h-3.5 w-3.5" />
@@ -1649,7 +2042,8 @@ export function StudentDetailsPage() {
               {`${window.location.origin}/mms-administration/portal?id=${encodeURIComponent(student.studentId)}`}
             </div>
             <p className="text-[11px] text-[#64748B]">
-              Opening this link automatically opens the Student Portal login tab with {student.studentId} pre-filled.
+              Opening this link automatically opens the Student Portal login tab
+              with {student.studentId} pre-filled.
             </p>
           </div>
 
@@ -1668,9 +2062,12 @@ export function StudentDetailsPage() {
                   onClick={() => {
                     const link = `${window.location.origin}/mms-administration/portal?id=${encodeURIComponent(student.studentId)}`;
                     navigator.clipboard?.writeText(
-                      `Mentorium Student Portal\nLogin Link: ${link}\nStudent ID: ${student.studentId}\nPassword: ${issuedPortalPassword}`
+                      `Mentorium Student Portal\nLogin Link: ${link}\nStudent ID: ${student.studentId}\nPassword: ${issuedPortalPassword}`,
                     );
-                    notify({ variant: 'success', title: 'Copied Login Link, Student ID & Password' });
+                    notify({
+                      variant: "success",
+                      title: "Copied Login Link, Student ID & Password",
+                    });
                   }}
                 >
                   <Copy className="h-3.5 w-3.5" />
@@ -1697,7 +2094,11 @@ export function StudentDetailsPage() {
                   size="sm"
                   disabled={customPortalPassword.trim().length < 6}
                   loading={portalPasswordMutation.isPending}
-                  onClick={() => portalPasswordMutation.mutate({ password: customPortalPassword.trim() })}
+                  onClick={() =>
+                    portalPasswordMutation.mutate({
+                      password: customPortalPassword.trim(),
+                    })
+                  }
                 >
                   Set Password
                 </Button>
@@ -1709,7 +2110,9 @@ export function StudentDetailsPage() {
               size="sm"
               className="w-full"
               loading={portalPasswordMutation.isPending}
-              onClick={() => portalPasswordMutation.mutate({ autoGenerate: true })}
+              onClick={() =>
+                portalPasswordMutation.mutate({ autoGenerate: true })
+              }
             >
               <KeyRound className="h-4 w-4" />
               Auto-Generate New Password

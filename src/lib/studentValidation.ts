@@ -1,24 +1,27 @@
-import { z } from 'zod';
-import type { Student } from '../types/mms';
+import { z } from "zod";
+import type { Student } from "../types/mms";
 
 const optionalGenderSchema = z
-  .union([z.enum(['Male', 'Female', 'Other']), z.literal('')])
+  .union([z.enum(["Male", "Female", "Other"]), z.literal("")])
   .optional()
-  .transform((v) => (v === '' ? undefined : v));
+  .transform((v) => (v === "" ? undefined : v));
 
 const optionalAcademicGroupSchema = z
-  .union([z.enum(['Science', 'Commerce', 'Humanities', 'General']), z.literal('')])
+  .union([
+    z.enum(["Science", "Commerce", "Humanities", "General"]),
+    z.literal(""),
+  ])
   .optional()
-  .transform((v) => (v === '' ? undefined : v));
+  .transform((v) => (v === "" ? undefined : v));
 
 const optionalNonNegativeNumberSchema = z.preprocess(
-  (v) => (v === '' || v === null ? undefined : v),
-  z.coerce.number().finite().min(0).optional()
+  (v) => (v === "" || v === null ? undefined : v),
+  z.coerce.number().finite().min(0).optional(),
 );
 
 const nullableNonNegativeNumberSchema = z.preprocess(
-  (v) => (v === '' ? null : v),
-  z.union([z.null(), z.coerce.number().finite().min(0)]).optional()
+  (v) => (v === "" ? null : v),
+  z.union([z.null(), z.coerce.number().finite().min(0)]).optional(),
 );
 
 /**
@@ -26,7 +29,12 @@ const nullableNonNegativeNumberSchema = z.preprocess(
  * NEVER overwrites omitted fields with default empty strings.
  */
 const studentBaseFieldsSchema = z.object({
-  fullName: z.string().trim().min(2, 'Student full name must be at least 2 characters').max(120),
+  fullName: z
+    .string()
+    .trim()
+    .min(2, "Student full name must be at least 2 characters")
+    .max(120),
+  nickname: z.string().trim().max(60).optional(),
   dateOfBirth: z.string().trim().max(30).optional(),
   gender: optionalGenderSchema,
   bloodGroup: z.string().trim().max(20).optional(),
@@ -47,15 +55,17 @@ const studentBaseFieldsSchema = z.object({
   guardianWhatsapp: z.string().trim().max(30).optional(),
   emergencyContact: z.string().trim().max(30).optional(),
   admissionDate: z.string().trim().max(30).optional(),
-  status: z.enum(['Active', 'Inactive', 'Suspended', 'Completed', 'Withdrawn']).optional(),
-  enrollmentMode: z.enum(['COMPLETE_BATCH', 'SUBJECT_WISE']).optional(),
+  status: z
+    .enum(["Active", "Inactive", "Suspended", "Completed", "Withdrawn"])
+    .optional(),
+  enrollmentMode: z.enum(["COMPLETE_BATCH", "SUBJECT_WISE"]).optional(),
   monthlyFeeOverride: optionalNonNegativeNumberSchema,
-  discountType: z.enum(['NONE', 'FIXED', 'PERCENTAGE']).optional(),
+  discountType: z.enum(["NONE", "FIXED", "PERCENTAGE"]).optional(),
   discountValue: optionalNonNegativeNumberSchema,
   waiverAmount: optionalNonNegativeNumberSchema,
   scholarshipInfo: z.string().trim().max(200).optional(),
   remarks: z.string().trim().max(500).optional(),
-  portalPassword: z.string().trim().min(6).max(64).optional().or(z.literal('')),
+  portalPassword: z.string().trim().min(6).max(64).optional().or(z.literal("")),
 });
 
 /**
@@ -82,40 +92,42 @@ export type UpdateStudentInput = z.infer<typeof updateStudentPayloadSchema>;
  * Normalizes a validated CreateStudentInput into the full Student persistence payload
  * (guaranteeing safe empty-string defaults for omitted optional fields).
  */
-export function normalizeNewStudentInput(
-  parsed: CreateStudentInput
-): Omit<Student, 'internalId' | 'studentId' | 'qrTokenId' | 'createdAt' | 'updatedAt'> & {
+export function normalizeNewStudentInput(parsed: CreateStudentInput): Omit<
+  Student,
+  "internalId" | "studentId" | "qrTokenId" | "createdAt" | "updatedAt"
+> & {
   portalPassword?: string;
 } {
-  const guardianPhone = parsed.guardianPhone ?? '';
+  const guardianPhone = parsed.guardianPhone ?? "";
   const guardianWhatsapp = parsed.guardianWhatsapp || guardianPhone;
 
   return {
     fullName: parsed.fullName,
-    dateOfBirth: parsed.dateOfBirth ?? '',
+    nickname: parsed.nickname || undefined,
+    dateOfBirth: parsed.dateOfBirth ?? "",
     gender: parsed.gender,
     bloodGroup: parsed.bloodGroup || undefined,
-    presentAddress: parsed.presentAddress ?? '',
+    presentAddress: parsed.presentAddress ?? "",
     permanentAddress: parsed.permanentAddress || undefined,
-    institution: parsed.institution ?? '',
-    academicLevel: parsed.academicLevel ?? '',
-    currentClass: parsed.currentClass ?? '',
-    sessionId: parsed.sessionId ?? '',
-    academicGroup: parsed.academicGroup ?? 'General',
+    institution: parsed.institution ?? "",
+    academicLevel: parsed.academicLevel ?? "",
+    currentClass: parsed.currentClass ?? "",
+    sessionId: parsed.sessionId ?? "",
+    academicGroup: parsed.academicGroup ?? "General",
     courseIds: parsed.courseIds ?? [],
     subjectIds: parsed.subjectIds ?? [],
     batchIds: parsed.batchIds ?? [],
-    guardianName: parsed.guardianName ?? '',
-    guardianRelationship: parsed.guardianRelationship ?? '',
+    guardianName: parsed.guardianName ?? "",
+    guardianRelationship: parsed.guardianRelationship ?? "",
     guardianPhone,
     guardianSecondaryPhone: parsed.guardianSecondaryPhone || undefined,
     guardianWhatsapp,
     emergencyContact: parsed.emergencyContact || undefined,
-    admissionDate: parsed.admissionDate ?? '',
-    status: parsed.status ?? 'Active',
+    admissionDate: parsed.admissionDate ?? "",
+    status: parsed.status ?? "Active",
     enrollmentMode: parsed.enrollmentMode,
     monthlyFeeOverride: parsed.monthlyFeeOverride,
-    discountType: parsed.discountType ?? 'NONE',
+    discountType: parsed.discountType ?? "NONE",
     discountValue: parsed.discountValue ?? 0,
     waiverAmount: parsed.waiverAmount ?? 0,
     scholarshipInfo: parsed.scholarshipInfo || undefined,

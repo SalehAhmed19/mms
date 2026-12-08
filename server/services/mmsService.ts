@@ -510,6 +510,94 @@ function appError(message: string, code: string, status: number) {
   return Object.assign(new Error(message), { code, status });
 }
 
+// ======================= GUARDIAN SMS (GREENWEB) — WEBSITE SCAN PATH =======================
+// NFC ডিভাইসের ট্যাপে SMS পাঠায় Apps Script-এর GreenwebSms.gs; কিন্তু ওয়েবসাইটের
+// QR স্ক্যান সেই পথে যায় না (সরাসরি এই সার্ভিসে আসে) — তাই এখানে একই নিয়মের
+// TypeScript সংস্করণ, যাতে কারেন্ট না থাকলে ফোন দিয়ে QR স্ক্যান হলেও অভিভাবক
+// SMS পান। সেটিংস Netlify environment variable থেকে আসে: GREENWEB_TOKEN না থাকলে
+// ওয়েবসাইট পথে SMS চুপচাপ বন্ধ (ডিভাইসের পথে কোনো প্রভাব নেই); SMS_NOTIFY=ALL
+// হলে ENTRY+EXIT দুটোতেই যাবে, না হলে শুধু ENTRY। SMS ব্যর্থ হলেও হাজিরা কখনো
+// আটকায় না — সবকিছু try/catch-এর ভেতরে, ভুল হলে শুধু function log-এ থাকে।
+const GREENWEB_API_URL_ = "https://api.greenweb.com.bd/api.php?json";
+
+// --- বাংলা সংখ্যায় বদলানো: 09:02 -> ০৯:০২ ---
+function toBanglaDigitsSms_(value: string): string {
+  const bnDigits = ["০", "১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯"];
+  return value.replace(/[0-9]/g, (d) => bnDigits[Number(d)]);
+}
+
+// --- নম্বর ঠিক করা: +8801... / 8801... / 01... (GreenwebSms.gs-এর normalizeBdPhone_-এর মতোই) ---
+function normalizeBdPhoneSms_(phone: string): string {
+  const p = String(phone || "").replace(/[\s\-()]/g, "");
+  if (p.startsWith("+880")) return p;
+  if (p.startsWith("880")) return "+" + p;
+  if (p.startsWith("01")) return "+880" + p.slice(1);
+  return p;
+}
+
+// --- মেসেজ বানানো — GreenwebSms.gs-এর buildAttendanceSms_-এর হুবহু একই লেখা ---
+// নাম: নিকনেম থাকলে সেটাই, না থাকলে ভালো নামের প্রথম শব্দ। সবসময় ১ সেগমেন্ট (৭০ অক্ষর)।
+function buildAttendanceSmsText_(
+  student: { fullName?: string; nickname?: string },
+  eventType: string,
+  tapDate: Date,
+): string {
+  const nickname = (student.nickname || "").trim();
+  const name =
+    nickname || (student.fullName || "").trim().split(/\s+/)[0] || "";
+  const timeBn = toBanglaDigitsSms_(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Dhaka",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(tapDate),
+  );
+  return eventType === "EXIT"
+    ? `Mentorium: ${name} আজ ${timeBn}-এ চলে গেছে।`
+    : `Mentorium: ${name} আজ ${timeBn}-এ উপস্থিত হয়েছে।`;
+}
+
+// --- স্ক্যানের পর অভিভাবককে SMS — কখনো throw করে না, স্ক্যানের জবাব বদলায় না ---
+async function notifyGuardianSmsForScan_(
+  student:
+    | { fullName?: string; nickname?: string; guardianPhone?: string }
+    | undefined,
+  eventType: string,
+  tapDate: Date,
+): Promise<void> {
+  try {
+    const token = (process.env.GREENWEB_TOKEN || "").trim();
+    if (!token) return; // টোকেন নেই = ওয়েবসাইট পথে SMS বন্ধ (এটাই অফ সুইচ)
+    if (!student) return;
+    if (eventType === "DUPLICATE") return;
+    const notifyAll =
+      (process.env.SMS_NOTIFY || "").trim().toUpperCase() === "ALL";
+    if (!notifyAll && eventType !== "ENTRY") return;
+    const guardianPhone = (student.guardianPhone || "").trim();
+    if (!guardianPhone) return;
+
+    const message = buildAttendanceSmsText_(student, eventType, tapDate);
+    const to = normalizeBdPhoneSms_(guardianPhone);
+    const response = await fetch(GREENWEB_API_URL_, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ token, to, message }).toString(),
+      signal: AbortSignal.timeout(5000),
+    });
+    const text = await response.text();
+    if (text.includes("SENT") || text.trim().startsWith("Ok:")) {
+      console.log(`[GuardianSMS] ${eventType} SMS sent to ${to}: ${message}`);
+    } else {
+      console.error(
+        `[GuardianSMS] Greenweb did not confirm send: ${text.slice(0, 200)}`,
+      );
+    }
+  } catch (err) {
+    console.error("[GuardianSMS] Failed (attendance unaffected):", err);
+  }
+}
+
 export const mmsService = {
   // ======================= DASHBOARD =======================
   getDashboard(actor: PublicUser): DashboardSummary {
@@ -4889,6 +4977,23 @@ export const mmsService = {
             status: session.status,
           },
         );
+
+        // [SMS 2026-12-08] ওয়েবসাইট স্ক্যানেও অভিভাবককে SMS — NFC পথের
+        // GreenwebSms.gs-এর মতোই। fire-and-forget: স্ক্যানের জবাব SMS-এর জন্য
+        // অপেক্ষা করে না, SMS ব্যর্থ হলেও রেকর্ড করা হাজিরা অপরিবর্তিত থাকে।
+        // (DUPLICATE স্ক্যান আগেই return করে যায় — এই লাইনে পৌঁছায় না।)
+        if (tokenRecord.personType === "STUDENT") {
+          const smsStudent = db.students.find(
+            (st) => st.studentId === tokenRecord.personId,
+          );
+          void notifyGuardianSmsForScan_(
+            smsStudent,
+            resolvedEventType,
+            new Date(nowIso),
+          ).catch((smsErr) =>
+            console.error("[GuardianSMS] Unexpected failure:", smsErr),
+          );
+        }
 
         return {
           session,

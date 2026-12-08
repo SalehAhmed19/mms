@@ -1,42 +1,46 @@
-export type UserRole = 'SUPER_ADMIN' | 'ADMIN' | 'ATTENDANCE_OPERATOR' | 'STUDENT';
+export type UserRole =
+  | "SUPER_ADMIN"
+  | "ADMIN"
+  | "ATTENDANCE_OPERATOR"
+  | "STUDENT";
 
 export type Permission =
-  | 'dashboard.view'
-  | 'students.read'
-  | 'students.write'
-  | 'teachers.read'
-  | 'teachers.write'
-  | 'staff.read'
-  | 'staff.write'
-  | 'academics.read'
-  | 'academics.write'
-  | 'batches.private'
-  | 'finance.read'
-  | 'finance.write'
-  | 'expenses.read'
-  | 'expenses.write'
-  | 'payments.collect'
-  | 'payments.reverse'
-  | 'fines.manage'
-  | 'applications.review'
-  | 'exemptions.approve'
-  | 'revenue.manage'
-  | 'settlements.manage'
-  | 'charity.manage'
-  | 'attendance.scan'
-  | 'attendance.read'
-  | 'attendance.correct'
-  | 'communication.manage'
-  | 'reports.academic'
-  | 'reports.financial'
-  | 'reports.attendance'
-  | 'users.manage'
-  | 'roles.view'
-  | 'audit.read'
-  | 'sheets.manage'
-  | 'settings.manage'
-  | 'backups.manage'
-  | 'student.portal';
+  | "dashboard.view"
+  | "students.read"
+  | "students.write"
+  | "teachers.read"
+  | "teachers.write"
+  | "staff.read"
+  | "staff.write"
+  | "academics.read"
+  | "academics.write"
+  | "batches.private"
+  | "finance.read"
+  | "finance.write"
+  | "expenses.read"
+  | "expenses.write"
+  | "payments.collect"
+  | "payments.reverse"
+  | "fines.manage"
+  | "applications.review"
+  | "exemptions.approve"
+  | "revenue.manage"
+  | "settlements.manage"
+  | "charity.manage"
+  | "attendance.scan"
+  | "attendance.read"
+  | "attendance.correct"
+  | "communication.manage"
+  | "reports.academic"
+  | "reports.financial"
+  | "reports.attendance"
+  | "users.manage"
+  | "roles.view"
+  | "audit.read"
+  | "sheets.manage"
+  | "settings.manage"
+  | "backups.manage"
+  | "student.portal";
 
 export interface ApiMeta {
   requestId: string;
@@ -57,16 +61,16 @@ export interface ApiResponse<T> {
   data?: T;
   error?: {
     code:
-      | 'AUTH_REQUIRED'
-      | 'ACCESS_DENIED'
-      | 'VALIDATION_ERROR'
-      | 'RECORD_NOT_FOUND'
-      | 'DUPLICATE_RECORD'
-      | 'CONFLICT_ERROR'
-      | 'RATE_LIMITED'
-      | 'QUOTA_EXCEEDED'
-      | 'STORAGE_ERROR'
-      | 'INTERNAL_ERROR';
+      | "AUTH_REQUIRED"
+      | "ACCESS_DENIED"
+      | "VALIDATION_ERROR"
+      | "RECORD_NOT_FOUND"
+      | "DUPLICATE_RECORD"
+      | "CONFLICT_ERROR"
+      | "RATE_LIMITED"
+      | "QUOTA_EXCEEDED"
+      | "STORAGE_ERROR"
+      | "INTERNAL_ERROR";
     details?: ApiErrorDetail[];
   };
   meta: ApiMeta;
@@ -77,30 +81,36 @@ export interface UserRecord {
   email: string;
   fullName: string;
   role: UserRole;
-  status: 'Active' | 'Inactive';
+  status: "Active" | "Inactive";
   passwordHash: string;
   passwordSalt: string;
-  preferredLanguage: 'en' | 'bn';
+  preferredLanguage: "en" | "bn";
   /** Optional Super-Admin-assigned subset of MMS navigation tab IDs for non-SUPER_ADMIN users */
   allowedTabs?: string[];
   createdAt: string;
   lastLoginAt?: string;
 }
 
-export type PublicUser = Omit<UserRecord, 'passwordHash' | 'passwordSalt'> & {
+export type PublicUser = Omit<UserRecord, "passwordHash" | "passwordSalt"> & {
   permissions: Permission[];
   studentId?: string;
 };
 
-export type StudentStatus = 'Active' | 'Inactive' | 'Suspended' | 'Completed' | 'Withdrawn';
-export type EnrollmentMode = 'COMPLETE_BATCH' | 'SUBJECT_WISE';
+export type StudentStatus =
+  | "Active"
+  | "Inactive"
+  | "Suspended"
+  | "Completed"
+  | "Withdrawn";
+export type EnrollmentMode = "COMPLETE_BATCH" | "SUBJECT_WISE";
 
 export interface Student {
   internalId: string;
   studentId: string; // Permanent MIE-S001
   fullName: string;
+  nickname?: string; // বাসায় ডাকা নাম — guardian SMS-এ এটাই ব্যবহার হয়
   dateOfBirth: string;
-  gender?: 'Male' | 'Female' | 'Other';
+  gender?: "Male" | "Female" | "Other";
   bloodGroup?: string;
   presentAddress: string;
   permanentAddress?: string;
@@ -108,7 +118,7 @@ export interface Student {
   academicLevel: string;
   currentClass: string;
   sessionId: string;
-  academicGroup: 'Science' | 'Commerce' | 'Humanities' | 'General';
+  academicGroup: "Science" | "Commerce" | "Humanities" | "General";
   courseIds: string[];
   subjectIds: string[];
   batchIds: string[];
@@ -123,7 +133,7 @@ export interface Student {
   feeStructureId?: string;
   enrollmentMode?: EnrollmentMode;
   monthlyFeeOverride?: number;
-  discountType?: 'NONE' | 'FIXED' | 'PERCENTAGE';
+  discountType?: "NONE" | "FIXED" | "PERCENTAGE";
   discountValue?: number;
   waiverAmount?: number;
   scholarshipInfo?: string;
@@ -133,9 +143,14 @@ export interface Student {
   updatedAt: string;
 }
 
-export type CompensationCategory = 'FIXED_SALARY' | 'REVENUE_SHARING';
+export type CompensationCategory = "FIXED_SALARY" | "REVENUE_SHARING";
 
-export type TeacherStatus = 'Active' | 'Inactive' | 'Suspended' | 'Resigned' | 'Archived';
+export type TeacherStatus =
+  | "Active"
+  | "Inactive"
+  | "Suspended"
+  | "Resigned"
+  | "Archived";
 
 export interface Teacher {
   internalId: string;
@@ -165,7 +180,7 @@ export interface Teacher {
   updatedAt: string;
 }
 
-export type StaffStatus = 'Active' | 'Inactive' | 'Suspended' | 'Resigned';
+export type StaffStatus = "Active" | "Inactive" | "Suspended" | "Resigned";
 
 export interface StaffMember {
   internalId: string;
@@ -188,7 +203,7 @@ export interface AcademicSession {
   startDate: string;
   endDate: string;
   isCurrent: boolean;
-  status: 'Active' | 'Closed';
+  status: "Active" | "Closed";
 }
 
 export interface Course {
@@ -200,7 +215,7 @@ export interface Course {
   subjectIds: string[];
   teacherIds?: string[];
   description?: string;
-  status: 'Active' | 'Inactive';
+  status: "Active" | "Inactive";
   createdAt: string;
 }
 
@@ -213,24 +228,24 @@ export interface Subject {
   academicLevels: string[];
   courseIds: string[];
   defaultSubjectFee: number;
-  status: 'Active' | 'Inactive';
+  status: "Active" | "Inactive";
 }
 
 export type BatchCategory =
-  | 'Regular Batch'
-  | 'Specialized Batch'
-  | 'Subject-Specific Batch'
-  | 'Examination Preparation Batch'
-  | 'Private Batch'
-  | 'Custom Batch';
+  | "Regular Batch"
+  | "Specialized Batch"
+  | "Subject-Specific Batch"
+  | "Examination Preparation Batch"
+  | "Private Batch"
+  | "Custom Batch";
 
 export type FeeType =
-  | 'FLAT_MONTHLY'
-  | 'PER_SUBJECT'
-  | 'BATCH_BASED'
-  | 'COURSE_BASED'
-  | 'CUSTOM'
-  | 'ONE_TIME';
+  | "FLAT_MONTHLY"
+  | "PER_SUBJECT"
+  | "BATCH_BASED"
+  | "COURSE_BASED"
+  | "CUSTOM"
+  | "ONE_TIME";
 
 export interface BatchSubjectConfig {
   subjectId: string;
@@ -253,14 +268,14 @@ export interface Batch {
   endDate?: string;
   feeType: FeeType;
   monthlyFee: number;
-  visibility: 'PUBLIC' | 'PRIVATE';
+  visibility: "PUBLIC" | "PRIVATE";
   revenueSharingEnabled: boolean;
   revenueTeacherId?: string;
   customRevenueShareEnabled?: boolean;
   teacherSharePercent?: number;
   mentoriumSharePercent?: number;
   charitySharePercent?: number;
-  status: 'Active' | 'Inactive' | 'Completed';
+  status: "Active" | "Inactive" | "Completed";
   createdAt: string;
 }
 
@@ -276,7 +291,7 @@ export interface Enrollment {
   enrolledAt: string;
   removedAt?: string;
   transferredFromBatchId?: string;
-  status: 'Active' | 'Transferred' | 'Removed' | 'Completed';
+  status: "Active" | "Transferred" | "Removed" | "Completed";
 }
 
 export interface TeacherAssignment {
@@ -289,18 +304,18 @@ export interface TeacherAssignment {
   mentoriumSharePercent: number; // Default 33
   charitySharePercent: number; // Default 1
   effectiveDate: string;
-  status: 'Active' | 'Ended';
+  status: "Active" | "Ended";
 }
 
 export interface FeeStructure {
   feeStructureId: string;
   name: string;
   feeType: FeeType;
-  scope: 'STUDENT' | 'BATCH' | 'SUBJECT' | 'COURSE' | 'SESSION';
+  scope: "STUDENT" | "BATCH" | "SUBJECT" | "COURSE" | "SESSION";
   targetId?: string;
   amount: number;
   description?: string;
-  status: 'Active' | 'Inactive';
+  status: "Active" | "Inactive";
   createdAt: string;
 }
 
@@ -308,7 +323,12 @@ export interface DiscountRecord {
   discountId: string;
   studentId: string;
   feeType: string;
-  discountType: 'FIXED' | 'PERCENTAGE' | 'FULL_WAIVER' | 'PARTIAL_WAIVER' | 'SCHOLARSHIP';
+  discountType:
+    | "FIXED"
+    | "PERCENTAGE"
+    | "FULL_WAIVER"
+    | "PARTIAL_WAIVER"
+    | "SCHOLARSHIP";
   discountValue: number;
   reason: string;
   effectiveDate: string;
@@ -317,10 +337,25 @@ export interface DiscountRecord {
   createdAt: string;
 }
 
-export type PaymentStatus = 'Paid' | 'Partial' | 'Unpaid' | 'Overdue' | 'Waived' | 'Refunded';
-export type ApplicationStatus = 'Not Submitted' | 'Submitted' | 'Under Review' | 'Approved' | 'Rejected';
-export type FineExemptionStatus = 'Not Applicable' | 'Pending' | 'Approved' | 'Rejected';
-export type BillingScheduleMode = 'POSTPAID_NEXT_MONTH' | 'PREPAID_SAME_MONTH';
+export type PaymentStatus =
+  | "Paid"
+  | "Partial"
+  | "Unpaid"
+  | "Overdue"
+  | "Waived"
+  | "Refunded";
+export type ApplicationStatus =
+  | "Not Submitted"
+  | "Submitted"
+  | "Under Review"
+  | "Approved"
+  | "Rejected";
+export type FineExemptionStatus =
+  | "Not Applicable"
+  | "Pending"
+  | "Approved"
+  | "Rejected";
+export type BillingScheduleMode = "POSTPAID_NEXT_MONTH" | "PREPAID_SAME_MONTH";
 
 export interface FeeObligation {
   obligationId: string;
@@ -353,7 +388,11 @@ export interface FeeObligation {
   updatedAt: string;
 }
 
-export type PaymentMethod = 'Cash' | 'Bank Transfer' | 'Mobile Financial Services' | 'Other';
+export type PaymentMethod =
+  | "Cash"
+  | "Bank Transfer"
+  | "Mobile Financial Services"
+  | "Other";
 
 export interface Payment {
   paymentId: string;
@@ -372,7 +411,7 @@ export interface Payment {
   referenceNo?: string;
   receivedBy: string;
   remarks?: string;
-  status: 'Completed' | 'Reversed';
+  status: "Completed" | "Reversed";
   reversedByPaymentId?: string;
   reversalReason?: string;
   createdAt: string;
@@ -384,15 +423,15 @@ export interface FinancialLedgerEntry {
   obligationId?: string;
   paymentId?: string;
   entryType:
-    | 'MONTHLY_FEE'
-    | 'DISCOUNT'
-    | 'WAIVER'
-    | 'PAYMENT'
-    | 'LATE_FINE'
-    | 'FINE_EXEMPTION'
-    | 'REFUND'
-    | 'REVERSAL'
-    | 'ADJUSTMENT';
+    | "MONTHLY_FEE"
+    | "DISCOUNT"
+    | "WAIVER"
+    | "PAYMENT"
+    | "LATE_FINE"
+    | "FINE_EXEMPTION"
+    | "REFUND"
+    | "REVERSAL"
+    | "ADJUSTMENT";
   debit: number;
   credit: number;
   openingBalance: number;
@@ -414,7 +453,13 @@ export interface LateFineRecord {
   calculatedAmount: number;
   exemptedAmount: number;
   finalAmount: number;
-  fineStatus: 'Applicable' | 'Provisional' | 'Exempted' | 'Partially Exempted' | 'Paid' | 'Adjusted';
+  fineStatus:
+    | "Applicable"
+    | "Provisional"
+    | "Exempted"
+    | "Partially Exempted"
+    | "Paid"
+    | "Adjusted";
   administrativeDecision?: string;
   decisionTimestamp?: string;
   administratorId?: string;
@@ -446,7 +491,7 @@ export interface FineExemption {
   studentId: string;
   obligationId: string;
   applicationId?: string;
-  exemptionType: 'FULL' | 'PARTIAL';
+  exemptionType: "FULL" | "PARTIAL";
   originalFineSnapshot: number;
   exemptionAmount: number;
   finalFineAfterExemption: number;
@@ -454,7 +499,7 @@ export interface FineExemption {
   reason: string;
   approvedBy: string;
   approvedDate: string;
-  status: 'Approved' | 'Rejected' | 'Reversed';
+  status: "Approved" | "Rejected" | "Reversed";
   reversedBy?: string;
   reversalReason?: string;
   createdAt: string;
@@ -481,7 +526,12 @@ export interface RevenueAllocation {
   createdAt: string;
 }
 
-export type SettlementStatus = 'Pending' | 'Partially Settled' | 'Settled' | 'Adjusted' | 'Reversed';
+export type SettlementStatus =
+  | "Pending"
+  | "Partially Settled"
+  | "Settled"
+  | "Adjusted"
+  | "Reversed";
 
 export interface TeacherSettlement {
   settlementId: string;
@@ -517,14 +567,14 @@ export interface TeacherSalaryRecord {
   paymentDate?: string;
   paymentMethod?: PaymentMethod;
   referenceNo?: string;
-  status: 'Paid' | 'Partial' | 'Pending';
+  status: "Paid" | "Partial" | "Pending";
   processedBy: string;
   createdAt: string;
 }
 
 export interface CharityLedgerEntry {
   charityId: string;
-  entryType: 'ALLOCATION' | 'DISBURSEMENT' | 'REVERSAL';
+  entryType: "ALLOCATION" | "DISBURSEMENT" | "REVERSAL";
   sourcePaymentId?: string;
   sourceAllocationId?: string;
   amount: number; // positive for allocation, negative for disbursement/reversal
@@ -537,17 +587,17 @@ export interface CharityLedgerEntry {
 }
 
 export type ExpenseCategory =
-  | 'Rent'
-  | 'Utilities'
-  | 'Internet'
-  | 'Printing & Stationery'
-  | 'Marketing'
-  | 'Maintenance'
-  | 'Staff Welfare'
-  | 'Equipment'
-  | 'Other';
+  | "Rent"
+  | "Utilities"
+  | "Internet"
+  | "Printing & Stationery"
+  | "Marketing"
+  | "Maintenance"
+  | "Staff Welfare"
+  | "Equipment"
+  | "Other";
 
-export type ExpensePaymentStatus = 'Paid' | 'Partial' | 'Unpaid';
+export type ExpensePaymentStatus = "Paid" | "Partial" | "Unpaid";
 
 export interface ExpensePaymentEntry {
   paymentId: string;
@@ -592,23 +642,23 @@ export interface QRToken {
   qrTokenId: string;
   tokenValue: string; // Opaque random token, zero PII
   personId: string; // MIE-S001, MIE-T001, MIE-ST001
-  personType: 'STUDENT' | 'TEACHER' | 'STAFF';
-  status: 'Active' | 'Revoked';
+  personType: "STUDENT" | "TEACHER" | "STAFF";
+  status: "Active" | "Revoked";
   issuedAt: string;
   revokedAt?: string;
   issuedBy: string;
 }
 
 export type AttendanceStatus =
-  | 'Present'
-  | 'Absent'
-  | 'Late'
-  | 'Left Early'
-  | 'Incomplete Session'
-  | 'Excused';
+  | "Present"
+  | "Absent"
+  | "Late"
+  | "Left Early"
+  | "Incomplete Session"
+  | "Excused";
 
-export type ScanMethod = 'QR' | 'NFC' | 'MANUAL';
-export type NfcCardType = 'MIFARE_CLASSIC_1K' | 'NTAG' | 'USB_RFID' | 'OTHER';
+export type ScanMethod = "QR" | "NFC" | "MANUAL";
+export type NfcCardType = "MIFARE_CLASSIC_1K" | "NTAG" | "USB_RFID" | "OTHER";
 
 export interface NfcCardBinding {
   nfcCardId: string;
@@ -616,10 +666,10 @@ export interface NfcCardBinding {
   tokenValue: string; // Linked opaque QR/NFC token value (zero PII)
   personId: string;
   personName: string;
-  personType: 'STUDENT' | 'TEACHER' | 'STAFF';
+  personType: "STUDENT" | "TEACHER" | "STAFF";
   cardType: NfcCardType;
   writeVerified: boolean; // True when NDEF token was written to chip
-  status: 'Active' | 'Revoked';
+  status: "Active" | "Revoked";
   label?: string;
   linkedAt: string;
   linkedBy: string;
@@ -630,12 +680,12 @@ export interface NfcPairingRequest {
   pairingId: string;
   personId: string;
   personName: string;
-  personType: 'STUDENT' | 'TEACHER' | 'STAFF';
+  personType: "STUDENT" | "TEACHER" | "STAFF";
   subtitle?: string;
   tokenValue: string;
   requestedBy: string;
   requestedByName: string;
-  status: 'WAITING' | 'COMPLETED' | 'CANCELLED' | 'EXPIRED';
+  status: "WAITING" | "COMPLETED" | "CANCELLED" | "EXPIRED";
   createdAt: string;
   expiresAt: string;
   completedAt?: string;
@@ -648,7 +698,7 @@ export interface AttendanceSession {
   attendanceId: string;
   personId: string;
   personName: string;
-  personType: 'STUDENT' | 'TEACHER' | 'STAFF';
+  personType: "STUDENT" | "TEACHER" | "STAFF";
   batchId?: string;
   date: string; // YYYY-MM-DD (Asia/Dhaka)
   entryTimestamp?: string;
@@ -670,32 +720,37 @@ export interface AttendanceEvent {
   attendanceEventId: string;
   attendanceId: string;
   personId: string;
-  personType: 'STUDENT' | 'TEACHER' | 'STAFF';
+  personType: "STUDENT" | "TEACHER" | "STAFF";
   qrTokenId: string;
-  eventType: 'ENTRY' | 'EXIT';
+  eventType: "ENTRY" | "EXIT";
   scanMethod?: ScanMethod;
   nfcCardUid?: string;
   eventTimestamp: string;
   operatorId: string;
   deviceReference: string;
-  status: 'Recorded' | 'Corrected';
+  status: "Recorded" | "Corrected";
   createdAt: string;
 }
 
-export type SyncStatus = 'Pending' | 'Processing' | 'Synced' | 'Failed' | 'Retry Scheduled';
+export type SyncStatus =
+  | "Pending"
+  | "Processing"
+  | "Synced"
+  | "Failed"
+  | "Retry Scheduled";
 
 export interface GoogleSyncLog {
   syncLogId: string;
   sourceRecordId: string;
   destination:
-    | 'StudentAttendance'
-    | 'TeacherAttendance'
-    | 'StaffAttendance'
-    | 'AttendanceEvents'
-    | 'FinancialLedger'
-    | 'FullWorkbook'
-    | 'DriveBackup';
-  operationType: 'CREATE' | 'UPDATE';
+    | "StudentAttendance"
+    | "TeacherAttendance"
+    | "StaffAttendance"
+    | "AttendanceEvents"
+    | "FinancialLedger"
+    | "FullWorkbook"
+    | "DriveBackup";
+  operationType: "CREATE" | "UPDATE";
   status: SyncStatus;
   attemptCount: number;
   lastAttemptAt?: string;
@@ -726,7 +781,7 @@ export interface BackupRecord {
   source: string;
   fileName: string;
   recordCount: number;
-  status: 'Verified' | 'Created' | 'Failed';
+  status: "Verified" | "Created" | "Failed";
   verificationResult: string;
   createdBy: string;
   externalUrl?: string;
@@ -735,10 +790,10 @@ export interface BackupRecord {
 export interface SystemSettings {
   institutionNameEn: string;
   institutionNameBn: string;
-  currency: 'BDT';
-  currencySymbol: '৳';
-  timezone: 'Asia/Dhaka';
-  defaultLanguage: 'en' | 'bn';
+  currency: "BDT";
+  currencySymbol: "৳";
+  timezone: "Asia/Dhaka";
+  defaultLanguage: "en" | "bn";
   paymentWindowStartDay: number; // 5 (Same-month starting Jan 2027)
   paymentWindowEndDay: number; // 15 (Same-month starting Jan 2027)
   lateFineStartDay: number; // 16 (Same-month starting Jan 2027)
@@ -752,7 +807,10 @@ export interface SystemSettings {
   revenueShareCharityPct: number; // 1
   ownerTeacherId?: string;
   googleSheetsConnected: boolean;
-  googleIntegrationMode: 'LOCAL_STORAGE_ADAPTER' | 'APPS_SCRIPT_HTML_SERVICE' | 'APPS_SCRIPT_WEB_APP';
+  googleIntegrationMode:
+    | "LOCAL_STORAGE_ADAPTER"
+    | "APPS_SCRIPT_HTML_SERVICE"
+    | "APPS_SCRIPT_WEB_APP";
   spreadsheetMaskedId: string;
   appsScriptWebAppUrl?: string;
   connectedGoogleEmail?: string;
@@ -829,16 +887,21 @@ export interface DashboardSummary {
   }>;
   pendingActions: Array<{
     id: string;
-    category: 'applications' | 'exemptions' | 'obligations' | 'sync' | 'settlements';
+    category:
+      | "applications"
+      | "exemptions"
+      | "obligations"
+      | "sync"
+      | "settlements";
     count: number;
     route: string;
-    severity: 'warning' | 'danger' | 'info';
+    severity: "warning" | "danger" | "info";
   }>;
 }
 
 // ======================= ACADEMIC EXAMS & LEADERBOARDS =======================
 
-export type ExamType = 'WEEKLY' | 'MONTHLY' | 'MODEL_TEST';
+export type ExamType = "WEEKLY" | "MONTHLY" | "MODEL_TEST";
 
 export interface ExamRecord {
   examId: string;
@@ -870,15 +933,15 @@ export interface ExamScore {
 // ======================= CLASS ROUTINE =======================
 
 export type DayOfWeek =
-  | 'Saturday'
-  | 'Sunday'
-  | 'Monday'
-  | 'Tuesday'
-  | 'Wednesday'
-  | 'Thursday'
-  | 'Friday';
+  | "Saturday"
+  | "Sunday"
+  | "Monday"
+  | "Tuesday"
+  | "Wednesday"
+  | "Thursday"
+  | "Friday";
 
-export type RoutineSubjectMode = 'SUBJECT_WISE' | 'AS_PER_REQUIRED';
+export type RoutineSubjectMode = "SUBJECT_WISE" | "AS_PER_REQUIRED";
 
 export interface ClassRoutineSlot {
   slotId: string;
@@ -906,7 +969,7 @@ export interface StudentPortalAccount {
   studentId: string;
   passwordHash: string;
   passwordSalt: string;
-  status: 'Active' | 'Disabled';
+  status: "Active" | "Disabled";
   mustChangePassword?: boolean;
   lastLoginAt?: string;
   createdAt: string;
@@ -916,13 +979,13 @@ export interface StudentPortalAccount {
 export interface StudentPortalAccountSummary {
   studentId: string;
   hasAccount: boolean;
-  status: 'Active' | 'Disabled';
+  status: "Active" | "Disabled";
   mustChangePassword?: boolean;
   lastLoginAt?: string;
   updatedAt?: string;
 }
 
-export type StudentPaymentRequestStatus = 'Pending' | 'Approved' | 'Rejected';
+export type StudentPaymentRequestStatus = "Pending" | "Approved" | "Rejected";
 
 export interface StudentPaymentRequest {
   requestId: string;
@@ -981,7 +1044,12 @@ export interface WebsiteSettings {
   updatedAt?: string;
 }
 
-export type AdmissionInquiryStatus = 'New' | 'Contacted' | 'Visited' | 'Admitted' | 'Closed';
+export type AdmissionInquiryStatus =
+  | "New"
+  | "Contacted"
+  | "Visited"
+  | "Admitted"
+  | "Closed";
 
 export interface AdmissionInquiry {
   inquiryId: string;
