@@ -88,7 +88,10 @@ import {
   resolveEnrollmentFeePolicy,
   resolveStudentMonthlyGrossFee,
 } from "../../src/lib/subjectRevenue";
-import { syncStudentUnpaidObligationsInPlace } from "../../src/lib/obligationSync";
+import {
+  applyDecemberFeeProrate,
+  syncStudentUnpaidObligationsInPlace,
+} from "../../src/lib/obligationSync";
 import {
   addId,
   cleanupDeletedBatchReferences,
@@ -3019,7 +3022,7 @@ export const mmsService = {
         const primaryBatch = db.batches.find((b) =>
           student.batchIds.includes(b.batchId),
         );
-        const { grossFee: originalFee } = resolveStudentMonthlyGrossFee({
+        const { grossFee: grossMonthlyFee } = resolveStudentMonthlyGrossFee({
           monthlyFeeOverride: student.monthlyFeeOverride,
           enrollmentMode: student.enrollmentMode,
           studentSubjectIds: student.subjectIds,
@@ -3027,6 +3030,12 @@ export const mmsService = {
           subjects: db.subjects,
           teacherAssignments: db.teacherAssignments,
         });
+        // December rule (every year): students are charged for 10 days
+        // only — fee / 30 * 10, rounded — classes after 10 Dec are free.
+        const originalFee = applyDecemberFeeProrate(
+          grossMonthlyFee,
+          input.billingMonth,
+        );
         const { discountAmount, waiverAmount, netPrincipal } =
           calculateNetMonthlyFee({
             originalFee,
