@@ -535,6 +535,34 @@ function normalizeBdPhoneSms_(phone: string): string {
   return p;
 }
 
+// --- সময় 12-ঘণ্টা ফরম্যাটে, দিনের অংশসহ: 16:05 -> "বিকাল ৪:০৫", 09:02 -> "সকাল ৯:০২" ---
+// (অভিভাবকদের অনেকেই 24-ঘণ্টা ফরম্যাট বোঝেন না — Saleh-এর সিদ্ধান্ত 2026-12-08;
+//  GreenwebSms.gs-এর formatTimeBn12_-এর হুবহু একই নিয়ম)
+function formatTimeBnSms_(tapDate: Date): string {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Dhaka",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(tapDate);
+  const h = Number(parts.find((p) => p.type === "hour")?.value || "0") % 24;
+  const mm = parts.find((p) => p.type === "minute")?.value || "00";
+  const part =
+    h < 5
+      ? "রাত"
+      : h < 12
+        ? "সকাল"
+        : h < 15
+          ? "দুপুর"
+          : h < 18
+            ? "বিকাল"
+            : h < 20
+              ? "সন্ধ্যা"
+              : "রাত";
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${part} ${toBanglaDigitsSms_(`${h12}:${mm}`)}`;
+}
+
 // --- মেসেজ বানানো — GreenwebSms.gs-এর buildAttendanceSms_-এর হুবহু একই লেখা ---
 // নাম: নিকনেম থাকলে সেটাই, না থাকলে ভালো নামের প্রথম শব্দ। সবসময় ১ সেগমেন্ট (৭০ অক্ষর)।
 function buildAttendanceSmsText_(
@@ -545,14 +573,7 @@ function buildAttendanceSmsText_(
   const nickname = (student.nickname || "").trim();
   const name =
     nickname || (student.fullName || "").trim().split(/\s+/)[0] || "";
-  const timeBn = toBanglaDigitsSms_(
-    new Intl.DateTimeFormat("en-GB", {
-      timeZone: "Asia/Dhaka",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    }).format(tapDate),
-  );
+  const timeBn = formatTimeBnSms_(tapDate);
   return eventType === "EXIT"
     ? `Mentorium: ${name} আজ ${timeBn}-এ চলে গেছে।`
     : `Mentorium: ${name} আজ ${timeBn}-এ উপস্থিত হয়েছে।`;
