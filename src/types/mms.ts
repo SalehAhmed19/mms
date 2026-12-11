@@ -533,6 +533,26 @@ export type SettlementStatus =
   | "Adjusted"
   | "Reversed";
 
+/**
+ * One partial/full withdrawal (installment) against a teacher settlement or
+ * fixed-salary record. Teachers often take their pay in parts (e.g. ৳200/400/500
+ * at a time); every installment is kept here so the full history survives.
+ * Optional on the parent record: records created before this field existed
+ * simply have no `payments` array and still load normally.
+ */
+export interface TeacherPaymentEntry {
+  paymentId: string;
+  date: string; // YYYY-MM-DD (Asia/Dhaka)
+  amount: number;
+  paymentMethod?: PaymentMethod;
+  referenceNo?: string;
+  note?: string;
+  /** Outstanding balance remaining right after this installment */
+  balanceAfter: number;
+  processedBy: string;
+  recordedAt: string; // ISO timestamp
+}
+
 export interface TeacherSettlement {
   settlementId: string;
   receiptNumber?: string;
@@ -549,6 +569,8 @@ export interface TeacherSettlement {
   paymentMethod?: PaymentMethod;
   referenceNo?: string;
   status: SettlementStatus;
+  /** Installment history — one entry per partial/full withdrawal */
+  payments?: TeacherPaymentEntry[];
   remarks?: string;
   processedBy: string;
   createdAt: string;
@@ -568,6 +590,8 @@ export interface TeacherSalaryRecord {
   paymentMethod?: PaymentMethod;
   referenceNo?: string;
   status: "Paid" | "Partial" | "Pending";
+  /** Installment history — one entry per partial/full withdrawal */
+  payments?: TeacherPaymentEntry[];
   processedBy: string;
   createdAt: string;
 }

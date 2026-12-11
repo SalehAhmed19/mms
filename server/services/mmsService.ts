@@ -4025,7 +4025,11 @@ export const mmsService = {
           "RECORD_NOT_FOUND",
           404,
         );
-      if (input.amount <= 0 || input.amount > settlement.currentPayable) {
+      if (
+        !Number.isFinite(input.amount) ||
+        input.amount <= 0 ||
+        input.amount > settlement.currentPayable
+      ) {
         throw appError(
           `Settlement payment must be between ৳1 and current payable (৳${settlement.currentPayable}).`,
           "VALIDATION_ERROR",
@@ -4054,6 +4058,23 @@ export const mmsService = {
       settlement.status =
         settlement.currentPayable === 0 ? "Settled" : "Partially Settled";
       settlement.updatedAt = new Date().toISOString();
+      // Keep every partial/full withdrawal as its own history entry, so
+      // installment payments (e.g. ৳200/400/500 at a time) stay traceable
+      // instead of only the last payment surviving.
+      settlement.payments = [
+        ...(settlement.payments || []),
+        {
+          paymentId: `PAY-${Date.now()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`,
+          date: settlement.settlementDate || getDhakaDateString(),
+          amount: Math.round(input.amount * 100) / 100,
+          paymentMethod: input.paymentMethod,
+          referenceNo: input.referenceNo,
+          note: input.remarks,
+          balanceAfter: settlement.currentPayable,
+          processedBy: actor.fullName,
+          recordedAt: settlement.updatedAt,
+        },
+      ];
 
       addAudit(
         db,
@@ -4113,7 +4134,11 @@ export const mmsService = {
           "RECORD_NOT_FOUND",
           404,
         );
-      if (input.amount <= 0 || input.amount > salary.outstandingAmount) {
+      if (
+        !Number.isFinite(input.amount) ||
+        input.amount <= 0 ||
+        input.amount > salary.outstandingAmount
+      ) {
         throw appError(
           `Salary payment must be between ৳1 and remaining payable (৳${salary.outstandingAmount}).`,
           "VALIDATION_ERROR",
@@ -4134,6 +4159,22 @@ export const mmsService = {
       salary.referenceNo = input.referenceNo;
       salary.processedBy = actor.fullName;
       salary.status = salary.outstandingAmount === 0 ? "Paid" : "Partial";
+      // Keep every partial/full withdrawal as its own history entry (see
+      // payTeacherSettlement) so installment salary payments stay traceable.
+      salary.payments = [
+        ...(salary.payments || []),
+        {
+          paymentId: `PAY-${Date.now()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`,
+          date: salary.paymentDate || getDhakaDateString(),
+          amount: Math.round(input.amount * 100) / 100,
+          paymentMethod: input.paymentMethod,
+          referenceNo: input.referenceNo,
+          note: input.remarks,
+          balanceAfter: salary.outstandingAmount,
+          processedBy: actor.fullName,
+          recordedAt: new Date().toISOString(),
+        },
+      ];
 
       addAudit(
         db,
