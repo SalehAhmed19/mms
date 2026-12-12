@@ -35,6 +35,13 @@ const studentBaseFieldsSchema = z.object({
     .min(2, "Student full name must be at least 2 characters")
     .max(120),
   nickname: z.string().trim().max(60).optional(),
+  // LCD (16x2) শুধু ASCII দেখাতে পারে — ইংরেজি অক্ষর ও স্পেস, সর্বোচ্চ ১৬ অক্ষর
+  nicknameEn: z
+    .string()
+    .trim()
+    .max(16, "English nickname must be at most 16 characters (LCD line)")
+    .regex(/^[A-Za-z ]*$/, "English nickname: English letters and spaces only")
+    .optional(),
   dateOfBirth: z.string().trim().max(30).optional(),
   gender: optionalGenderSchema,
   bloodGroup: z.string().trim().max(20).optional(),
@@ -104,6 +111,7 @@ export function normalizeNewStudentInput(parsed: CreateStudentInput): Omit<
   return {
     fullName: parsed.fullName,
     nickname: parsed.nickname || undefined,
+    nicknameEn: parsed.nicknameEn || undefined,
     dateOfBirth: parsed.dateOfBirth ?? "",
     gender: parsed.gender,
     bloodGroup: parsed.bloodGroup || undefined,

@@ -108,7 +108,8 @@ export interface Student {
   internalId: string;
   studentId: string; // Permanent MIE-S001
   fullName: string;
-  nickname?: string; // বাসায় ডাকা নাম — guardian SMS-এ এটাই ব্যবহার হয়
+  nickname?: string; // বাসায় ডাকা নাম (বাংলা) — guardian SMS-এ এটাই ব্যবহার হয়
+  nicknameEn?: string; // English nickname — ESP32 LCD display-তে এটাই দেখায় (LCD বাংলা পারে না)
   dateOfBirth: string;
   gender?: "Male" | "Female" | "Other";
   bloodGroup?: string;

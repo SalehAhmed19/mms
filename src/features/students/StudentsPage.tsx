@@ -76,6 +76,12 @@ type StudentRow = Student & {
 const addStudentSchema = z.object({
   fullName: z.string().trim().min(2, "Full name is required"),
   nickname: z.string().optional(),
+  nicknameEn: z
+    .string()
+    .trim()
+    .max(16, "Max 16 characters (LCD line)")
+    .regex(/^[A-Za-z ]*$/, "English letters and spaces only")
+    .optional(),
   dateOfBirth: z.string().optional(),
   gender: z
     .union([z.enum(["Male", "Female", "Other"]), z.literal("")])
@@ -229,6 +235,7 @@ export function StudentsPage() {
     defaultValues: {
       fullName: "",
       nickname: "",
+      nicknameEn: "",
       dateOfBirth: "",
       gender: "",
       presentAddress: "",
@@ -341,6 +348,7 @@ export function StudentsPage() {
         body: {
           fullName: values.fullName.trim(),
           nickname: values.nickname?.trim() || undefined,
+          nicknameEn: values.nicknameEn?.trim() || undefined,
           dateOfBirth: values.dateOfBirth?.trim() || "",
           gender: values.gender || undefined,
           presentAddress: values.presentAddress?.trim() || "",
@@ -1028,7 +1036,18 @@ export function StudentsPage() {
               <input
                 {...form.register("nickname")}
                 className={inputClass}
-                placeholder="e.g. Nafisa — guardian SMS will use this name (optional)"
+                placeholder="যেমন: নাফিসা — guardian SMS-এ এই নাম যাবে (optional)"
+              />
+            </Field>
+            <Field
+              label="Nickname (English — LCD display)"
+              error={form.formState.errors.nicknameEn?.message}
+            >
+              <input
+                {...form.register("nicknameEn")}
+                className={inputClass}
+                maxLength={16}
+                placeholder="e.g. Nafisa — attendance machine LCD will show this (optional)"
               />
             </Field>
             <Field

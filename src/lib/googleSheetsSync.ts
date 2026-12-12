@@ -284,6 +284,7 @@ export function buildWorkbookSnapshotPayload(
         "qrTokenId",
         "createdAt",
         "nickname",
+        "nicknameEn",
       ],
       rows: data.students.map((s) => [
         cell(s.studentId),
@@ -303,6 +304,7 @@ export function buildWorkbookSnapshotPayload(
         cell(s.qrTokenId),
         cell(s.createdAt),
         cell(s.nickname),
+        cell(s.nicknameEn),
       ]),
     },
     Teachers: {

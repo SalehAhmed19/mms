@@ -149,6 +149,7 @@ export function StudentDetailsPage() {
   const [profileForm, setProfileForm] = useState({
     fullName: "",
     nickname: "",
+    nicknameEn: "",
     status: "Active" as StudentStatus,
     dateOfBirth: "",
     gender: "" as "" | "Male" | "Female" | "Other",
@@ -205,6 +206,11 @@ export function StudentDetailsPage() {
     mutationFn: async () => {
       const fullName = profileForm.fullName.trim();
       const nickname = profileForm.nickname.trim();
+      const nicknameEn = profileForm.nicknameEn.trim();
+      if (nicknameEn && !/^[A-Za-z ]{1,16}$/.test(nicknameEn))
+        throw new Error(
+          "English nickname: English letters and spaces only, max 16 characters.",
+        );
       const currentClass = profileForm.currentClass.trim();
       const institution = profileForm.institution.trim();
       const presentAddress = profileForm.presentAddress.trim();
@@ -220,6 +226,7 @@ export function StudentDetailsPage() {
       const payload: Record<string, unknown> = {
         fullName,
         nickname,
+        nicknameEn,
         status: profileForm.status,
         dateOfBirth: profileForm.dateOfBirth.trim(),
         bloodGroup: profileForm.bloodGroup.trim(),
@@ -356,6 +363,7 @@ export function StudentDetailsPage() {
     setProfileForm({
       fullName: st.fullName || "",
       nickname: st.nickname || "",
+      nicknameEn: st.nicknameEn || "",
       status: st.status,
       dateOfBirth: st.dateOfBirth || "",
       gender: st.gender || "",
@@ -1651,7 +1659,21 @@ export function StudentDetailsPage() {
                     setProfileForm({ ...profileForm, nickname: e.target.value })
                   }
                   className={inputClass}
-                  placeholder="Name used at home — guardian SMS will use this (optional)"
+                  placeholder="বাসায় ডাকা নাম — guardian SMS-এ এই নাম যাবে (optional)"
+                />
+              </Field>
+              <Field label="Nickname (English — LCD display)">
+                <input
+                  value={profileForm.nicknameEn}
+                  onChange={(e) =>
+                    setProfileForm({
+                      ...profileForm,
+                      nicknameEn: e.target.value,
+                    })
+                  }
+                  className={inputClass}
+                  maxLength={16}
+                  placeholder="e.g. Nafisa — attendance machine LCD will show this (optional)"
                 />
               </Field>
               <Field label="Status">
