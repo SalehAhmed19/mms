@@ -24,16 +24,19 @@ export class SupabaseError extends Error {
   readonly table?: string;
   readonly operation: string;
 
-  constructor(message: string, init: {
-    status: number;
-    code?: string;
-    details?: string;
-    hint?: string;
-    table?: string;
-    operation: string;
-  }) {
+  constructor(
+    message: string,
+    init: {
+      status: number;
+      code?: string;
+      details?: string;
+      hint?: string;
+      table?: string;
+      operation: string;
+    },
+  ) {
     super(message);
-    this.name = 'SupabaseError';
+    this.name = "SupabaseError";
     this.status = init.status;
     this.code = init.code;
     this.details = init.details;
@@ -54,11 +57,21 @@ export interface SupabaseClientOptions {
 
 export interface SupabaseClient {
   /** All rows of a table, paginated (PostgREST caps a response at 1000). */
-  selectAll<T = Record<string, unknown>>(table: string, order?: string): Promise<T[]>;
+  selectAll<T = Record<string, unknown>>(
+    table: string,
+    order?: string,
+  ): Promise<T[]>;
   /** Rows matching a raw PostgREST query string, e.g. "key=eq.state_version". */
-  select<T = Record<string, unknown>>(table: string, query: string): Promise<T[]>;
+  select<T = Record<string, unknown>>(
+    table: string,
+    query: string,
+  ): Promise<T[]>;
   /** Insert-or-update by primary key, chunked. */
-  upsert(table: string, rows: Record<string, unknown>[], primaryKey: string): Promise<void>;
+  upsert(
+    table: string,
+    rows: Record<string, unknown>[],
+    primaryKey: string,
+  ): Promise<void>;
   /** Delete rows by primary-key values, chunked. */
   deleteByIds(table: string, primaryKey: string, ids: unknown[]): Promise<void>;
 }
@@ -66,30 +79,63 @@ export interface SupabaseClient {
 const PAGE_SIZE = 1000;
 const WRITE_CHUNK = 200;
 
-export function resolveSupabaseEnv(options?: SupabaseClientOptions): { url: string; key: string } {
-  const url = (options?.url ?? process.env.SUPABASE_URL ?? '').trim().replace(/\/$/, '');
-  const key = (options?.key
-    ?? process.env.SUPABASE_SECRET_KEY
-    ?? process.env.SUPABASE_SERVICE_ROLE_KEY
-    ?? '').trim();
+/**
+ * PostgREST bulk insert/upsert requires every object in the array to have
+ * exactly the same keys ("All object keys must match", HTTP 400). Rows from
+ * stateMapping omit undefined optional fields, so one batch can mix key
+ * sets (e.g. nfc_cards with/without `label`/`revoked_at` — live bug
+ * 2026-12-12 when linking a card). Group rows by key-set signature so each
+ * request is homogeneous. Grouping (not null-filling) preserves semantics:
+ * an omitted column keeps its DB default on insert and its stored value on
+ * update, whereas an invented null would overwrite data and can violate
+ * NOT NULL DEFAULT columns.
+ */
+export function groupRowsByKeySet(
+  rows: Record<string, unknown>[],
+): Record<string, unknown>[][] {
+  const groups = new Map<string, Record<string, unknown>[]>();
+  for (const row of rows) {
+    const signature = Object.keys(row).sort().join("\u0000");
+    const group = groups.get(signature);
+    if (group) group.push(row);
+    else groups.set(signature, [row]);
+  }
+  return [...groups.values()];
+}
+
+export function resolveSupabaseEnv(options?: SupabaseClientOptions): {
+  url: string;
+  key: string;
+} {
+  const url = (options?.url ?? process.env.SUPABASE_URL ?? "")
+    .trim()
+    .replace(/\/$/, "");
+  const key = (
+    options?.key ??
+    process.env.SUPABASE_SECRET_KEY ??
+    process.env.SUPABASE_SERVICE_ROLE_KEY ??
+    ""
+  ).trim();
   if (!url || !key) {
     throw new SupabaseError(
-      'Supabase is not configured: set SUPABASE_URL and SUPABASE_SECRET_KEY ' +
-      '(or SUPABASE_SERVICE_ROLE_KEY) in the server environment.',
-      { status: 0, operation: 'configure' },
+      "Supabase is not configured: set SUPABASE_URL and SUPABASE_SECRET_KEY " +
+        "(or SUPABASE_SERVICE_ROLE_KEY) in the server environment.",
+      { status: 0, operation: "configure" },
     );
   }
   return { url, key };
 }
 
-export function createSupabaseClient(options?: SupabaseClientOptions): SupabaseClient {
+export function createSupabaseClient(
+  options?: SupabaseClientOptions,
+): SupabaseClient {
   const { url, key } = resolveSupabaseEnv(options);
   const timeoutMs = options?.timeoutMs ?? 15_000;
   const fetchImpl = options?.fetchImpl ?? fetch;
 
   const headers = (extra?: Record<string, string>): Record<string, string> => ({
     apikey: key,
-    ...(key.startsWith('sb_secret_') ? {} : { Authorization: `Bearer ${key}` }),
+    ...(key.startsWith("sb_secret_") ? {} : { Authorization: `Bearer ${key}` }),
     ...extra,
   });
 
@@ -106,15 +152,17 @@ export function createSupabaseClient(options?: SupabaseClientOptions): SupabaseC
       res = await fetchImpl(`${url}/rest/v1/${path}`, {
         method: init.method,
         headers: headers({
-          ...(init.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+          ...(init.body !== undefined
+            ? { "Content-Type": "application/json" }
+            : {}),
           ...(init.prefer ? { Prefer: init.prefer } : {}),
-          ...(init.range ? { Range: init.range, 'Range-Unit': 'items' } : {}),
+          ...(init.range ? { Range: init.range, "Range-Unit": "items" } : {}),
         }),
         body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
         signal: controller.signal,
       });
     } catch (err) {
-      const timedOut = err instanceof Error && err.name === 'AbortError';
+      const timedOut = err instanceof Error && err.name === "AbortError";
       throw new SupabaseError(
         timedOut
           ? `Supabase ${operation} on ${table} timed out after ${timeoutMs}ms`
@@ -127,11 +175,20 @@ export function createSupabaseClient(options?: SupabaseClientOptions): SupabaseC
 
     const text = await res.text();
     if (!res.ok) {
-      let parsed: { message?: string; code?: string; details?: string; hint?: string } = {};
-      try { parsed = JSON.parse(text); } catch { /* non-JSON error body */ }
+      let parsed: {
+        message?: string;
+        code?: string;
+        details?: string;
+        hint?: string;
+      } = {};
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        /* non-JSON error body */
+      }
       throw new SupabaseError(
         `Supabase ${operation} on ${table} failed (HTTP ${res.status}): ` +
-        (parsed.message ?? text.slice(0, 500)),
+          (parsed.message ?? text.slice(0, 500)),
         {
           status: res.status,
           code: parsed.code,
@@ -146,44 +203,63 @@ export function createSupabaseClient(options?: SupabaseClientOptions): SupabaseC
   }
 
   return {
-    async selectAll<T = Record<string, unknown>>(table: string, order?: string): Promise<T[]> {
+    async selectAll<T = Record<string, unknown>>(
+      table: string,
+      order?: string,
+    ): Promise<T[]> {
       const rows: T[] = [];
       for (let offset = 0; ; offset += PAGE_SIZE) {
-        const query = `select=*${order ? `&order=${encodeURIComponent(order)}` : ''}`;
-        const page = await request('select', table, `${table}?${query}`, {
-          method: 'GET',
+        const query = `select=*${order ? `&order=${encodeURIComponent(order)}` : ""}`;
+        const page = (await request("select", table, `${table}?${query}`, {
+          method: "GET",
           range: `${offset}-${offset + PAGE_SIZE - 1}`,
-        }) as T[];
+        })) as T[];
         rows.push(...page);
         if (page.length < PAGE_SIZE) return rows;
       }
     },
 
-    async select<T = Record<string, unknown>>(table: string, query: string): Promise<T[]> {
-      return request('select', table, `${table}?${query}`, { method: 'GET' }) as Promise<T[]>;
+    async select<T = Record<string, unknown>>(
+      table: string,
+      query: string,
+    ): Promise<T[]> {
+      return request("select", table, `${table}?${query}`, {
+        method: "GET",
+      }) as Promise<T[]>;
     },
 
     async upsert(table, rows, primaryKey) {
-      for (let i = 0; i < rows.length; i += WRITE_CHUNK) {
-        await request('upsert', table,
-          `${table}?on_conflict=${encodeURIComponent(primaryKey)}`, {
-            method: 'POST',
-            body: rows.slice(i, i + WRITE_CHUNK),
-            prefer: 'resolution=merge-duplicates,return=minimal',
-          });
+      for (const group of groupRowsByKeySet(rows)) {
+        for (let i = 0; i < group.length; i += WRITE_CHUNK) {
+          await request(
+            "upsert",
+            table,
+            `${table}?on_conflict=${encodeURIComponent(primaryKey)}`,
+            {
+              method: "POST",
+              body: group.slice(i, i + WRITE_CHUNK),
+              prefer: "resolution=merge-duplicates,return=minimal",
+            },
+          );
+        }
       }
     },
 
     async deleteByIds(table, primaryKey, ids) {
       for (let i = 0; i < ids.length; i += WRITE_CHUNK) {
-        const list = ids.slice(i, i + WRITE_CHUNK)
+        const list = ids
+          .slice(i, i + WRITE_CHUNK)
           .map((id) => `"${String(id).replace(/"/g, '\\"')}"`)
-          .join(',');
-        await request('delete', table,
-          `${table}?${encodeURIComponent(primaryKey)}=in.(${encodeURIComponent(list)})`, {
-            method: 'DELETE',
-            prefer: 'return=minimal',
-          });
+          .join(",");
+        await request(
+          "delete",
+          table,
+          `${table}?${encodeURIComponent(primaryKey)}=in.(${encodeURIComponent(list)})`,
+          {
+            method: "DELETE",
+            prefer: "return=minimal",
+          },
+        );
       }
     },
   };
