@@ -1,4 +1,3 @@
-// Patched 2026-12-12 (login-fix): original api.ts + JSON error handler only.
 import express from 'express';
 import serverless from 'serverless-http';
 import { createApiRouter } from '../../server/controllers/apiRouter';
@@ -41,18 +40,6 @@ const apiRouter = createApiRouter();
 app.use('/api/v1', apiRouter);
 app.use('/.netlify/functions/api', apiRouter);
 app.use('/', apiRouter);
-
-// JSON error handler: hydrate/backend failures must reach the frontend as
-// JSON with a readable message, not Express's default HTML error page
-// (which the login screen can only show as "Unable to sign in").
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  const message = err instanceof Error ? err.message : 'Internal server error';
-  console.error('[api] request failed:', err);
-  if (!res.headersSent) {
-    res.status(500).json({ success: false, error: message });
-  }
-});
 
 const serverlessHandler = serverless(app);
 
