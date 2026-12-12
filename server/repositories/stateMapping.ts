@@ -531,6 +531,15 @@ function valuesEqual(a: unknown, b: unknown): boolean {
   if (typeof a === 'object' && typeof b === 'object' && a !== null && b !== null) {
     return JSON.stringify(a) === JSON.stringify(b);
   }
+  // Same instant, different ISO spelling (PostgREST '+00:00' vs 'Z',
+  // fractional seconds) compares equal. Guarded to ISO-like strings so
+  // plain dates/ids never take this path.
+  if (typeof a === 'string' && typeof b === 'string' &&
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(a) &&
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(b)) {
+    const ta = Date.parse(a); const tb = Date.parse(b);
+    if (Number.isFinite(ta) && Number.isFinite(tb)) return ta === tb;
+  }
   // numeric string vs number (PostgREST) compares equal
   if ((typeof a === 'number' || typeof a === 'string') &&
       (typeof b === 'number' || typeof b === 'string') &&

@@ -216,7 +216,12 @@ export class SupabaseMmsRepository {
       includeDefaultOffers: Boolean(state.systemSettings?.demoMode),
     });
     this.db = state;
-    this.baselineRows = rows;
+    // Baseline MUST be the normalised round-trip of the hydrated state,
+    // not the raw DB rows: PostgREST returns timestamptz as
+    // '2026-12-12T10:00:00+00:00' while stateToRows emits '...Z', so a raw
+    // baseline makes ~every row look changed and the first persist
+    // (login) upserts thousands of rows -> Netlify 10s timeout -> 502.
+    this.baselineRows = stateToRows(state as unknown as MmsStateLike);
     this.baselineVersion = state.stateVersion ?? 0;
     this.hydrated = true;
     this.lastLoadAt = Date.now();
