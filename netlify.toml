@@ -8,6 +8,12 @@
   included_files = ["apps-script/src/Code.gs"]
 
 [[redirects]]
+  from = "/api/v1/device/*"
+  to = "/.netlify/functions/device-tap"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/api/v1/*"
   to = "/.netlify/functions/api/:splat"
   status = 200
