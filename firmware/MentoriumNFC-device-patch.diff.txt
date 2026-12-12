@@ -1,0 +1,59 @@
+MentoriumNFC.ino — device endpoint patch (Apps Script -> Netlify/Supabase)
+Only the URL + secret transport change. LCD/chime/cache/parity logic untouched.
+Replace <YOUR-SITE> and <NEW-DEVICE-SECRET> with your own values.
+Never paste the real secret into chat or GitHub.
+
+======================================================================
+1) Constants at the top of the sketch
+======================================================================
+- const char* WEB_APP_URL   = "https://script.google.com/macros/s/<OLD>/exec";
+- const char* SYNC_SECRET   = "<OLD-SYNC-SECRET>";
++ const char* WEB_APP_URL   = "https://<YOUR-SITE>/api/v1/device/tap";
++ const char* DEVICE_SECRET = "<NEW-DEVICE-SECRET>";  // same value as Netlify env DEVICE_SECRET
+
+======================================================================
+2) fetchDirectory() — card list download
+======================================================================
+- String url = String(WEB_APP_URL) + "?action=nfc.directory&syncSecret=" + urlEncode(SYNC_SECRET);
++ String url = String(WEB_APP_URL) + "?action=nfc.directory";
+  WiFiClientSecure client;
+  client.setInsecure();
+  HTTPClient http;
+  http.begin(client, url);
++ http.addHeader("x-device-secret", DEVICE_SECRET);
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  http.setTimeout(20000);
+  int code = http.GET();
+
+======================================================================
+3) sendAttendance() — tap request
+======================================================================
+- String url = String(WEB_APP_URL) + "?cardUid=" + uidHex +
+-              "&syncSecret=" + urlEncode(SYNC_SECRET) +
+-              "&source=ESP32_NFC_UID";
++ String url = String(WEB_APP_URL) + "?cardUid=" + uidHex +
++              "&source=ESP32_NFC_UID";
+
+  WiFiClientSecure client;
+  client.setInsecure();
+  HTTPClient http;
+  http.begin(client, url);
++ http.addHeader("x-device-secret", DEVICE_SECRET);
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  http.setTimeout(20000);
+
+  int code = http.GET();
+
+======================================================================
+Notes
+======================================================================
+- urlEncode() becomes unused; leaving the function in place is fine.
+- Response JSON is byte-shape identical to Code.gs (compact JSON,
+  "success":true, personName / eventType / timestamp fields, and
+  "u":"...","n":"..." directory pairs), so no parsing changes.
+- Errors also return HTTP 200 with "success":false, same as Apps
+  Script; the Auth Failed / Not Recorded LCD screens keep working
+  (auth message now contains lowercase "secret", so the existing
+  msg.indexOf("secret") check actually matches).
+- Rollback: re-upload the previous .ino copy; the old Apps Script
+  endpoint stays alive until you disable it.
