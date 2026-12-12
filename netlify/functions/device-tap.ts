@@ -129,7 +129,3 @@ export default async function handler(
     ),
   );
 }
-
-export const config = {
-  path: ["/api/v1/device/tap", "/api/v1/device/directory"],
-};
