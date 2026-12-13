@@ -37,6 +37,16 @@
 //     one session: tap card = ENTRY, tap tag = EXIT. The "third link
 //     revokes oldest" rule lives in the card-linking (core) code, not
 //     here; this endpoint only ever reads Active bindings.
+//   * Directory (GET ?action=nfc.directory / /api/v1/device/directory)
+//     returns Active cards as { u, n, i }: u = bare-hex UID, n = LCD
+//     display name, i = 1 when the person is currently inside (today's
+//     Asia/Dhaka session: entry set, exit empty, status Present /
+//     Incomplete Session / Late), else 0. The firmware fetches it on
+//     boot so that after a power-cut restart an exit tap shows
+//     "Goodbye", not "Welcome". Both of MIE-T001's items share one
+//     session, so they always carry the same i. (Present alone would
+//     never match a device ENTRY, which sets "Incomplete Session" —
+//     see handleNfcDirectory.)
 //   * Display name for the LCD: students.nickname_en (ASCII) else the
 //     English full name with non-ASCII stripped, else "Student" —
 //     Bangla never reaches the LCD (displayNameOf_ in Code.gs.final).
@@ -265,9 +275,7 @@ async function pgRequest(
 }
 
 function asRows(value: unknown): Record<string, unknown>[] {
-  return Array.isArray(value)
-    ? (value as Record<string, unknown>[])
-    : [];
+  return Array.isArray(value) ? (value as Record<string, unknown>[]) : [];
 }
 
 function str(value: unknown): string {
@@ -295,8 +303,7 @@ function checkDeviceAuth(
   if (headerSecret && constantTimeEquals(headerSecret, expected)) {
     return { ok: true };
   }
-  const allowQuery =
-    (deps.env.DEVICE_ALLOW_QUERY_SECRET || "").trim() === "1";
+  const allowQuery = (deps.env.DEVICE_ALLOW_QUERY_SECRET || "").trim() === "1";
   const querySecret = String(input.querySecret || "");
   if (allowQuery && querySecret && constantTimeEquals(querySecret, expected)) {
     return { ok: true };
@@ -361,9 +368,7 @@ export async function handleDeviceTap(
 
     // 1) Single indexed lookup: Active binding for this card_uid
     //    (uq_nfc_card_uid_active). Both stored spellings checked.
-    const uidVariants = Array.from(
-      new Set([normUid, colonUid(normUid)]),
-    );
+    const uidVariants = Array.from(new Set([normUid, colonUid(normUid)]));
     const orFilter =
       uidVariants.length === 1
         ? `card_uid=eq.${encodeURIComponent(uidVariants[0])}`
@@ -522,16 +527,12 @@ export async function handleDeviceTap(
           `attendance_sessions?attendance_id=eq.${encodeURIComponent(attendanceId)}`,
           {
             person_name: person.personName,
-            entry_timestamp: hadEntry
-              ? str(session.entry_timestamp)
-              : nowIso,
+            entry_timestamp: hadEntry ? str(session.entry_timestamp) : nowIso,
             exit_timestamp: null,
             exit_method: null,
             exit_operator_id: null,
             duration_minutes: null,
-            entry_method: hadEntry
-              ? str(session.entry_method) || "NFC"
-              : "NFC",
+            entry_method: hadEntry ? str(session.entry_method) || "NFC" : "NFC",
             entry_operator_id: hadEntry
               ? str(session.entry_operator_id) || operatorId
               : operatorId,
@@ -734,9 +735,25 @@ export async function handleDeviceTap(
 // ---------------------------------------------------------------------
 // GET ?action=nfc.directory (or /api/v1/device/directory)
 // -> { success, message: "NFC directory fetched",
-//      data: { count, cards: [{ u: "43288831", n: "Rafi" }, ...] } }
+//      data: { count, cards: [{ u: "43288831", n: "Rafi", i: 1 }, ...] } }
+// Same DEVICE_SECRET auth as the tap handler. Only Active cards.
+// i = inside flag: 1 when the person has an open session TODAY
+// (Asia/Dhaka) — entry_timestamp set, exit_timestamp empty, status
+// Present / Incomplete Session / Late — else 0. The firmware fetches
+// the directory on boot, so after a power-cut restart it knows who is
+// already inside and an exit tap shows "Goodbye", not "Welcome".
+// Notes on the status set: a device/QR ENTRY sets "Incomplete
+// Session" (EXIT sets "Present"), so Present-only would report
+// everybody as outside and defeat the flag; Present-open rows (e.g.
+// manual/website entry) and Late-open rows are inside too. Scoping to
+// today keeps historical unclosed "Incomplete Session" rows (15 in
+// the imported history) from marking people inside forever, and
+// mirrors the tap handler, whose ENTRY/EXIT decision also only looks
+// at today's session. MIE-T001's two items resolve to one person_id,
+// so both cards get the same i from the shared session.
 // The firmware substring-parses "u":"..." / "n":"..." pairs, so the
-// JSON must stay compact (JSON.stringify) with u before n.
+// JSON must stay compact (JSON.stringify) with u before n; i rides
+// after n so the "u":"...","n":"..." substring stays contiguous.
 
 export async function handleNfcDirectory(
   input: { headerSecret?: string; querySecret?: string },
@@ -758,20 +775,33 @@ export async function handleNfcDirectory(
       );
     }
 
-    const [cardRowsRaw, studentRowsRaw] = await Promise.all([
-      pgRequest(
-        deps,
-        cfg,
-        "GET",
-        "nfc_cards?select=card_uid,person_id,person_name,person_type&status=eq.Active&order=person_id.asc&limit=1000",
-      ),
-      pgRequest(
-        deps,
-        cfg,
-        "GET",
-        "students?select=student_id,nickname_en&nickname_en=not.is.null&limit=1000",
-      ),
-    ]);
+    const now = deps.now ? deps.now() : new Date();
+    const todayDhaka = dhakaDateString(now);
+
+    const [cardRowsRaw, studentRowsRaw, openSessionRowsRaw] = await Promise.all(
+      [
+        pgRequest(
+          deps,
+          cfg,
+          "GET",
+          "nfc_cards?select=card_uid,person_id,person_name,person_type&status=eq.Active&order=person_id.asc&limit=1000",
+        ),
+        pgRequest(
+          deps,
+          cfg,
+          "GET",
+          "students?select=student_id,nickname_en&nickname_en=not.is.null&limit=1000",
+        ),
+        // Today's open sessions (entered, not yet exited). Status is
+        // filtered below so the inside rule stays readable/testable.
+        pgRequest(
+          deps,
+          cfg,
+          "GET",
+          `attendance_sessions?select=person_id,entry_timestamp,exit_timestamp,status&session_date=eq.${todayDhaka}&entry_timestamp=not.is.null&exit_timestamp=is.null&limit=1000`,
+        ),
+      ],
+    );
 
     const nickEnById = new Map<string, string>();
     for (const st of asRows(studentRowsRaw)) {
@@ -779,7 +809,22 @@ export async function handleNfcDirectory(
       if (st.student_id && nk) nickEnById.set(str(st.student_id), nk);
     }
 
-    const cards: { u: string; n: string }[] = [];
+    const insidePersonIds = new Set<string>();
+    for (const s of asRows(openSessionRowsRaw)) {
+      const status = str(s.status);
+      if (
+        s.person_id &&
+        s.entry_timestamp &&
+        !s.exit_timestamp &&
+        (status === "Present" ||
+          status === "Incomplete Session" ||
+          status === "Late")
+      ) {
+        insidePersonIds.add(str(s.person_id));
+      }
+    }
+
+    const cards: { u: string; n: string; i: 0 | 1 }[] = [];
     for (const c of asRows(cardRowsRaw)) {
       const u = normalizeUid(c.card_uid);
       const personName = str(c.person_name);
@@ -787,6 +832,7 @@ export async function handleNfcDirectory(
       cards.push({
         u,
         n: displayNameOf(personName, nickEnById.get(str(c.person_id))),
+        i: insidePersonIds.has(str(c.person_id)) ? 1 : 0,
       });
     }
 
