@@ -118,7 +118,7 @@ export function PublicExamPromoSection({ lang }: PublicExamPromoSectionProps) {
                     {EXAM_QUESTION_BANK.length}+
                   </div>
                   <div className="text-xs font-medium text-[#6B7280]">
-                    {isBn ? 'বোর্ড ও ভর্তি প্রশ্ন' : 'Curated Questions'}
+                    {isBn ? 'অনুশীলনী প্রশ্ন' : 'Practice Questions'}
                   </div>
                 </div>
                 <div>

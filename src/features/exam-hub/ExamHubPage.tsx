@@ -142,7 +142,7 @@ export function ExamHubPage() {
       ? initialTabParam
       : 'overview';
 
-  const [lang, setLang] = useState<'bn' | 'en'>('bn');
+  const [lang, setLang] = useState<'bn' | 'en'>(() => (typeof window !== 'undefined' && window.localStorage.getItem('mentorium-lang') === 'en' ? 'en' : 'bn'));
   const [activeTab, setActiveTab] = useState<HubTab>(initialTab);
   const [trackFilter, setTrackFilter] = useState<ExamTrackId | 'all'>(initialTrack);
   const [leaderboardTrack, setLeaderboardTrack] = useState<ExamTrackId | 'all'>('all');
@@ -477,7 +477,7 @@ export function ExamHubPage() {
                 <button
                   key={code}
                   type="button"
-                  onClick={() => setLang(code)}
+                  onClick={() => { setLang(code); window.localStorage.setItem('mentorium-lang', code); }}
                   className={`rounded-full px-2 py-1 transition-colors sm:px-2.5 ${
                     lang === code
                       ? 'bg-[#111827] text-white'

@@ -293,7 +293,7 @@ const COPY = {
 } as const;
 
 export function PublicWebsitePage() {
-  const [lang, setLang] = useState<Lang>("bn");
+  const [lang, setLang] = useState<Lang>(() => (typeof window !== "undefined" && window.localStorage.getItem("mentorium-lang") === "en" ? "en" : "bn"));
   const [selectedClass, setSelectedClass] = useState<string>("ALL");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [noticeDismissed, setNoticeDismissed] = useState(false);
@@ -578,7 +578,7 @@ export function PublicWebsitePage() {
                   <button
                     key={code}
                     type="button"
-                    onClick={() => setLang(code)}
+                    onClick={() => { setLang(code); window.localStorage.setItem("mentorium-lang", code); }}
                     className={`relative z-10 rounded-full px-2.5 py-1 transition-colors ${
                       active
                         ? "text-white"
