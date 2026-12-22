@@ -83,7 +83,7 @@ export function normalizeStateForBackup(
       (normalized as Record<string, unknown>)[key] = [];
     }
   }
-  const settings = (state.systemSettings ?? {}) as Record<string, unknown>;
+  const settings = (state.systemSettings ?? {}) as unknown as Record<string, unknown>;
   normalized.systemSettings = {
     institutionNameEn: 'Mentorium: Institute of Excellence',
     institutionNameBn: '',

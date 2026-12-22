@@ -6,6 +6,7 @@ import {
   Copy,
   ExternalLink,
   Globe,
+  GraduationCap,
   Inbox,
   MessageCircle,
   Pencil,
@@ -51,10 +52,31 @@ function inquiryStatusTone(status: AdmissionInquiryStatus): 'info' | 'warning' |
   return 'neutral';
 }
 
+interface ExamHubLearnerLead {
+  accountId: string;
+  fullName: string;
+  phone: string;
+  targetTrack: 'class68' | 'ssc' | 'hsc' | 'admission';
+  institutionName?: string;
+  isMentoriumStudent: boolean;
+  examsCompleted: number;
+  totalXp: number;
+  streakDays: number;
+  lastExamDateDhaka?: string;
+  createdAt: string;
+}
+
+const TRACK_LABELS: Record<ExamHubLearnerLead['targetTrack'], string> = {
+  class68: 'Class 6–8',
+  ssc: 'SSC (9–10)',
+  hsc: 'HSC (11–12)',
+  admission: 'Admission',
+};
+
 export function WebsiteAdminPage() {
   const { notify, language } = useAuth();
   const queryClient = useQueryClient();
-  const [activeTab, setActiveTab] = useState<'inquiries' | 'content'>('inquiries');
+  const [activeTab, setActiveTab] = useState<'inquiries' | 'exam-leads' | 'content'>('inquiries');
   const [copiedUrl, setCopiedUrl] = useState(false);
 
   // Inquiries filter state
@@ -64,6 +86,11 @@ export function WebsiteAdminPage() {
   const [editInquiryStatus, setEditInquiryStatus] = useState<AdmissionInquiryStatus>('New');
   const [editInquiryNotes, setEditInquiryNotes] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<AdmissionInquiry | null>(null);
+
+  // Exam Hub Leads filter state
+  const [examLeadTrack, setExamLeadTrack] = useState<string>('all');
+  const [examLeadSearch, setExamLeadSearch] = useState('');
+  const [copiedPhones, setCopiedPhones] = useState(false);
 
   // CMS form state
   const [cmsForm, setCmsForm] = useState<WebsiteSettings | null>(null);
@@ -94,6 +121,18 @@ export function WebsiteAdminPage() {
     },
   });
 
+  const { data: examLeadsRes, isLoading: examLeadsLoading } = useQuery({
+    queryKey: ['admin-exam-hub-leads', examLeadTrack, examLeadSearch],
+    queryFn: () => {
+      const qs = new URLSearchParams();
+      if (examLeadTrack !== 'all') qs.set('track', examLeadTrack);
+      if (examLeadSearch.trim()) qs.set('search', examLeadSearch.trim());
+      return apiRequest<{ learners: ExamHubLearnerLead[] }>(
+        `/exam-hub/learners${qs.toString() ? `?${qs.toString()}` : ''}`
+      );
+    },
+  });
+
   const { data: websiteRes, isLoading: websiteLoading } = useQuery({
     queryKey: ['admin-website-settings'],
     queryFn: () => apiRequest<{ website: WebsiteSettings }>('/system/website'),
@@ -106,6 +145,7 @@ export function WebsiteAdminPage() {
   }, [websiteRes]);
 
   const inquiries = inquiriesRes?.data?.inquiries ?? [];
+  const examLeads = examLeadsRes?.data?.learners ?? [];
 
   const updateInquiryMutation = useMutation({
     mutationFn: (payload: { id: string; status?: AdmissionInquiryStatus; notes?: string }) =>
@@ -326,6 +366,26 @@ export function WebsiteAdminPage() {
         <button
           type="button"
           role="tab"
+          aria-selected={activeTab === 'exam-leads'}
+          onClick={() => setActiveTab('exam-leads')}
+          className={`h-9 px-4 rounded-[8px] text-[13.5px] font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors ${
+            activeTab === 'exam-leads'
+              ? 'bg-[#243B64] text-white'
+              : 'bg-white border border-[#E7EBF2] text-[#64748B] hover:text-[#172033]'
+          }`}
+        >
+          <GraduationCap className="h-4 w-4" />
+          <span>Exam Hub Leads</span>
+          {examLeads.length > 0 && (
+            <span className="px-1.5 py-0.5 text-[11px] font-bold rounded bg-[#059669] text-white tabular-nums">
+              {examLeads.length}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          role="tab"
           aria-selected={activeTab === 'content'}
           onClick={() => setActiveTab('content')}
           className={`h-9 px-4 rounded-[8px] text-[13.5px] font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors ${
@@ -509,7 +569,158 @@ export function WebsiteAdminPage() {
         </div>
       )}
 
-      {/* TAB 2: WEBSITE CONTENT & ADMISSION OFFERS CMS */}
+      {/* TAB 2: EXAM HUB REGISTERED LEARNER CONTACTS (FOR PROMOTIONAL OFFERS) */}
+      {activeTab === 'exam-leads' && (
+        <div className="space-y-4">
+          <Card className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  ['all', 'All Tracks'],
+                  ['class68', 'Class 6–8'],
+                  ['ssc', 'SSC'],
+                  ['hsc', 'HSC'],
+                  ['admission', 'Admission'],
+                ] as const
+              ).map(([trackKey, label]) => (
+                <button
+                  key={trackKey}
+                  type="button"
+                  onClick={() => setExamLeadTrack(trackKey)}
+                  className={`h-8 px-3 rounded-[8px] text-[12.5px] font-semibold cursor-pointer transition-colors ${
+                    examLeadTrack === trackKey
+                      ? 'bg-[#EEF2FF] text-[#4263EB] border border-[#C7D2FE]'
+                      : 'bg-[#F8FAFC] text-[#64748B] border border-transparent hover:text-[#172033]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-full sm:w-64">
+                <Search className="h-4 w-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={examLeadSearch}
+                  onChange={(e) => setExamLeadSearch(e.target.value)}
+                  placeholder="Search name, mobile, institution..."
+                  aria-label="Search exam hub leads"
+                  className={`${inputClass} pl-9`}
+                />
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={examLeads.length === 0}
+                onClick={async () => {
+                  const uniquePhones = Array.from(new Set(examLeads.map((l) => l.phone))).join(', ');
+                  try {
+                    await navigator.clipboard.writeText(uniquePhones);
+                    setCopiedPhones(true);
+                    notify({
+                      variant: 'success',
+                      title: 'Mobile numbers copied',
+                      description: `Copied ${examLeads.length} mobile number(s) for promotional campaigns.`,
+                    });
+                    window.setTimeout(() => setCopiedPhones(false), 2200);
+                  } catch {
+                    notify({
+                      variant: 'error',
+                      title: 'Copy failed',
+                      description: 'Could not access clipboard.',
+                    });
+                  }
+                }}
+              >
+                {copiedPhones ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                <span>{copiedPhones ? 'Copied!' : 'Copy All Numbers'}</span>
+              </Button>
+            </div>
+          </Card>
+
+          <Card className="overflow-hidden">
+            {examLeadsLoading ? (
+              <div className="p-5">
+                <LoadingSkeleton rows={5} />
+              </div>
+            ) : examLeads.length === 0 ? (
+              <EmptyState
+                title="No Exam Hub registrations yet"
+                description="Students who register with their mobile number on /exam will appear here for counseling and promotional offers."
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-[#E7EBF2] bg-[#F8FAFC] text-[12px] font-semibold text-[#64748B] uppercase tracking-wider">
+                      <th className="py-3 px-4">Learner</th>
+                      <th className="py-3 px-4">Mobile Number</th>
+                      <th className="py-3 px-4">Target Track</th>
+                      <th className="py-3 px-4">Activity</th>
+                      <th className="py-3 px-4">Registered</th>
+                      <th className="py-3 px-4 text-right">Quick Outreach</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#EEF2F7] text-[13.5px]">
+                    {examLeads.map((lead) => (
+                      <tr key={lead.accountId} className="hover:bg-[#F8FAFC]/80">
+                        <td className="py-3.5 px-4">
+                          <div className="font-semibold text-[#172033]">{lead.fullName}</div>
+                          {lead.institutionName && (
+                            <div className="text-[12px] text-[#64748B]">{lead.institutionName}</div>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 font-mono text-[13px] font-semibold text-[#243B64] tabular-nums">
+                          {lead.phone}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <StatusBadge
+                            status={TRACK_LABELS[lead.targetTrack] || lead.targetTrack}
+                            tone="info"
+                          />
+                        </td>
+                        <td className="py-3.5 px-4 text-[12.5px] text-[#475569] tabular-nums">
+                          {lead.examsCompleted} exams · {lead.totalXp} XP
+                        </td>
+                        <td className="py-3.5 px-4 text-[12.5px] text-[#64748B] tabular-nums">
+                          {new Date(lead.createdAt).toLocaleDateString()}
+                        </td>
+                        <td className="py-3.5 px-4 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            <a
+                              href={buildSafeTelHref(lead.phone)}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] border border-[#E7EBF2] bg-white text-[#243B64] hover:bg-[#F1F5F9]"
+                              aria-label={`Call ${lead.fullName}`}
+                            >
+                              <Phone className="h-3.5 w-3.5" />
+                            </a>
+                            <a
+                              href={buildSafeWhatsappHref(
+                                lead.phone,
+                                `Assalamu Alaikum ${lead.fullName}, Mentorium Exam Hub theke shubheccha!`,
+                              )}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] border border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D] hover:bg-[#DCFCE7]"
+                              aria-label={`WhatsApp ${lead.fullName}`}
+                            >
+                              <MessageCircle className="h-3.5 w-3.5" />
+                            </a>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {/* TAB 3: WEBSITE CONTENT & ADMISSION OFFERS CMS */}
       {activeTab === 'content' && (
         <div className="space-y-6">
           {websiteLoading || !cmsForm ? (

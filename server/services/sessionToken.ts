@@ -5,7 +5,8 @@ export interface SignedSessionPayload {
   uid: string;
   role: UserRole;
   studentId?: string;
-  scope?: 'NFC_COMPANION';
+  examAccountId?: string;
+  scope?: 'NFC_COMPANION' | 'EXAM_HUB';
   iat: number;
   exp: number;
   jti: string;

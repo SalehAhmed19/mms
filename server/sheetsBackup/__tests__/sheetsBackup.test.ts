@@ -342,7 +342,7 @@ describe('runSheetsBackup', () => {
 
   it('refuses demo/testing-mode state', async () => {
     const state = fixtureWithNicknames();
-    (state.systemSettings as Record<string, unknown>).demoMode = true;
+    (state.systemSettings as unknown as Record<string, unknown>).demoMode = true;
     const { actions, client } = mockClient(() => ({}));
     const result = await runSheetsBackup('manual', {
       getState: () => state,

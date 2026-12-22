@@ -1,4 +1,10 @@
-export type CourseDioramaTheme = 'science' | 'ict' | 'math' | 'exam' | 'language';
+export type CourseDioramaTheme =
+  | 'science'
+  | 'ict'
+  | 'math'
+  | 'exam'
+  | 'language'
+  | 'medical';
 
 export interface CourseThemeInput {
   name?: string;
@@ -24,6 +30,7 @@ const THEME_SYMBOLS: Record<CourseDioramaTheme, string[]> = {
   math: ['π', '∑', '∞', '△', '√'],
   exam: ['★', '✦', '▲', '●', '🏆'],
   language: ['Aa', '✎', '✦', '★', '♪'],
+  medical: ['✚', '♥', '✦', '●', '★'],
 };
 
 const THEME_COLORS: Record<CourseDioramaTheme, string[]> = {
@@ -32,6 +39,7 @@ const THEME_COLORS: Record<CourseDioramaTheme, string[]> = {
   math: ['#F59E0B', '#FF5A36', '#6366F1', '#10B981', '#EC4899'],
   exam: ['#059669', '#F59E0B', '#FF5A36', '#6366F1', '#0EA5E9'],
   language: ['#EC4899', '#FF5A36', '#8B5CF6', '#10B981', '#F59E0B'],
+  medical: ['#E11D48', '#14B8A6', '#0EA5E9', '#F43F5E', '#10B981'],
 };
 
 /**

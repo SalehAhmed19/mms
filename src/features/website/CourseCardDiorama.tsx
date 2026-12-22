@@ -11,6 +11,7 @@ interface CourseCardDioramaProps {
   theme: CourseDioramaTheme;
   lang: 'bn' | 'en';
   courseName: string;
+  size?: 'default' | 'compact';
 }
 
 interface ActiveBurst {
@@ -54,14 +55,25 @@ const STAGE_STYLES: Record<
     badgeTextBn: 'ট্যাপ করুন · ফ্লাইট লুপ!',
     badgeTextEn: 'Tap · Fly Paper Plane!',
   },
+  medical: {
+    bg: 'radial-gradient(circle at 22% 24%, rgba(225,29,72,0.18), transparent 55%), radial-gradient(circle at 78% 76%, rgba(20,184,166,0.22), transparent 55%), linear-gradient(135deg, #FFF1F2 0%, #F0FDFA 100%)',
+    accent: '#E11D48',
+    badgeTextBn: 'ট্যাপ করুন · ডিএনএ পালস!',
+    badgeTextEn: 'Tap · Pulse DNA Helix!',
+  },
 };
 
 /**
- * Playable 3D/2D Interactive Mini-Stage embedded at the top of every Active Course Card.
+ * Playable 3D/2D Interactive Mini-Stage embedded at the top of every Active Course & Exam Card.
  * Features cursor-driven 3D depth parallax, continuous ambient 2D/3D choreography,
  * and click/tap physics reactions with themed particle bursts.
  */
-export function CourseCardDiorama({ theme, lang, courseName }: CourseCardDioramaProps) {
+export function CourseCardDiorama({
+  theme,
+  lang,
+  courseName,
+  size = 'default',
+}: CourseCardDioramaProps) {
   const uid = useId().replace(/:/g, '');
   const dotsPatternId = `dots-${theme}-${uid}`;
   const flaskGradId = `flaskLiquid-${uid}`;
@@ -154,7 +166,9 @@ export function CourseCardDiorama({ theme, lang, courseName }: CourseCardDiorama
         }
       }}
       style={{ background: styleMeta.bg, perspective: 700 }}
-      className="group/stage relative h-44 w-full cursor-pointer select-none overflow-hidden border-b border-[#111827]/[0.06] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#6366F1]"
+      className={`group/stage relative w-full cursor-pointer select-none overflow-hidden border-b border-[#111827]/[0.06] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#6366F1] ${
+        size === 'compact' ? 'h-32' : 'h-44'
+      }`}
     >
       {/* Subtle 2D grid dots background depth layer */}
       <motion.div
@@ -620,6 +634,81 @@ export function CourseCardDiorama({ theme, lang, courseName }: CourseCardDiorama
               <polygon points="44,6 22,28 28,44" fill="#F59E0B" />
               <polygon points="22,28 19,39 27,32" fill="#C83516" />
             </svg>
+          </motion.div>
+        </div>
+      )}
+
+      {/* THEME 6: MEDICAL / BIOLOGY — 3D Twisting DNA Double Helix + Live ECG Pulse + Medical Emblem */}
+      {theme === 'medical' && (
+        <div className="relative flex h-full w-full items-center justify-center gap-6">
+          {/* Animated Background ECG Heartbeat Line */}
+          <motion.svg
+            style={{ x: midX, y: midY }}
+            viewBox="0 0 320 140"
+            fill="none"
+            className="pointer-events-none absolute inset-0 h-full w-full"
+          >
+            <motion.path
+              d="M0 78 H70 L84 78 L96 42 L110 108 L124 60 L134 78 H192 L206 78 L218 48 L230 102 L242 64 L252 78 H320"
+              stroke="#E11D48"
+              strokeWidth="2.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeOpacity="0.32"
+              strokeDasharray="16 8"
+              animate={{ strokeDashoffset: [0, -72] }}
+              transition={{ duration: isTurbo ? 0.9 : 3.8, repeat: Infinity, ease: 'linear' }}
+            />
+          </motion.svg>
+
+          {/* 3D Rotating DNA Double Helix Stack */}
+          <motion.div
+            style={{ x: midX, y: midY, transformStyle: 'preserve-3d' }}
+            animate={isTurbo ? { scale: [1, 1.15, 1] } : { y: [0, -4, 0] }}
+            transition={{ duration: isTurbo ? 0.65 : 3.4, repeat: isTurbo ? 0 : Infinity, ease: 'easeInOut' }}
+            className="relative flex h-28 w-24 flex-col justify-between py-1"
+          >
+            {[0, 1, 2, 3, 4, 5].map((rung) => (
+              <motion.div
+                key={rung}
+                animate={{
+                  rotateY: isTurbo ? [rung * 36, rung * 36 + 360] : [rung * 36, rung * 36 + 360],
+                }}
+                transition={{
+                  duration: isTurbo ? 1.1 : 4.8,
+                  repeat: Infinity,
+                  ease: 'linear',
+                }}
+                style={{ transformStyle: 'preserve-3d' }}
+                className="relative flex h-3.5 w-full items-center justify-between"
+              >
+                <span className="h-3.5 w-3.5 rounded-full bg-gradient-to-br from-[#E11D48] to-[#FB7185] shadow-sm" />
+                <span className="h-[2.5px] flex-1 bg-gradient-to-r from-[#E11D48]/60 via-[#94A3B8]/50 to-[#14B8A6]/60" />
+                <span className="h-3.5 w-3.5 rounded-full bg-gradient-to-br from-[#14B8A6] to-[#0EA5E9] shadow-sm" />
+              </motion.div>
+            ))}
+          </motion.div>
+
+          {/* 3D Floating Medical Shield Emblem */}
+          <motion.div
+            style={{ x: frontX, y: frontY, rotateX: cubeRotateX, rotateY: cubeRotateY, transformStyle: 'preserve-3d' }}
+            animate={
+              isTurbo
+                ? { scale: [1, 1.24, 0.96, 1], rotateZ: [0, -10, 10, 0] }
+                : { y: [0, -7, 0], scale: [1, 1.04, 1] }
+            }
+            transition={{ duration: isTurbo ? 0.7 : 2.8, repeat: isTurbo ? 0 : Infinity, ease: 'easeInOut' }}
+            className="relative flex h-20 w-20 items-center justify-center rounded-2xl bg-gradient-to-br from-[#E11D48] via-[#F43F5E] to-[#FB7185] shadow-[0_16px_28px_-8px_rgba(225,29,72,0.52)] ring-4 ring-white/85"
+          >
+            <svg viewBox="0 0 48 48" className="h-11 w-11 text-white drop-shadow-xs">
+              <rect x="19" y="8" width="10" height="32" rx="3" fill="currentColor" />
+              <rect x="8" y="19" width="32" height="10" rx="3" fill="currentColor" />
+            </svg>
+            <motion.span
+              animate={{ scale: [1, 1.45, 1], opacity: [0.55, 0, 0.55] }}
+              transition={{ duration: isTurbo ? 0.55 : 2.1, repeat: Infinity }}
+              className="pointer-events-none absolute -inset-1.5 rounded-2xl border-2 border-[#E11D48]/50"
+            />
           </motion.div>
         </div>
       )}

@@ -34,6 +34,7 @@ import { LogicGateLab3D } from "./LogicGateLab3D";
 import { PublicVisitCounter } from "./PublicVisitCounter";
 import { SkyDash3DGame } from "./SkyDash3DGame";
 import { TiltCard3D } from "./TiltCard3D";
+import { PublicExamPromoSection } from "../exam-hub/PublicExamPromoSection";
 import { classifyCourseDioramaTheme } from "../../lib/courseThemes";
 import { buildPublicSeoMetadata } from "../../lib/seoMeta";
 import campusMentorshipImg from "../../assets/images/mentorium_campus_mentorship_1796169835851.jpg";
@@ -80,6 +81,7 @@ const COPY = {
     navBatches: "ব্যাচ ও সময়সূচি",
     navOffers: "ভর্তি সুবিধা",
     navContact: "যোগাযোগ",
+    navExam: "পরীক্ষা দিন",
     callNow: "কল করুন",
     gameKicker: "ইন্টারেক্টিভ ৩ডি মিনি-গেম",
     gameHeading: "মেন্টরিয়াম স্কাই ড্যাশ ৩ডি খেলুন",
@@ -184,6 +186,7 @@ const COPY = {
     navBatches: "Batches",
     navOffers: "Offers",
     navContact: "Contact",
+    navExam: "Take Exam",
     callNow: "Call Now",
     gameKicker: "Interactive 3D Mini-Game",
     gameHeading: "Play Mentorium Sky Dash 3D",
@@ -554,6 +557,12 @@ export function PublicWebsitePage() {
             >
               {t.navContact}
             </a>
+            <Link
+              to="/exam"
+              className="whitespace-nowrap text-sm font-bold text-[#FF5A36] underline-offset-4 transition-colors hover:text-[#E84723] hover:underline"
+            >
+              {t.navExam}
+            </Link>
           </nav>
 
           {/* Zone 3: Compact Language Toggle + Single Primary CTA */}
@@ -663,6 +672,13 @@ export function PublicWebsitePage() {
                 >
                   {t.navContact}
                 </a>
+                <Link
+                  to="/exam"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="rounded-xl bg-[#FFF5F2] px-3 py-2.5 text-sm font-bold text-[#FF5A36] hover:bg-[#FFE8E0]"
+                >
+                  {t.navExam}
+                </Link>
               </div>
             </motion.div>
           )}
@@ -868,6 +884,9 @@ export function PublicWebsitePage() {
           </motion.div>
         </div>
       </section>
+
+      {/* BRANDED MENTORIUM EXAM & PREPARATION HUB SECTION */}
+      <PublicExamPromoSection lang={lang} />
 
       {/* PLAYABLE 3D MINI-GAME ARCADE SECTION (Mentorium Sky Dash 3D) */}
       <section id="play-3d" className="scroll-mt-20 py-10 sm:py-16">

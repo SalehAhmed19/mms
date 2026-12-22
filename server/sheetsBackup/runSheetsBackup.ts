@@ -240,7 +240,7 @@ async function runSheetsBackupOnce(
     });
   }
 
-  const settings = (state.systemSettings ?? {}) as Record<string, unknown>;
+  const settings = (state.systemSettings ?? {}) as unknown as Record<string, unknown>;
   if (settings.demoMode === true || settings.testingModeEnabled === true) {
     return refused(
       'BACKUP_DEMO_MODE',

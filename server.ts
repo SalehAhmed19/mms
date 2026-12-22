@@ -9,9 +9,9 @@ import { mmsRepository } from './server/repositories/mmsRepository';
 import { injectPublicSeoIntoHtml } from './src/lib/seoMeta';
 
 async function startServer() {
-  // Initialize repository, hydrate from Google Sheet if configured, and sync env-configured admin
-  mmsRepository.load();
+  // Hydrate repository (Supabase when configured, local JSON store fallback in dev) and sync env-configured admin
   await mmsRepository.ensureHydrated();
+  mmsRepository.load();
   await authService.ensureEnvAdminSync();
 
   const app = express();
