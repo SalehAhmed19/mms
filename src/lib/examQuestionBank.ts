@@ -1,7 +1,7 @@
 /*
  * QUESTION SOURCE POLICY (2026-12-22 verification)
  * -------------------------------------------------
- * Seed 72 + expanded batch: 762 HSC ICT real board MCQs (teacher-check-needed) + 846 NCTB-syllabus practice MCQs.
+ * Seed 72 + expanded batch: 762 HSC ICT real board MCQs (teacher-check-needed) + 846 NCTB-syllabus practice MCQs. Total 1680.
  * Their earlier board/university/NCTB source tags had no set,
  * question number or source URL, so they were NOT verifiable and
  * have been relabelled 'Mentorium Practice'.
@@ -56,7 +56,7 @@ export const EXAM_TRACKS: readonly ExamTrackMeta[] = [
     labelEn: 'SSC (Class 9–10)',
     shortBn: 'এসএসসি',
     shortEn: 'SSC',
-    descriptionBn: 'এনসিটিবি বোর্ড সিলেবাস, পদার্থ, রসায়ন, জীববিজ্ঞান, গণিত ও ইংরেজি',
+    descriptionBn: 'এনসিটিবি সিলেবাস অনুযায়ী অনুশীলনী — পদার্থ, রসায়ন, জীববিজ্ঞান, গণিত ও ইংরেজি (যাচাই করা বোর্ড প্রশ্ন পরে যোগ হবে)',
     descriptionEn: 'NCTB syllabus practice model tests (board questions added only after teacher verification)',
     accentHex: '#FF5A36',
   },
@@ -112,59 +112,59 @@ export const CURATED_MODEL_TESTS: readonly CuratedModelTest[] = [
     track: 'ssc',
     titleBn: 'এসএসসি বিজ্ঞান পূর্ণাঙ্গ মডেল টেস্ট',
     titleEn: 'SSC Science Full Model Test',
-    subtitleBn: 'পদার্থবিজ্ঞান, রসায়ন, জীববিজ্ঞান, গণিত ও আইসিটি সমন্বিত বোর্ড স্ট্যান্ডার্ড পরীক্ষা',
-    subtitleEn: 'Board-standard combined test covering Physics, Chemistry, Biology, Math & ICT',
+    subtitleBn: 'পদার্থবিজ্ঞান, রসায়ন, জীববিজ্ঞান, গণিত ও আইসিটি সমন্বিত Mentorium Practice অনুশীলনী',
+    subtitleEn: 'Mentorium Practice combined test covering Physics, Chemistry, Biology, Math & ICT',
     subjectIds: ['physics', 'chemistry', 'biology', 'math', 'ict', 'english'],
     questionCount: 16,
     durationMinutes: 16,
     negativeMarking: 0,
-    examTypeLabelBn: 'বোর্ড মডেল টেস্ট',
-    examTypeLabelEn: 'Board Model Test',
+    examTypeLabelBn: 'প্র্যাকটিস মডেল টেস্ট',
+    examTypeLabelEn: 'Practice Model Test',
     featured: true,
   },
   {
     id: 'mt-hsc-science-final',
     track: 'hsc',
-    titleBn: 'এইচএসসি বিজ্ঞান সাবজেক্ট ফাইনাল',
-    titleEn: 'HSC Science Subject Final',
+    titleBn: 'এইচএসসি বিজ্ঞান প্র্যাকটিস টেস্ট',
+    titleEn: 'HSC Science Practice Test',
     subtitleBn: 'ভেক্টর, জৈব রসায়ন, ক্যালকুলাস, কোষ বিভাজন ও ডিজিটাল ডিভাইস',
     subtitleEn: 'Vectors, Organic Chemistry, Calculus, Cell Biology & Digital Logic',
     subjectIds: ['physics', 'chemistry', 'biology', 'higher-math', 'ict'],
     questionCount: 16,
     durationMinutes: 18,
     negativeMarking: 0.25,
-    examTypeLabelBn: 'লাইভ ফাইনাল মডেল',
-    examTypeLabelEn: 'Live Subject Final',
+    examTypeLabelBn: 'প্র্যাকটিস মডেল',
+    examTypeLabelEn: 'Practice Model',
     featured: true,
   },
   {
     id: 'mt-admission-buet-du',
     track: 'admission',
-    titleBn: 'বুয়েট ও ঢাবি ক-ইউনিট এডমিশন মক',
-    titleEn: 'BUET & DU Ka Admission Mock',
+    titleBn: 'বুয়েট ও ঢাবি ক-ইউনিট ধাঁচের প্র্যাকটিস মক',
+    titleEn: 'BUET & DU Ka Style Practice Mock',
     subtitleBn: 'নেগেটিভ মার্কিং (-০.২৫) সহ পদার্থ, রসায়ন, উচ্চতর গণিত ও জীববিজ্ঞান চ্যালেঞ্জ',
-    subtitleEn: 'Timed admission simulation with -0.25 negative marking across core sciences',
+    subtitleEn: 'Admission-style practice mock with -0.25 negative marking across core sciences',
     subjectIds: ['physics', 'chemistry', 'higher-math', 'biology', 'english'],
     questionCount: 16,
     durationMinutes: 15,
     negativeMarking: 0.25,
-    examTypeLabelBn: 'এডমিশন স্পেশাল',
-    examTypeLabelEn: 'Admission Special',
+    examTypeLabelBn: 'এডমিশন-ধাঁচের প্র্যাকটিস',
+    examTypeLabelEn: 'Admission-Style Practice',
     featured: true,
   },
   {
     id: 'mt-medical-rapid',
     track: 'admission',
-    titleBn: 'মেডিকেল ও ডেন্টাল স্পেশাল টেস্ট',
-    titleEn: 'Medical & Dental Rapid Test',
+    titleBn: 'মেডিকেল ও ডেন্টাল ধাঁচের প্র্যাকটিস টেস্ট',
+    titleEn: 'Medical & Dental Style Practice Test',
     subtitleBn: 'জীববিজ্ঞান, রসায়ন, পদার্থ ও ইংরেজির দ্রুত-গতির এডমিশন প্রস্তুতি',
-    subtitleEn: 'High-speed Medical & Dental test focusing on Biology, Chemistry & English',
+    subtitleEn: 'Medical & Dental style practice test focusing on Biology, Chemistry & English',
     subjectIds: ['biology', 'chemistry', 'physics', 'english', 'gk-bangla'],
     questionCount: 12,
     durationMinutes: 10,
     negativeMarking: 0.25,
-    examTypeLabelBn: 'মেডিকেল মডেল',
-    examTypeLabelEn: 'Medical Model',
+    examTypeLabelBn: 'মেডিকেল-ধাঁচের প্র্যাকটিস',
+    examTypeLabelEn: 'Medical-Style Practice',
   },
   {
     id: 'mt-hsc-ict-math',
@@ -196,8 +196,16 @@ export const CURATED_MODEL_TESTS: readonly CuratedModelTest[] = [
   },
 ];
 
+export const EXAM_QUESTION_COUNT = 1680;
+export const EXAM_QUESTION_COUNT_BY_TRACK: Record<ExamTrackId, number> = {
+  class68: 200,
+  ssc: 259,
+  hsc: 1022,
+  admission: 199,
+};
+
 /**
- * Curated, curriculum-verified NCTB + Admission Question Bank (72 questions).
+ * Question Bank (1680 questions: 72 seed + 1608 expanded).
  * Every question includes bilingual prompt, 4 choices, verified answer key,
  * step-by-step explanation, board/admission provenance tag, and chapter metadata.
  */
@@ -1370,7 +1378,7 @@ export const EXAM_QUESTION_BANK: readonly ExamQuestion[] = [
     correctIndex: 1,
     explanationBn: 'বাংলাদেশের সংবিধান ৪ নভেম্বর ১৯৭২ গণপরিষদে গৃহীত হয় এবং ১৬ ডিসেম্বর ১৯৭২ থেকে কার্যকর হয়।',
     explanationEn: 'Adopted on 4 November 1972, the Constitution of Bangladesh took effect on 16 December 1972.',
-  },,
+  },
   // ===== EXPANDED BANK 2026-12-22: 1608 added =====
 {
   "id": "ict-b-2026-common-regular-1",
@@ -47839,7 +47847,10 @@ export const EXAM_QUESTION_BANK: readonly ExamQuestion[] = [
 ];
 
 export const EXAM_QUESTION_MAP: Record<string, ExamQuestion> = Object.fromEntries(
-  EXAM_QUESTION_BANK.map((q) => [q.id, q]),
+  EXAM_QUESTION_BANK.filter(
+    (q): q is ExamQuestion =>
+      Boolean(q) && Array.isArray(q.optionsBn) && Array.isArray(q.optionsEn),
+  ).map((q) => [q.id, q]),
 );
 
 export function getChaptersForFilter(
@@ -47848,6 +47859,7 @@ export function getChaptersForFilter(
 ): Array<{ chapterBn: string; chapterEn: string; count: number }> {
   const counts = new Map<string, { chapterBn: string; chapterEn: string; count: number }>();
   for (const q of EXAM_QUESTION_BANK) {
+    if (!q || !Array.isArray(q.optionsBn)) continue;
     if (track !== 'all' && q.track !== track) continue;
     if (subjectIds.length > 0 && !subjectIds.includes(q.subjectId)) continue;
     const key = q.chapterEn;

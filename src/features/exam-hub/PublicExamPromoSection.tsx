@@ -12,9 +12,10 @@ import {
 } from 'lucide-react';
 import {
   CURATED_MODEL_TESTS,
-  EXAM_QUESTION_BANK,
+  EXAM_QUESTION_COUNT,
   EXAM_TRACKS,
-} from '../../lib/examQuestionBank';
+} from '../../lib/examMeta';
+import { ExamErrorBoundary } from './ExamErrorBoundary';
 import type { ExamTrackId } from '../../types/examHub';
 import type { CourseDioramaTheme } from '../../lib/courseThemes';
 import { CourseCardDiorama } from '../website/CourseCardDiorama';
@@ -34,7 +35,7 @@ interface PublicExamPromoSectionProps {
   lang: 'bn' | 'en';
 }
 
-export function PublicExamPromoSection({ lang }: PublicExamPromoSectionProps) {
+function PublicExamPromoSectionInner({ lang }: PublicExamPromoSectionProps) {
   const isBn = lang === 'bn';
 
   return (
@@ -115,7 +116,7 @@ export function PublicExamPromoSection({ lang }: PublicExamPromoSectionProps) {
                     className="font-mono text-2xl font-extrabold text-[#111827] tabular-nums"
                     style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}
                   >
-                    {EXAM_QUESTION_BANK.length}+
+                    {EXAM_QUESTION_COUNT}+
                   </div>
                   <div className="text-xs font-medium text-[#6B7280]">
                     {isBn ? 'অনুশীলনী প্রশ্ন' : 'Practice Questions'}
@@ -234,5 +235,13 @@ export function PublicExamPromoSection({ lang }: PublicExamPromoSectionProps) {
         </div>
       </div>
     </section>
+  );
+}
+
+export function PublicExamPromoSection(props: PublicExamPromoSectionProps) {
+  return (
+    <ExamErrorBoundary>
+      <PublicExamPromoSectionInner {...props} />
+    </ExamErrorBoundary>
   );
 }
