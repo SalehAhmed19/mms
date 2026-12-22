@@ -24,7 +24,16 @@ export interface ExamQuestion {
   chapterBn: string;
   chapterEn: string;
   difficulty: ExamDifficulty;
+  /** Display label. 'Mentorium Practice' unless source is verified below. */
   sourceTag: string;
+  /** Serious-source metadata — required before any board/admission tag. */
+  sourceBoard?: string;
+  sourceYear?: number;
+  sourceSet?: string;
+  sourceQuestionNo?: number;
+  sourceUrl?: string;
+  verificationStatus?: 'practice' | 'teacher-check-needed' | 'teacher-checked' | 'flagged';
+  needsImage?: boolean;
   questionBn: string;
   questionEn: string;
   optionsBn: [string, string, string, string];

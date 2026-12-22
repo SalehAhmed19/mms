@@ -76,15 +76,15 @@ export function PublicExamPromoSection({ lang }: PublicExamPromoSectionProps) {
                   ) : (
                     <>
                       Serious <span className="text-[#FF5A36]">Mock Exams</span> &
-                      Board Preparation — Right Inside Mentorium
+                      Exam Preparation — Right Inside Mentorium
                     </>
                   )}
                 </h2>
 
                 <p className="mt-4 max-w-xl text-sm leading-relaxed text-[#4B5563] sm:text-base">
                   {isBn
-                    ? 'বোর্ড ও বিশ্ববিদ্যালয় ভর্তি স্ট্যান্ডার্ড টাইমড মডেল টেস্ট, -০.২৫ নেগেটিভ মার্কিংসহ কাস্টম মক টেস্ট, অধ্যায়ভিত্তিক প্রশ্নব্যাংক, বিস্তারিত ব্যাখ্যা, ভুলের খাতা ও লাইভ মেধাতালিকা — সবকিছু এক প্ল্যাটফর্মে।'
-                    : 'Take timed board & admission model tests, build custom mocks with -0.25 negative marking, revise chapter-wise question banks with step-by-step solutions, track mistakes, and climb the live merit leaderboard.'}
+                    ? 'বোর্ড ও বিশ্ববিদ্যালয় ভর্তি পরীক্ষার ধাঁচে টাইমড অনুশীলনী মডেল টেস্ট, -০.২৫ নেগেটিভ মার্কিংসহ কাস্টম মক টেস্ট, অধ্যায়ভিত্তিক প্রশ্নব্যাংক, বিস্তারিত ব্যাখ্যা, ভুলের খাতা ও লাইভ মেধাতালিকা — সবকিছু এক প্ল্যাটফর্মে।'
+                    : 'Take timed practice model tests in board & admission style, build custom mocks with -0.25 negative marking, revise chapter-wise question banks with step-by-step solutions, track mistakes, and climb the live merit leaderboard.'}
                 </p>
 
                 {/* Primary & Secondary CTAs */}

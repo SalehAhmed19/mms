@@ -624,7 +624,7 @@ export function ExamHubPage() {
                     : 'Mentorium Serious Exam & Preparation Platform'}
                   {' · '}
                   {EXAM_QUESTION_BANK.length}
-                  {isBn ? '+ যাচাইকৃত বোর্ড ও এডমিশন প্রশ্ন' : '+ Verified Board & Admission Qs'}
+                  {isBn ? '+ অনুশীলনী প্রশ্ন (শিক্ষক-যাচাইকৃত বোর্ড প্রশ্ন শীঘ্রই)' : '+ Practice Qs (teacher-verified board Qs coming)'}
                 </p>
                 <h1
                   className="mt-1.5 text-2xl font-extrabold tracking-tight text-[#111827] sm:text-3xl"
@@ -723,8 +723,8 @@ export function ExamHubPage() {
                     </h2>
                     <p className="text-xs text-[#6B7280]">
                       {isBn
-                        ? 'বোর্ড ও ভর্তি পরীক্ষার স্ট্যান্ডার্ড সময় এবং নেগেটিভ মার্কিংসহ পূর্ণাঙ্গ মডেল টেস্ট দিন'
-                        : 'Board & admission-grade timed simulations with instant diagnostic review'}
+                        ? 'বোর্ড ও ভর্তি পরীক্ষার ধাঁচে সময় এবং নেগেটিভ মার্কিংসহ অনুশীলনী মডেল টেস্ট দিন'
+                        : 'Timed practice simulations in board & admission style, with instant diagnostic review'}
                     </p>
                   </div>
 
@@ -1447,7 +1447,7 @@ export function ExamHubPage() {
                   <p className="mt-1 text-xs text-[#6B7280]">
                     {isBn
                       ? 'লগইন করে যেকোনো একটি মডেল বা কাস্টম মক টেস্ট জমা দিলেই আপনার র‍্যাংক এখানে যুক্ত হবে।'
-                      : 'Sign in and submit any Model Test or Custom Mock to publish your verified rank.'}
+                      : 'Sign in and submit any Model Test or Custom Mock to publish your rank.'}
                   </p>
                   <button
                     type="button"
