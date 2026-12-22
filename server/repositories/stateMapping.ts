@@ -381,6 +381,12 @@ export function stateToRows(state: MmsStateLike, options?: StateToRowsOptions): 
   if (state.version !== undefined) meta.push({ key: 'version', value: String(state.version), updated_at: now });
   if (state.stateVersion !== undefined) meta.push({ key: 'state_version', value: String(state.stateVersion), updated_at: now });
   if (state.bootstrapped !== undefined) meta.push({ key: 'bootstrapped', value: String(state.bootstrapped), updated_at: now });
+  if (state.examHubData && typeof state.examHubData === 'object') {
+    const hub = state.examHubData as { accounts?: unknown[]; attempts?: unknown[] };
+    if ((Array.isArray(hub.accounts) && hub.accounts.length > 0) || (Array.isArray(hub.attempts) && hub.attempts.length > 0)) {
+      meta.push({ key: 'exam_hub_data', value: JSON.stringify(hub), updated_at: now });
+    }
+  }
   tables.mms_meta = meta;
   const hashes = Array.isArray(state.publicVisitorHashes) ? state.publicVisitorHashes : [];
   tables.public_visitor_hashes = [...new Set(hashes.map(String))]
@@ -506,6 +512,16 @@ export function rowsToState(rowsByTable: RowsByTable): MmsStateLike {
   state.version = meta.has('version') ? Number(meta.get('version')) : 1;
   state.stateVersion = meta.has('state_version') ? Number(meta.get('state_version')) : 0;
   state.bootstrapped = meta.get('bootstrapped') === 'true';
+  if (meta.has('exam_hub_data')) {
+    try {
+      const parsed = JSON.parse(String(meta.get('exam_hub_data')));
+      if (parsed && typeof parsed === 'object') {
+        state.examHubData = parsed;
+      }
+    } catch {
+      // Ignore malformed legacy meta JSON safely
+    }
+  }
   state.publicVisitorHashes = (rowsByTable.public_visitor_hashes ?? [])
     .map((r) => String(r.visitor_hash));
   return state;

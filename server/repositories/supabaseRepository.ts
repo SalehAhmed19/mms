@@ -36,6 +36,7 @@ import type {
 import { normalizeWebsiteSettings } from '../../src/lib/publicWebsite';
 import { cloneDatabaseForTestingMode } from '../../src/lib/testingMode';
 import type { QuizLeaderboardEntry } from '../../src/lib/academicQuizEngine';
+import type { ExamHubStoreData } from '../../src/types/examHub';
 import {
   createSupabaseClient,
   type SupabaseClient,
@@ -112,6 +113,7 @@ export interface MmsDatabaseSchema {
   admissionInquiries: AdmissionInquiry[];
   quizLeaderboard?: QuizLeaderboardEntry[];
   publicVisitorHashes?: string[];
+  examHubData?: ExamHubStoreData;
   backups: BackupRecord[];
 }
 

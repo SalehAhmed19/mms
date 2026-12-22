@@ -37,6 +37,7 @@ import {
 } from "../services/sessionToken";
 import { mmsService } from "../services/mmsService";
 import { mmsRepository } from "../repositories/mmsRepository";
+import { examHubService } from "../services/examHubService";
 
 const SESSION_COOKIE_MAX_AGE_SEC = 12 * 60 * 60; // 12 hours
 
@@ -704,6 +705,183 @@ export function createApiRouter() {
       });
 
       sendOk(areq, res, "Public website visit tracked", result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  // ======================= PUBLIC EXAM & PREPARATION HUB =======================
+  const examTrackEnum = z.enum(["class68", "ssc", "hsc", "admission"]);
+
+  const examRegisterSchema = z.object({
+    fullName: z.string().trim().min(2, "Full name must be at least 2 characters").max(80),
+    identifier: z.string().trim().min(4, "Enter a valid mobile number or email").max(120),
+    password: z.string().min(6, "Password must be at least 6 characters").max(72),
+    targetTrack: examTrackEnum.default("ssc"),
+    institutionName: z.string().trim().max(100).optional(),
+  });
+
+  const examLoginSchema = z.object({
+    identifier: z.string().trim().min(2).max(120),
+    password: z.string().min(1).max(72),
+  });
+
+  const examAttemptSchema = z.object({
+    mode: z.enum(["model", "custom", "mistakes", "chapter-drill"]),
+    modelTestId: z.string().trim().max(64).optional(),
+    titleBn: z.string().trim().min(1).max(120),
+    titleEn: z.string().trim().min(1).max(120),
+    track: z.enum(["class68", "ssc", "hsc", "admission", "all"]),
+    negativeMarking: z.union([z.literal(0), z.literal(0.25), z.literal(0.5)]),
+    questionIds: z.array(z.string().trim().min(1).max(40)).min(1).max(80),
+    answers: z.record(z.string(), z.number().int().min(0).max(3)),
+    durationSeconds: z.coerce.number().int().min(1).max(14400),
+  });
+
+  const extractExamProfile = (req: Request) => {
+    const authHeader = req.headers.authorization;
+    const bearer = authHeader?.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    if (!bearer) return null;
+    return examHubService.verifyExamToken(bearer);
+  };
+
+  router.post("/public/exam/register", async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      await mmsRepository.ensureHydrated({ allowDuringTestingMode: true });
+      const parsed = examRegisterSchema.parse(req.body || {});
+      const result = await examHubService.registerLearner({
+        fullName: parsed.fullName,
+        identifier: parsed.identifier,
+        password: parsed.password,
+        targetTrack: parsed.targetTrack,
+        institutionName: parsed.institutionName,
+      });
+      sendOk(areq, res, "Exam Hub account created", result, 201);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post("/public/exam/login", async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      await mmsRepository.ensureHydrated({ allowDuringTestingMode: true });
+      const parsed = examLoginSchema.parse(req.body || {});
+      const result = await examHubService.loginLearner({
+        identifier: parsed.identifier,
+        password: parsed.password,
+      });
+      sendOk(areq, res, "Signed in to Exam Hub", result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.get("/public/exam/me", async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      await mmsRepository.ensureHydrated({ allowDuringTestingMode: true });
+      const profile = extractExamProfile(req);
+      if (!profile) {
+        return sendErr(
+          areq,
+          res,
+          401,
+          "AUTH_REQUIRED",
+          "Please sign in to access your Exam Hub profile.",
+        );
+      }
+      sendOk(areq, res, "Exam Hub profile retrieved", { profile });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.patch("/public/exam/profile", async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      await mmsRepository.ensureHydrated({ allowDuringTestingMode: true });
+      const profile = extractExamProfile(req);
+      if (!profile) {
+        return sendErr(areq, res, 401, "AUTH_REQUIRED", "Sign in required.");
+      }
+      const parsed = z
+        .object({
+          targetTrack: examTrackEnum.optional(),
+          institutionName: z.string().trim().max(100).optional(),
+          fullName: z.string().trim().min(2).max(80).optional(),
+        })
+        .parse(req.body || {});
+      const updated = await examHubService.updateProfile(profile.accountId, parsed);
+      sendOk(areq, res, "Profile updated", { profile: updated });
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post("/public/exam/attempts", async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      await mmsRepository.ensureHydrated({ allowDuringTestingMode: true });
+      const profile = extractExamProfile(req);
+      if (!profile) {
+        return sendErr(
+          areq,
+          res,
+          401,
+          "AUTH_REQUIRED",
+          "Sign in to save your exam attempt and update your leaderboard rank.",
+        );
+      }
+      const parsed = examAttemptSchema.parse(req.body || {});
+      const result = await examHubService.submitAttempt(profile.accountId, {
+        mode: parsed.mode,
+        modelTestId: parsed.modelTestId,
+        titleBn: parsed.titleBn,
+        titleEn: parsed.titleEn,
+        track: parsed.track,
+        negativeMarking: parsed.negativeMarking,
+        questionIds: parsed.questionIds,
+        answers: parsed.answers,
+        durationSeconds: parsed.durationSeconds,
+      });
+      sendOk(areq, res, "Exam graded and saved", result, 201);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.post("/public/exam/bookmarks/toggle", async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      await mmsRepository.ensureHydrated({ allowDuringTestingMode: true });
+      const profile = extractExamProfile(req);
+      if (!profile) {
+        return sendErr(areq, res, 401, "AUTH_REQUIRED", "Sign in to bookmark questions.");
+      }
+      const parsed = z.object({ questionId: z.string().trim().min(1).max(40) }).parse(req.body || {});
+      const result = await examHubService.toggleBookmark(profile.accountId, parsed.questionId);
+      sendOk(areq, res, "Bookmark updated", result);
+    } catch (err) {
+      handleError(areq, res, err);
+    }
+  });
+
+  router.get("/public/exam/leaderboard", async (req, res) => {
+    const areq = req as AuthenticatedRequest;
+    try {
+      await mmsRepository.ensureHydrated({ allowDuringTestingMode: true });
+      const rawTrack = String(req.query.track || "all").trim();
+      const validTrack =
+        rawTrack === "class68" ||
+        rawTrack === "ssc" ||
+        rawTrack === "hsc" ||
+        rawTrack === "admission"
+          ? rawTrack
+          : "all";
+      const result = examHubService.getLeaderboard(validTrack);
+      sendOk(areq, res, "Exam leaderboard retrieved", result);
     } catch (err) {
       handleError(areq, res, err);
     }

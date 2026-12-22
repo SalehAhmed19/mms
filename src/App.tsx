@@ -15,6 +15,7 @@ import { getDefaultMmsRoute } from './lib/tabAccess';
 import { AuthPage } from './features/auth/AuthPage';
 import { PublicWebsitePage } from './features/website/PublicWebsitePage';
 import { WebsiteAdminPage } from './features/website/WebsiteAdminPage';
+import { ExamHubPage } from './features/exam-hub/ExamHubPage';
 import { DashboardPage } from './features/dashboard/DashboardPage';
 import { StudentsPage } from './features/students/StudentsPage';
 import { StudentDetailsPage } from './features/students/StudentDetailsPage';
@@ -237,6 +238,14 @@ function MmsAdministrationRoutes() {
   );
 }
 
+function RouteAwarePlayfulCursor() {
+  const location = useLocation();
+  if (location.pathname.startsWith('/exam')) {
+    return null;
+  }
+  return <PlayfulCursor />;
+}
+
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
@@ -246,6 +255,9 @@ export default function App() {
             <Routes>
               {/* Public Institutional Website at root (/) — accessible without authentication */}
               <Route path="/" element={<PublicWebsitePage />} />
+
+              {/* Mentorium Serious Exam & Preparation Hub (/exam) */}
+              <Route path="/exam" element={<ExamHubPage />} />
 
               {/* Mobile NFC Companion Bridge (authenticates via scoped #bridge token or MMS session) */}
               <Route path="/nfc-companion" element={<MobileNfcCompanionPage />} />
@@ -257,7 +269,7 @@ export default function App() {
               <Route path="*" element={<LegacyRedirectFallback />} />
             </Routes>
             <ToastHost />
-            <PlayfulCursor />
+            <RouteAwarePlayfulCursor />
           </BrowserRouter>
         </PrivacyBlurProvider>
       </AuthProvider>
