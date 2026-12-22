@@ -715,14 +715,14 @@ export function createApiRouter() {
 
   const examRegisterSchema = z.object({
     fullName: z.string().trim().min(2, "Full name must be at least 2 characters").max(80),
-    identifier: z.string().trim().min(4, "Enter a valid mobile number or email").max(120),
+    identifier: z.string().trim().min(10, "Enter a valid 11-digit mobile number").max(24),
     password: z.string().min(6, "Password must be at least 6 characters").max(72),
     targetTrack: examTrackEnum.default("ssc"),
     institutionName: z.string().trim().max(100).optional(),
   });
 
   const examLoginSchema = z.object({
-    identifier: z.string().trim().min(2).max(120),
+    identifier: z.string().trim().min(10, "Enter a valid 11-digit mobile number").max(24),
     password: z.string().min(1).max(72),
   });
 
@@ -3863,6 +3863,36 @@ export function createApiRouter() {
         typeof req.query.search === "string" ? req.query.search : undefined;
       const inquiries = mmsService.listAdmissionInquiries({ status, search });
       sendOk(areq, res, "Admission inquiries retrieved", { inquiries });
+    },
+  );
+
+  router.get(
+    "/exam-hub/learners",
+    requireAuth,
+    requirePermission("communication.manage"),
+    async (req, res) => {
+      const areq = req as AuthenticatedRequest;
+      try {
+        await mmsRepository.ensureHydrated({ allowDuringTestingMode: true });
+        const search =
+          typeof req.query.search === "string" ? req.query.search : undefined;
+        const rawTrack =
+          typeof req.query.track === "string" ? req.query.track.trim() : "all";
+        const track =
+          rawTrack === "class68" ||
+          rawTrack === "ssc" ||
+          rawTrack === "hsc" ||
+          rawTrack === "admission"
+            ? rawTrack
+            : "all";
+        const learners = examHubService.listRegisteredLearnersForAdmin({
+          search,
+          track,
+        });
+        sendOk(areq, res, "Exam Hub registered learners retrieved", { learners });
+      } catch (err) {
+        handleError(areq, res, err);
+      }
     },
   );
 

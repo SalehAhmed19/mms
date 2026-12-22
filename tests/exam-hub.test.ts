@@ -14,7 +14,11 @@ import {
   getExamLeagueForXp,
   gradeExamSubmission,
 } from '../src/lib/examEngine';
-import { examHubService, normalizeExamIdentifier } from '../server/services/examHubService';
+import {
+  examHubService,
+  normalizeBdMobileNumber,
+  normalizeExamIdentifier,
+} from '../server/services/examHubService';
 import { mmsRepository } from '../server/repositories/mmsRepository';
 import { rowsToState, stateToRows } from '../server/repositories/stateMapping';
 
@@ -143,34 +147,57 @@ describe('Mentorium Exam Hub — Question Bank & Pure Engine', () => {
   });
 });
 
-describe('Mentorium Exam Hub — Secure Service & Persistence', () => {
-  it('registers, authenticates, grades authoritatively, tracks mistakes/bookmarks, and preserves Supabase mms_meta mapping', async () => {
+describe('Mentorium Exam Hub — Mobile-Only Auth, Secure Service & Persistence', () => {
+  it('validates Bangladeshi mobile numbers strictly and rejects emails or invalid prefixes', () => {
+    assert.equal(normalizeBdMobileNumber('01712345678'), '01712345678');
+    assert.equal(normalizeBdMobileNumber('+8801712345678'), '01712345678');
+    assert.equal(normalizeBdMobileNumber('880 1812-345678'), '01812345678');
+    assert.equal(normalizeBdMobileNumber('০১৯১২৩৪৫৬৭৮'), '01912345678');
+    assert.equal(normalizeBdMobileNumber('student@example.com'), null);
+    assert.equal(normalizeBdMobileNumber('01212345678'), null);
+    assert.equal(normalizeBdMobileNumber('0171234'), null);
+    assert.equal(normalizeExamIdentifier('+8801712345678').phone, '01712345678');
+  });
+
+  it('registers via mobile only, authenticates, grades authoritatively, hides phone on leaderboard, and exposes leads to admin', async () => {
     await mmsRepository.ensureHydrated({ allowDuringTestingMode: true });
     const prevTesting = mmsRepository.isTestingMode();
     if (!prevTesting) {
       await mmsRepository.setTestingMode(true, 'Exam Hub Test');
     }
 
-    const uniqueId = `learner_${Date.now()}@example.com`;
+    const tail = String(Date.now()).slice(-8);
+    const uniqueMobile = `017${tail}`;
     try {
-      assert.equal(normalizeExamIdentifier('+8801712345678').identifier, '01712345678');
+      // Email registration must be rejected
+      await assert.rejects(
+        () =>
+          examHubService.registerLearner({
+            fullName: 'Email Attempt',
+            identifier: 'email_only@example.com',
+            password: 'StrongPassword123',
+            targetTrack: 'hsc',
+          }),
+        /mobile number/i,
+      );
 
       const reg = await examHubService.registerLearner({
         fullName: 'Nafis Rahman',
-        identifier: uniqueId,
+        identifier: `+88${uniqueMobile}`,
         password: 'StrongPassword123',
         targetTrack: 'hsc',
         institutionName: 'Dhaka College',
       });
       assert.ok(reg.token.includes('.'));
       assert.equal(reg.profile.fullName, 'Nafis Rahman');
+      assert.equal(reg.profile.identifier, uniqueMobile);
       assert.equal(reg.profile.targetTrack, 'hsc');
 
       await assert.rejects(
         () =>
           examHubService.registerLearner({
             fullName: 'Duplicate User',
-            identifier: uniqueId,
+            identifier: uniqueMobile,
             password: 'AnotherPassword123',
             targetTrack: 'ssc',
           }),
@@ -180,14 +207,14 @@ describe('Mentorium Exam Hub — Secure Service & Persistence', () => {
       await assert.rejects(
         () =>
           examHubService.loginLearner({
-            identifier: uniqueId,
+            identifier: uniqueMobile,
             password: 'WrongPassword',
           }),
         /incorrect/i,
       );
 
       const login = await examHubService.loginLearner({
-        identifier: uniqueId,
+        identifier: uniqueMobile,
         password: 'StrongPassword123',
       });
       const verified = examHubService.verifyExamToken(login.token);
@@ -238,13 +265,24 @@ describe('Mentorium Exam Hub — Secure Service & Persistence', () => {
       const bm2 = await examHubService.toggleBookmark(reg.profile.accountId, q0.id);
       assert.equal(bm2.bookmarked, false);
 
-      // Leaderboard privacy check
+      // Public leaderboard privacy check (phone & credentials strictly omitted)
       const lb = examHubService.getLeaderboard('hsc');
       const row = lb.leaderboard.find((r) => r.accountId === reg.profile.accountId);
       assert.ok(row, 'Submitted learner should appear on HSC leaderboard');
       assert.equal(row!.displayName, 'Nafis Rahman');
       assert.equal((row as unknown as Record<string, unknown>).passwordHash, undefined);
       assert.equal((row as unknown as Record<string, unknown>).identifier, undefined);
+      assert.equal((row as unknown as Record<string, unknown>).phone, undefined);
+
+      // Admin leads directory check (exposes mobile for promotional outreach, never passwordHash)
+      const adminLeads = examHubService.listRegisteredLearnersForAdmin({
+        track: 'hsc',
+        search: uniqueMobile,
+      });
+      assert.equal(adminLeads.length, 1);
+      assert.equal(adminLeads[0].phone, uniqueMobile);
+      assert.equal(adminLeads[0].examsCompleted, 2);
+      assert.equal((adminLeads[0] as unknown as Record<string, unknown>).passwordHash, undefined);
 
       // Verify stateMapping round-trip preserves examHubData through mms_meta
       const liveDb = mmsRepository.load();
@@ -255,11 +293,11 @@ describe('Mentorium Exam Hub — Secure Service & Persistence', () => {
       const restoredHub = restored.examHubData as { accounts: Array<{ accountId: string }> };
       assert.ok(restoredHub.accounts.some((a) => a.accountId === reg.profile.accountId));
     } finally {
-      // Remove test account cleanly from live store before restoring testing mode
+      // Remove test account cleanly before restoring testing mode
       await mmsRepository.withWriteLock((db) => {
         if (db.examHubData) {
           db.examHubData.accounts = db.examHubData.accounts.filter(
-            (a) => a.identifier !== uniqueId,
+            (a) => a.identifier !== uniqueMobile,
           );
           const validAccs = new Set(db.examHubData.accounts.map((a) => a.accountId));
           db.examHubData.attempts = db.examHubData.attempts.filter((att) =>

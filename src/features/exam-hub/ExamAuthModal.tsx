@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { GraduationCap, Lock, LogIn, UserPlus, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { GraduationCap, Lock, LogIn, Phone, UserPlus, X } from 'lucide-react';
 import type { ExamTrackId, PublicExamProfile } from '../../types/examHub';
 import { EXAM_TRACKS } from '../../lib/examQuestionBank';
 import { loginExamLearner, registerExamLearner } from './examHubApi';
@@ -13,6 +13,32 @@ interface ExamAuthModalProps {
   onAuthenticated: (profile: PublicExamProfile) => void;
 }
 
+const BANGLA_DIGITS: Record<string, string> = {
+  '০': '0',
+  '১': '1',
+  '২': '2',
+  '৩': '3',
+  '৪': '4',
+  '৫': '5',
+  '৬': '6',
+  '৭': '7',
+  '৮': '8',
+  '৯': '9',
+};
+
+function parseClientBdMobile(raw: string): string | null {
+  const ascii = raw.trim().replace(/[০-৯]/g, (c) => BANGLA_DIGITS[c] ?? c);
+  if (/[a-zA-Z@]/.test(ascii)) return null;
+  const digits = ascii.replace(/\D/g, '');
+  let normalized = digits;
+  if (digits.startsWith('880') && digits.length === 13) {
+    normalized = `0${digits.slice(3)}`;
+  } else if (digits.length === 10 && /^1[3-9]\d{8}$/.test(digits)) {
+    normalized = `0${digits}`;
+  }
+  return /^01[3-9]\d{8}$/.test(normalized) ? normalized : null;
+}
+
 export function ExamAuthModal({
   open,
   initialMode = 'login',
@@ -23,12 +49,19 @@ export function ExamAuthModal({
 }: ExamAuthModalProps) {
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
   const [fullName, setFullName] = useState('');
-  const [identifier, setIdentifier] = useState('');
+  const [mobileNumber, setMobileNumber] = useState('');
   const [password, setPassword] = useState('');
   const [targetTrack, setTargetTrack] = useState<ExamTrackId>(defaultTrack);
   const [institutionName, setInstitutionName] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setMode(initialMode);
+      setError(null);
+    }
+  }, [open, initialMode]);
 
   if (!open) return null;
 
@@ -46,14 +79,17 @@ export function ExamAuthModal({
       );
       return;
     }
-    if (identifier.trim().length < 4) {
+
+    const normalizedMobile = parseClientBdMobile(mobileNumber);
+    if (!normalizedMobile) {
       setError(
         isBn
-          ? 'সঠিক মোবাইল নম্বর, ইমেইল বা মেন্টরিয়াম স্টুডেন্ট আইডি দিন।'
-          : 'Please enter a valid mobile number, email, or Mentorium Student ID.',
+          ? 'অনুগ্রহ করে ১১ সংখ্যার সঠিক বাংলাদেশি মোবাইল নম্বর দিন (যেমন: 017XXXXXXXX)।'
+          : 'Please enter a valid 11-digit Bangladeshi mobile number (e.g., 017XXXXXXXX).',
       );
       return;
     }
+
     if (password.length < 6 && mode === 'register') {
       setError(
         isBn
@@ -73,13 +109,13 @@ export function ExamAuthModal({
         mode === 'register'
           ? await registerExamLearner({
               fullName: fullName.trim(),
-              identifier: identifier.trim(),
+              identifier: normalizedMobile,
               password,
               targetTrack,
               institutionName: institutionName.trim() || undefined,
             })
           : await loginExamLearner({
-              identifier: identifier.trim(),
+              identifier: normalizedMobile,
               password,
             });
       onAuthenticated(res.profile);
@@ -128,8 +164,8 @@ export function ExamAuthModal({
             </h2>
             <p className="text-xs text-[#6B7280]">
               {isBn
-                ? 'ফলাফল, ভুলের খাতা, স্ট্রিক ও মেধাতালিকা সংরক্ষণ করুন'
-                : 'Save exam history, mistake notebook, streak & leaderboard rank'}
+                ? 'শুধুমাত্র মোবাইল নম্বর ও পাসওয়ার্ড দিয়ে দ্রুত লগইন বা রেজিস্ট্রেশন করুন'
+                : 'Quick sign in or sign up using only your mobile number & password'}
             </p>
           </div>
         </div>
@@ -172,7 +208,7 @@ export function ExamAuthModal({
             }`}
           >
             <UserPlus className="h-3.5 w-3.5" />
-            <span>{isBn ? 'নতুন একাউন্ট' : 'Create Account'}</span>
+            <span>{isBn ? 'নতুন রেজিস্ট্রেশন' : 'Register'}</span>
           </button>
         </div>
 
@@ -198,29 +234,24 @@ export function ExamAuthModal({
 
           <div>
             <label
-              htmlFor="exam-auth-id"
+              htmlFor="exam-auth-mobile"
               className="mb-1 block text-xs font-semibold text-[#374151]"
             >
-              {mode === 'login'
-                ? isBn
-                  ? 'মোবাইল নম্বর / ইমেইল / মেন্টরিয়াম স্টুডেন্ট আইডি *'
-                  : 'Mobile / Email / Mentorium Student ID *'
-                : isBn
-                  ? 'মোবাইল নম্বর অথবা ইমেইল *'
-                  : 'Mobile Number or Email *'}
+              {isBn ? 'মোবাইল নম্বর (১১ সংখ্যা) *' : 'Mobile Phone Number (11 digits) *'}
             </label>
-            <input
-              id="exam-auth-id"
-              type="text"
-              value={identifier}
-              onChange={(e) => setIdentifier(e.target.value)}
-              placeholder={
-                mode === 'login'
-                  ? '017XXXXXXXX / student@email.com / MIE-S001'
-                  : '017XXXXXXXX or student@email.com'
-              }
-              className="w-full rounded-xl border border-[#111827]/15 bg-[#FFFDF8] px-3.5 py-2.5 text-sm text-[#111827] outline-none transition-colors focus:border-[#FF5A36] focus:bg-white"
-            />
+            <div className="relative">
+              <Phone className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B7280]" />
+              <input
+                id="exam-auth-mobile"
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                value={mobileNumber}
+                onChange={(e) => setMobileNumber(e.target.value)}
+                placeholder="017XXXXXXXX"
+                className="w-full rounded-xl border border-[#111827]/15 bg-[#FFFDF8] py-2.5 pl-10 pr-3.5 font-mono text-sm text-[#111827] outline-none transition-colors focus:border-[#FF5A36] focus:bg-white"
+              />
+            </div>
           </div>
 
           {mode === 'register' && (
@@ -274,6 +305,7 @@ export function ExamAuthModal({
             <input
               id="exam-auth-pass"
               type="password"
+              autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder={isBn ? 'কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড' : 'At least 6 characters'}
@@ -303,21 +335,23 @@ export function ExamAuthModal({
                   : 'Please wait...'
                 : mode === 'register'
                   ? isBn
-                    ? 'ফ্রি এক্সাম একাউন্ট তৈরি করুন'
-                    : 'Create Free Exam Account'
+                    ? 'মোবাইল নম্বর দিয়ে রেজিস্ট্রেশন করুন'
+                    : 'Register with Mobile Number'
                   : isBn
-                    ? 'এক্সাম হাবে লগইন করুন'
-                    : 'Sign In to Exam Hub'}
+                    ? 'মোবাইল নম্বর দিয়ে লগইন করুন'
+                    : 'Sign In with Mobile Number'}
             </span>
           </button>
 
-          {mode === 'login' && (
-            <p className="text-center text-xs leading-relaxed text-[#6B7280]">
-              {isBn
-                ? 'মেন্টরিয়ামের ভর্তি শিক্ষার্থীদের স্টুডেন্ট পোর্টাল আইডি ও পাসওয়ার্ড সরাসরি এখানে কাজ করবে।'
-                : 'Enrolled Mentorium students can sign in directly with their Student Portal ID & password.'}
-            </p>
-          )}
+          <p className="text-center text-xs leading-relaxed text-[#6B7280]">
+            {mode === 'register'
+              ? isBn
+                ? 'কোনো ওটিপি লাগবে না — শুধু মোবাইল নম্বর ও পাসওয়ার্ড দিয়েই একাউন্ট খুলুন।'
+                : 'No OTP required — create your account instantly with mobile number & password.'
+              : isBn
+                ? 'আপনার রেজিস্টার্ড মোবাইল নম্বর ও পাসওয়ার্ড দিয়ে লগইন করুন।'
+                : 'Sign in with your registered mobile number and password.'}
+          </p>
         </form>
       </div>
     </div>

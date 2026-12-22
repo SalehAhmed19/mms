@@ -37,25 +37,52 @@ function makeError(status: number, code: string, message: string): Error {
   return Object.assign(new Error(message), { status, code });
 }
 
+const BANGLA_DIGIT_MAP: Record<string, string> = {
+  '০': '0',
+  '১': '1',
+  '২': '2',
+  '৩': '3',
+  '৪': '4',
+  '৫': '5',
+  '৬': '6',
+  '৭': '7',
+  '৮': '8',
+  '৯': '9',
+};
+
+/**
+ * Normalizes a Bangladeshi mobile number (supports Bangla digits, +880, 880, spaces/dashes)
+ * into canonical 11-digit `01[3-9]XXXXXXXX` format, or returns null if invalid.
+ */
+export function normalizeBdMobileNumber(raw: string): string | null {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || trimmed.includes('@')) return null;
+  const ascii = trimmed.replace(/[০-৯]/g, (ch) => BANGLA_DIGIT_MAP[ch] ?? ch);
+  // Reject strings containing unexpected letters
+  if (/[a-zA-Z]/.test(ascii)) return null;
+  const digits = ascii.replace(/\D/g, '');
+  let normalized = digits;
+  if (digits.startsWith('880') && digits.length === 13) {
+    normalized = `0${digits.slice(3)}`;
+  } else if (digits.length === 10 && /^1[3-9]\d{8}$/.test(digits)) {
+    normalized = `0${digits}`;
+  }
+  if (!/^01[3-9]\d{8}$/.test(normalized)) {
+    return null;
+  }
+  return normalized;
+}
+
 export function normalizeExamIdentifier(raw: string): {
   identifier: string;
   email?: string;
   phone?: string;
 } {
-  const trimmed = String(raw || '').trim();
-  if (trimmed.includes('@')) {
-    const email = trimmed.toLowerCase();
-    return { identifier: email, email };
+  const mobile = normalizeBdMobileNumber(raw);
+  if (mobile) {
+    return { identifier: mobile, phone: mobile };
   }
-  const digits = trimmed.replace(/\D/g, '');
-  if (digits.startsWith('880') && digits.length === 13) {
-    const phone = `0${digits.slice(3)}`;
-    return { identifier: phone, phone };
-  }
-  if (digits.length >= 10 && digits.length <= 14) {
-    return { identifier: digits, phone: digits };
-  }
-  return { identifier: trimmed.toLowerCase() };
+  return { identifier: String(raw || '').trim().toLowerCase() };
 }
 
 function ensureExamStore(db: MmsDatabaseSchema): ExamHubStoreData {
@@ -156,25 +183,27 @@ export class ExamHubService {
     targetTrack: ExamTrackId;
     institutionName?: string;
   }): Promise<{ token: string; expiresAt: string; profile: PublicExamProfile }> {
-    const norm = normalizeExamIdentifier(input.identifier);
-    if (!norm.identifier || norm.identifier.length < 4) {
+    const mobile = normalizeBdMobileNumber(input.identifier);
+    if (!mobile) {
       throw makeError(
         400,
         'VALIDATION_ERROR',
-        'Please enter a valid email address or mobile number.',
+        'Please enter a valid 11-digit Bangladeshi mobile number (e.g., 017XXXXXXXX).',
       );
     }
 
     return mmsRepository.withWriteLock((db) => {
       const store = ensureExamStore(db);
       const exists = store.accounts.some(
-        (acc) => acc.identifier.toLowerCase() === norm.identifier.toLowerCase(),
+        (acc) =>
+          normalizeBdMobileNumber(acc.phone || acc.identifier) === mobile ||
+          acc.identifier === mobile,
       );
       if (exists) {
         throw makeError(
           409,
           'DUPLICATE_ACCOUNT',
-          'An Exam Hub account already exists with this email or mobile number. Please sign in.',
+          'An Exam Hub account already exists with this mobile number. Please sign in.',
         );
       }
 
@@ -183,9 +212,8 @@ export class ExamHubService {
       const account: ExamHubAccountRecord = {
         accountId: `EXM-${crypto.randomBytes(5).toString('hex').toUpperCase()}`,
         fullName: input.fullName.trim(),
-        identifier: norm.identifier,
-        email: norm.email,
-        phone: norm.phone,
+        identifier: mobile,
+        phone: mobile,
         targetTrack: input.targetTrack,
         institutionName: input.institutionName?.trim() || undefined,
         passwordHash: hash,
@@ -212,18 +240,23 @@ export class ExamHubService {
     identifier: string;
     password: string;
   }): Promise<{ token: string; expiresAt: string; profile: PublicExamProfile }> {
-    const rawTrimmed = input.identifier.trim();
-    const norm = normalizeExamIdentifier(rawTrimmed);
+    const mobile = normalizeBdMobileNumber(input.identifier);
+    if (!mobile) {
+      throw makeError(
+        400,
+        'VALIDATION_ERROR',
+        'Please enter a valid 11-digit Bangladeshi mobile number (e.g., 017XXXXXXXX).',
+      );
+    }
 
     return mmsRepository.withWriteLock((db) => {
       const store = ensureExamStore(db);
 
-      // 1. Check dedicated Exam Hub accounts
+      // 1. Check dedicated Exam Hub accounts by normalized mobile number
       const existing = store.accounts.find(
         (acc) =>
-          acc.identifier.toLowerCase() === norm.identifier.toLowerCase() ||
-          (acc.linkedStudentId &&
-            acc.linkedStudentId.toLowerCase() === rawTrimmed.toLowerCase()),
+          normalizeBdMobileNumber(acc.phone || acc.identifier) === mobile ||
+          acc.identifier === mobile,
       );
 
       if (existing) {
@@ -231,7 +264,7 @@ export class ExamHubService {
           throw makeError(
             401,
             'INVALID_CREDENTIALS',
-            'Incorrect email/mobile or password.',
+            'Incorrect mobile number or password.',
           );
         }
         const session = issueExamToken(existing);
@@ -241,18 +274,12 @@ export class ExamHubService {
         };
       }
 
-      // 2. Fallback: Seamless Mentorium Enrolled Student Portal credential sign-in
-      const upperId = rawTrimmed.toUpperCase();
+      // 2. Fallback: Seamless Mentorium Enrolled Student sign-in via registered mobile number
       const matchedStudent = db.students.find((s) => {
-        if (s.studentId.toUpperCase() === upperId) return true;
-        const gPhone = normalizeExamIdentifier(s.guardianPhone || '').identifier;
-        const gWa = normalizeExamIdentifier(s.guardianWhatsapp || '').identifier;
-        const gSec = normalizeExamIdentifier(s.guardianSecondaryPhone || '').identifier;
-        return (
-          (gPhone && gPhone === norm.identifier) ||
-          (gWa && gWa === norm.identifier) ||
-          (gSec && gSec === norm.identifier)
-        );
+        const gPhone = normalizeBdMobileNumber(s.guardianPhone || '');
+        const gWa = normalizeBdMobileNumber(s.guardianWhatsapp || '');
+        const gSec = normalizeBdMobileNumber(s.guardianSecondaryPhone || '');
+        return gPhone === mobile || gWa === mobile || gSec === mobile;
       });
 
       if (matchedStudent) {
@@ -267,8 +294,8 @@ export class ExamHubService {
           const linkedAccount: ExamHubAccountRecord = {
             accountId: `EXM-STU-${matchedStudent.studentId}`,
             fullName: matchedStudent.fullName,
-            identifier: matchedStudent.studentId,
-            phone: matchedStudent.guardianPhone || matchedStudent.guardianWhatsapp,
+            identifier: mobile,
+            phone: mobile,
             targetTrack: inferTrackFromClass(matchedStudent.currentClass),
             institutionName:
               matchedStudent.institution || 'Mentorium: Institute of Excellence',
@@ -295,7 +322,7 @@ export class ExamHubService {
       throw makeError(
         401,
         'INVALID_CREDENTIALS',
-        'Incorrect email/mobile or password.',
+        'Incorrect mobile number or password.',
       );
     });
   }
@@ -495,6 +522,65 @@ export class ExamHubService {
       totalLearners: store.accounts.length,
       totalAttempts: store.attempts.length,
     };
+  }
+
+  /**
+   * Admin-only directory of registered Exam Hub learners (mobile numbers & track metadata)
+   * for promotional outreach and batch counseling. Never exposes password hashes or salts.
+   */
+  public listRegisteredLearnersForAdmin(filters?: {
+    search?: string;
+    track?: ExamTrackId | 'all';
+  }): Array<{
+    accountId: string;
+    fullName: string;
+    phone: string;
+    targetTrack: ExamTrackId;
+    institutionName?: string;
+    isMentoriumStudent: boolean;
+    examsCompleted: number;
+    totalXp: number;
+    streakDays: number;
+    lastExamDateDhaka?: string;
+    createdAt: string;
+  }> {
+    const db = mmsRepository.load();
+    const store = db.examHubData ?? { accounts: [], attempts: [] };
+    const attemptCountByAccount = new Map<string, number>();
+    for (const att of store.attempts) {
+      attemptCountByAccount.set(
+        att.accountId,
+        (attemptCountByAccount.get(att.accountId) ?? 0) + 1,
+      );
+    }
+
+    const search = (filters?.search || '').trim().toLowerCase();
+    const track = filters?.track && filters.track !== 'all' ? filters.track : undefined;
+
+    return store.accounts
+      .map((acc) => ({
+        accountId: acc.accountId,
+        fullName: acc.fullName,
+        phone: acc.phone || acc.identifier,
+        targetTrack: acc.targetTrack,
+        institutionName: acc.institutionName,
+        isMentoriumStudent: Boolean(acc.linkedStudentId),
+        examsCompleted: attemptCountByAccount.get(acc.accountId) ?? 0,
+        totalXp: acc.totalXp || 0,
+        streakDays: acc.streakDays || 0,
+        lastExamDateDhaka: acc.lastExamDateDhaka,
+        createdAt: acc.createdAt,
+      }))
+      .filter((item) => {
+        if (track && item.targetTrack !== track) return false;
+        if (!search) return true;
+        return (
+          item.fullName.toLowerCase().includes(search) ||
+          item.phone.toLowerCase().includes(search) ||
+          (item.institutionName || '').toLowerCase().includes(search)
+        );
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 }
 

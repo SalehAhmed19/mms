@@ -154,8 +154,8 @@ export function ExamResultView({
             </h2>
             <p className="mt-0.5 text-xs text-[#4B5563]">
               {isBn
-                ? 'এখনই ফ্রি একাউন্ট খুলুন অথবা মেন্টরিয়াম স্টুডেন্ট আইডি দিয়ে লগইন করুন।'
-                : 'Create a free Exam Hub account or sign in with your Mentorium Student ID.'}
+                ? 'কোনো ওটিপি ছাড়াই শুধু মোবাইল নম্বর ও পাসওয়ার্ড দিয়ে ফ্রি একাউন্ট খুলুন বা লগইন করুন।'
+                : 'Sign up or sign in instantly with just your mobile number and password (no OTP required).'}
             </p>
           </div>
           <button

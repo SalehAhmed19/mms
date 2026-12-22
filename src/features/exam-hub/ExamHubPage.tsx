@@ -59,6 +59,53 @@ import { ExamAuthModal } from './ExamAuthModal';
 import { ExamRunnerView } from './ExamRunnerView';
 import { ExamResultView } from './ExamResultView';
 import { QuestionBankPanel } from './QuestionBankPanel';
+import { CourseCardDiorama } from '../website/CourseCardDiorama';
+import { TiltCard3D } from '../website/TiltCard3D';
+import type { CourseDioramaTheme } from '../../lib/courseThemes';
+
+const MODEL_CARD_VISUALS: Record<
+  string,
+  { theme: CourseDioramaTheme; glow: string; accentText: string }
+> = {
+  'mt-ssc-science-full': {
+    theme: 'science',
+    glow: 'rgba(255, 90, 54, 0.16)',
+    accentText: 'text-[#EA580C]',
+  },
+  'mt-hsc-science-final': {
+    theme: 'exam',
+    glow: 'rgba(5, 150, 105, 0.16)',
+    accentText: 'text-[#059669]',
+  },
+  'mt-admission-buet-du': {
+    theme: 'math',
+    glow: 'rgba(245, 158, 11, 0.18)',
+    accentText: 'text-[#D97706]',
+  },
+  'mt-medical-rapid': {
+    theme: 'medical',
+    glow: 'rgba(225, 29, 72, 0.16)',
+    accentText: 'text-[#E11D48]',
+  },
+  'mt-hsc-ict-math': {
+    theme: 'ict',
+    glow: 'rgba(99, 102, 241, 0.18)',
+    accentText: 'text-[#4F46E5]',
+  },
+  'mt-class68-talent': {
+    theme: 'language',
+    glow: 'rgba(236, 72, 153, 0.16)',
+    accentText: 'text-[#DB2777]',
+  },
+};
+
+function getModelCardVisual(modelId: string, track: ExamTrackId) {
+  if (MODEL_CARD_VISUALS[modelId]) return MODEL_CARD_VISUALS[modelId];
+  if (track === 'admission') return MODEL_CARD_VISUALS['mt-admission-buet-du'];
+  if (track === 'hsc') return MODEL_CARD_VISUALS['mt-hsc-science-final'];
+  if (track === 'class68') return MODEL_CARD_VISUALS['mt-class68-talent'];
+  return MODEL_CARD_VISUALS['mt-ssc-science-full'];
+}
 
 type HubTab = 'overview' | 'custom' | 'bank' | 'leaderboard';
 
@@ -718,62 +765,76 @@ export function ExamHubPage() {
                   </div>
                 </div>
 
-                {/* Model Test Grid */}
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                {/* Model Test Grid with Relatable 3D Animated Covers */}
+                <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
                   {filteredModels.map((model) => {
                     const trMeta = EXAM_TRACK_MAP[model.track];
+                    const visual = getModelCardVisual(model.id, model.track);
                     return (
-                      <article
-                        key={model.id}
-                        className="flex flex-col justify-between rounded-2xl border border-[#111827]/10 bg-white p-5 transition-colors hover:border-[#111827]/25"
-                      >
-                        <div>
-                          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[#6B7280]">
-                            <span>
-                              {isBn ? trMeta.labelBn : trMeta.labelEn} ·{' '}
-                              {isBn ? model.examTypeLabelBn : model.examTypeLabelEn}
-                            </span>
-                            <span
-                              className={`shrink-0 font-bold text-[#111827] ${
-                                model.negativeMarking > 0 ? 'font-mono tabular-nums' : ''
-                              }`}
+                      <TiltCard3D key={model.id} glowColor={visual.glow} maxTilt={5}>
+                        <article className="flex h-full flex-col justify-between overflow-hidden rounded-[1.75rem] border border-[#111827]/[0.08] bg-white shadow-[0_16px_38px_-26px_rgba(17,24,39,0.22)] transition-shadow hover:shadow-[0_22px_50px_-24px_rgba(17,24,39,0.28)]">
+                          <div>
+                            <CourseCardDiorama
+                              theme={visual.theme}
+                              lang={lang}
+                              courseName={isBn ? model.titleBn : model.titleEn}
+                            />
+                            <div className="p-5">
+                              <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                                <span className={visual.accentText}>
+                                  {isBn ? trMeta.labelBn : trMeta.labelEn} ·{' '}
+                                  {isBn ? model.examTypeLabelBn : model.examTypeLabelEn}
+                                </span>
+                                <span
+                                  className={`shrink-0 font-bold text-[#111827] ${
+                                    model.negativeMarking > 0 ? 'font-mono tabular-nums' : ''
+                                  }`}
+                                >
+                                  {model.negativeMarking > 0
+                                    ? `-${model.negativeMarking}`
+                                    : isBn
+                                      ? 'নেগেটিভ নেই'
+                                      : 'No Neg'}
+                                </span>
+                              </div>
+
+                              <h3
+                                className="mt-2 text-lg font-extrabold leading-snug text-[#111827]"
+                                style={{
+                                  fontFamily: "'Bricolage Grotesque', 'Hind Siliguri', sans-serif",
+                                }}
+                              >
+                                {isBn ? model.titleBn : model.titleEn}
+                              </h3>
+                              <p className="mt-1.5 text-xs leading-relaxed text-[#4B5563]">
+                                {isBn ? model.subtitleBn : model.subtitleEn}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="border-t border-[#111827]/[0.06] bg-[#FAFAFC]/75 px-5 py-4">
+                            <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs font-semibold text-[#4B5563] tabular-nums">
+                              <span className="inline-flex items-center gap-1.5">
+                                <BookOpen className="h-3.5 w-3.5 text-[#4F46E5]" />
+                                {model.questionCount} {isBn ? 'টি প্রশ্ন' : 'Questions'}
+                              </span>
+                              <span className="inline-flex items-center gap-1.5">
+                                <Clock className="h-3.5 w-3.5 text-[#FF5A36]" />
+                                {model.durationMinutes} {isBn ? 'মিনিট' : 'min'}
+                              </span>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => startExamSession(buildConfigFromModelTest(model))}
+                              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#111827] px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#FF5A36]"
                             >
-                              {model.negativeMarking > 0
-                                ? `-${model.negativeMarking}`
-                                : isBn
-                                  ? 'নেগেটিভ নেই'
-                                  : 'No Neg'}
-                            </span>
+                              <Play className="h-4 w-4" />
+                              <span>{isBn ? 'পরীক্ষা শুরু করুন' : 'Start Model Test'}</span>
+                            </button>
                           </div>
-
-                          <h3 className="mt-2.5 text-lg font-extrabold leading-snug text-[#111827]">
-                            {isBn ? model.titleBn : model.titleEn}
-                          </h3>
-                          <p className="mt-1.5 text-xs leading-relaxed text-[#4B5563]">
-                            {isBn ? model.subtitleBn : model.subtitleEn}
-                          </p>
-
-                          <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-[#111827]/8 pt-3 text-xs font-semibold text-[#4B5563] tabular-nums">
-                            <span className="inline-flex items-center gap-1">
-                              <BookOpen className="h-3.5 w-3.5 text-[#4F46E5]" />
-                              {model.questionCount} {isBn ? 'টি প্রশ্ন' : 'Questions'}
-                            </span>
-                            <span className="inline-flex items-center gap-1">
-                              <Clock className="h-3.5 w-3.5 text-[#FF5A36]" />
-                              {model.durationMinutes} {isBn ? 'মিনিট' : 'min'}
-                            </span>
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => startExamSession(buildConfigFromModelTest(model))}
-                          className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#111827] px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#FF5A36]"
-                        >
-                          <Play className="h-4 w-4" />
-                          <span>{isBn ? 'পরীক্ষা শুরু করুন' : 'Start Model Test'}</span>
-                        </button>
-                      </article>
+                        </article>
+                      </TiltCard3D>
                     );
                   })}
                 </div>
@@ -781,73 +842,95 @@ export function ExamHubPage() {
 
               {/* Actionable Quick Preparation Modes + Recent History Split */}
               <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-                {/* Left: Mistake Notebook + Custom Mock Shortcuts */}
-                <div className="space-y-4 lg:col-span-5">
-                  <div className="rounded-2xl border border-[#111827]/10 bg-white p-5">
-                    <h3 className="text-base font-extrabold text-[#111827]">
-                      {isBn ? 'নিজের মতো কাস্টম পরীক্ষা তৈরি করুন' : 'Build Your Own Custom Mock'}
-                    </h3>
-                    <p className="mt-1 text-xs leading-relaxed text-[#4B5563]">
-                      {isBn
-                        ? 'নির্দিষ্ট বিষয়, অধ্যায়, কঠিনতার মাত্রা, প্রশ্ন সংখ্যা ও -০.২৫ নেগেটিভ মার্কিং বেছে নিয়ে তাৎক্ষণিক পরীক্ষা দিন।'
-                        : 'Pick exact subjects, chapters, difficulty, time limit, and -0.25 negative marking for laser-focused drills.'}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('custom')}
-                      className="mt-4 inline-flex items-center gap-2 rounded-xl bg-[#FF5A36] px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#E84723]"
-                    >
-                      <SlidersHorizontal className="h-4 w-4" />
-                      <span>{isBn ? 'কাস্টম মক বিল্ডার খুলুন' : 'Open Custom Mock Builder'}</span>
-                    </button>
-                  </div>
-
-                  <div className="rounded-2xl border border-[#111827]/10 bg-white p-5">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-base font-extrabold text-[#111827]">
-                        {isBn ? 'ভুলের খাতা ও বুকমার্ক' : 'Mistake Notebook & Saved'}
-                      </h3>
-                      <span className="font-mono text-xs font-bold text-[#B91C1C] tabular-nums">
-                        {mistakeIds.length} {isBn ? 'টি ভুল' : 'mistakes'}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs leading-relaxed text-[#4B5563]">
-                      {isBn
-                        ? 'আগের পরীক্ষায় যেসব প্রশ্ন ভুল হয়েছে, সেগুলো একসাথে রি-টেস্ট করে দুর্বলতা দূর করুন।'
-                        : 'Every missed question is logged automatically so you can re-test mistakes until mastered.'}
-                    </p>
-                    <div className="mt-4 flex flex-wrap items-center gap-2.5">
-                      <button
-                        type="button"
-                        disabled={mistakeIds.length === 0}
-                        onClick={() =>
-                          startExamSession({
-                            mode: 'mistakes',
-                            titleBn: 'ভুলের খাতা চ্যালেঞ্জ',
-                            titleEn: 'Mistake Notebook Challenge',
-                            track: 'all',
-                            subjectIds: [],
-                            difficulty: 'all',
-                            questionCount: Math.min(20, mistakeIds.length),
-                            durationMinutes: Math.max(4, mistakeIds.length),
-                            negativeMarking: 0,
-                          })
+                {/* Left: Mistake Notebook + Custom Mock Shortcuts with Compact 3D Animated Covers */}
+                <div className="space-y-5 lg:col-span-5">
+                  <TiltCard3D glowColor="rgba(99, 102, 241, 0.16)" maxTilt={4}>
+                    <div className="overflow-hidden rounded-[1.5rem] border border-[#111827]/[0.08] bg-white shadow-[0_14px_34px_-24px_rgba(17,24,39,0.2)]">
+                      <CourseCardDiorama
+                        theme="ict"
+                        size="compact"
+                        lang={lang}
+                        courseName={
+                          isBn ? 'নিজের মতো কাস্টম পরীক্ষা তৈরি করুন' : 'Build Your Own Custom Mock'
                         }
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#111827] px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#1F2937] disabled:opacity-40"
-                      >
-                        <Play className="h-3.5 w-3.5" />
-                        <span>{isBn ? 'ভুলগুলো পরীক্ষা দিন' : 'Retest Mistakes'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('bank')}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-[#111827]/15 px-4 py-2.5 text-xs font-bold text-[#374151] transition-colors hover:bg-[#F3F4F6]"
-                      >
-                        <BookOpen className="h-3.5 w-3.5" />
-                        <span>{isBn ? 'প্রশ্নব্যাংক দেখুন' : 'Browse Question Bank'}</span>
-                      </button>
+                      />
+                      <div className="p-5">
+                        <h3 className="text-base font-extrabold text-[#111827]">
+                          {isBn ? 'নিজের মতো কাস্টম পরীক্ষা তৈরি করুন' : 'Build Your Own Custom Mock'}
+                        </h3>
+                        <p className="mt-1 text-xs leading-relaxed text-[#4B5563]">
+                          {isBn
+                            ? 'নির্দিষ্ট বিষয়, অধ্যায়, কঠিনতার মাত্রা, প্রশ্ন সংখ্যা ও -০.২৫ নেগেটিভ মার্কিং বেছে নিয়ে তাৎক্ষণিক পরীক্ষা দিন।'
+                            : 'Pick exact subjects, chapters, difficulty, time limit, and -0.25 negative marking for laser-focused drills.'}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('custom')}
+                          className="mt-4 inline-flex items-center gap-2 rounded-xl bg-[#FF5A36] px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#E84723]"
+                        >
+                          <SlidersHorizontal className="h-4 w-4" />
+                          <span>{isBn ? 'কাস্টম মক বিল্ডার খুলুন' : 'Open Custom Mock Builder'}</span>
+                        </button>
+                      </div>
                     </div>
-                  </div>
+                  </TiltCard3D>
+
+                  <TiltCard3D glowColor="rgba(16, 185, 129, 0.16)" maxTilt={4}>
+                    <div className="overflow-hidden rounded-[1.5rem] border border-[#111827]/[0.08] bg-white shadow-[0_14px_34px_-24px_rgba(17,24,39,0.2)]">
+                      <CourseCardDiorama
+                        theme="exam"
+                        size="compact"
+                        lang={lang}
+                        courseName={isBn ? 'ভুলের খাতা ও বুকমার্ক' : 'Mistake Notebook & Saved'}
+                      />
+                      <div className="p-5">
+                        <div className="flex items-center justify-between">
+                          <h3 className="text-base font-extrabold text-[#111827]">
+                            {isBn ? 'ভুলের খাতা ও বুকমার্ক' : 'Mistake Notebook & Saved'}
+                          </h3>
+                          <span className="font-mono text-xs font-bold text-[#B91C1C] tabular-nums">
+                            {mistakeIds.length} {isBn ? 'টি ভুল' : 'mistakes'}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-xs leading-relaxed text-[#4B5563]">
+                          {isBn
+                            ? 'আগের পরীক্ষায় যেসব প্রশ্ন ভুল হয়েছে, সেগুলো একসাথে রি-টেস্ট করে দুর্বলতা দূর করুন।'
+                            : 'Every missed question is logged automatically so you can re-test mistakes until mastered.'}
+                        </p>
+                        <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                          <button
+                            type="button"
+                            disabled={mistakeIds.length === 0}
+                            onClick={() =>
+                              startExamSession({
+                                mode: 'mistakes',
+                                titleBn: 'ভুলের খাতা চ্যালেঞ্জ',
+                                titleEn: 'Mistake Notebook Challenge',
+                                track: 'all',
+                                subjectIds: [],
+                                difficulty: 'all',
+                                questionCount: Math.min(20, mistakeIds.length),
+                                durationMinutes: Math.max(4, mistakeIds.length),
+                                negativeMarking: 0,
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-[#111827] px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#1F2937] disabled:opacity-40"
+                          >
+                            <Play className="h-3.5 w-3.5" />
+                            <span>{isBn ? 'ভুলগুলো পরীক্ষা দিন' : 'Retest Mistakes'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('bank')}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-[#111827]/15 px-4 py-2.5 text-xs font-bold text-[#374151] transition-colors hover:bg-[#F3F4F6]"
+                          >
+                            <BookOpen className="h-3.5 w-3.5" />
+                            <span>{isBn ? 'প্রশ্নব্যাংক দেখুন' : 'Browse Question Bank'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </TiltCard3D>
                 </div>
 
                 {/* Right: Recent Exam History & Subject Mastery */}

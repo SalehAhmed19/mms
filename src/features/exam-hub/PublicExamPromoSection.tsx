@@ -15,6 +15,20 @@ import {
   EXAM_QUESTION_BANK,
   EXAM_TRACKS,
 } from '../../lib/examQuestionBank';
+import type { ExamTrackId } from '../../types/examHub';
+import type { CourseDioramaTheme } from '../../lib/courseThemes';
+import { CourseCardDiorama } from '../website/CourseCardDiorama';
+import { TiltCard3D } from '../website/TiltCard3D';
+
+const TRACK_VISUALS: Record<
+  ExamTrackId,
+  { theme: CourseDioramaTheme; glow: string }
+> = {
+  class68: { theme: 'language', glow: 'rgba(236, 72, 153, 0.16)' },
+  ssc: { theme: 'science', glow: 'rgba(255, 90, 54, 0.16)' },
+  hsc: { theme: 'ict', glow: 'rgba(99, 102, 241, 0.16)' },
+  admission: { theme: 'medical', glow: 'rgba(225, 29, 72, 0.16)' },
+};
 
 interface PublicExamPromoSectionProps {
   lang: 'bn' | 'en';
@@ -144,27 +158,39 @@ export function PublicExamPromoSection({ lang }: PublicExamPromoSectionProps) {
                   </span>
                 </div>
 
-                {/* 4 Direct Track Entry Cards */}
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {EXAM_TRACKS.map((tr) => (
-                    <Link
-                      key={tr.id}
-                      to={`/exam?track=${tr.id}`}
-                      className="group flex flex-col justify-between rounded-2xl border border-[#111827]/10 bg-white p-4 transition-all hover:-translate-y-0.5 hover:border-[#111827]/25 hover:shadow-sm"
-                    >
-                      <div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-extrabold text-[#111827]">
-                            {isBn ? tr.labelBn : tr.labelEn}
-                          </span>
-                          <ArrowRight className="h-4 w-4 text-[#9CA3AF] transition-transform group-hover:translate-x-0.5 group-hover:text-[#FF5A36]" />
+                {/* 4 Direct Track Entry Cards with Relatable 3D Animated Covers */}
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                  {EXAM_TRACKS.map((tr) => {
+                    const visual = TRACK_VISUALS[tr.id];
+                    return (
+                      <TiltCard3D key={tr.id} glowColor={visual.glow} maxTilt={5}>
+                        <div className="flex h-full flex-col overflow-hidden rounded-2xl border border-[#111827]/10 bg-white shadow-[0_12px_28px_-22px_rgba(17,24,39,0.22)]">
+                          <CourseCardDiorama
+                            theme={visual.theme}
+                            size="compact"
+                            lang={lang}
+                            courseName={isBn ? tr.labelBn : tr.labelEn}
+                          />
+                          <Link
+                            to={`/exam?track=${tr.id}`}
+                            className="group flex flex-1 flex-col justify-between p-4 transition-colors hover:bg-[#FFFDF8]"
+                          >
+                            <div>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-sm font-extrabold text-[#111827]">
+                                  {isBn ? tr.labelBn : tr.labelEn}
+                                </span>
+                                <ArrowRight className="h-4 w-4 shrink-0 text-[#9CA3AF] transition-transform group-hover:translate-x-0.5 group-hover:text-[#FF5A36]" />
+                              </div>
+                              <p className="mt-1.5 text-xs leading-relaxed text-[#4B5563]">
+                                {isBn ? tr.descriptionBn : tr.descriptionEn}
+                              </p>
+                            </div>
+                          </Link>
                         </div>
-                        <p className="mt-1.5 text-xs leading-relaxed text-[#4B5563]">
-                          {isBn ? tr.descriptionBn : tr.descriptionEn}
-                        </p>
-                      </div>
-                    </Link>
-                  ))}
+                      </TiltCard3D>
+                    );
+                  })}
                 </div>
               </div>
 
