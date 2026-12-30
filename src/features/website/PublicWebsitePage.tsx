@@ -35,6 +35,7 @@ import { PublicVisitCounter } from "./PublicVisitCounter";
 import { SkyDash3DGame } from "./SkyDash3DGame";
 import { TiltCard3D } from "./TiltCard3D";
 import { PublicExamPromoSection } from "../exam-hub/PublicExamPromoSection";
+import InstallAppSection from "../../pwa/InstallAppSection";
 import { classifyCourseDioramaTheme } from "../../lib/courseThemes";
 import { buildPublicSeoMetadata } from "../../lib/seoMeta";
 import campusMentorshipImg from "../../assets/images/mentorium_campus_mentorship_1796169835851.jpg";
@@ -293,7 +294,7 @@ const COPY = {
 } as const;
 
 export function PublicWebsitePage() {
-  const [lang, setLang] = useState<Lang>("bn");
+  const [lang, setLang] = useState<Lang>(() => (typeof window !== "undefined" && window.localStorage.getItem("mentorium-lang") === "en" ? "en" : "bn"));
   const [selectedClass, setSelectedClass] = useState<string>("ALL");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [noticeDismissed, setNoticeDismissed] = useState(false);
@@ -578,7 +579,7 @@ export function PublicWebsitePage() {
                   <button
                     key={code}
                     type="button"
-                    onClick={() => setLang(code)}
+                    onClick={() => { setLang(code); window.localStorage.setItem("mentorium-lang", code); }}
                     className={`relative z-10 rounded-full px-2.5 py-1 transition-colors ${
                       active
                         ? "text-white"
@@ -2044,6 +2045,8 @@ export function PublicWebsitePage() {
           </div>
         </div>
       </section>
+
+      <InstallAppSection />
 
       {/* MINIMAL FOOTER WITH DISCREET MMS PORTAL LINK */}
       <footer className="border-t border-[#111827]/[0.08] bg-white py-10">

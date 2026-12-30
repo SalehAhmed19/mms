@@ -48,6 +48,11 @@
         }
       }
     </script>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#ff6b4a" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -58,5 +63,6 @@
   <body class="bg-[#F5F7FB] text-[#172033] antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+    <script src="/register-sw.js" defer></script>
   </body>
 </html>

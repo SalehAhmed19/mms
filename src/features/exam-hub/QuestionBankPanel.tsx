@@ -206,8 +206,8 @@ export function QuestionBankPanel({
               onChange={(e) => setSearch(e.target.value)}
               placeholder={
                 isBn
-                  ? 'প্রশ্ন, অধ্যায় বা বোর্ড (যেমন: Dhaka Board, BUET) খুঁজুন...'
-                  : 'Search topic, chapter, or board (e.g., BUET, Dhaka Board)...'
+                  ? 'প্রশ্ন, বিষয় বা অধ্যায় খুঁজুন...'
+                  : 'Search question, subject, or chapter...'
               }
               aria-label={isBn ? 'প্রশ্ন খুঁজুন' : 'Search questions'}
               className="w-full rounded-xl border border-[#111827]/15 bg-[#FFFDF8] py-2.5 pl-9 pr-3 text-sm text-[#111827] outline-none transition-colors focus:border-[#FF5A36] focus:bg-white"
