@@ -35,6 +35,7 @@ import { PublicVisitCounter } from "./PublicVisitCounter";
 import { SkyDash3DGame } from "./SkyDash3DGame";
 import { TiltCard3D } from "./TiltCard3D";
 import { PublicExamPromoSection } from "../exam-hub/PublicExamPromoSection";
+import InstallAppSection from "../../pwa/InstallAppSection";
 import { classifyCourseDioramaTheme } from "../../lib/courseThemes";
 import { buildPublicSeoMetadata } from "../../lib/seoMeta";
 import campusMentorshipImg from "../../assets/images/mentorium_campus_mentorship_1796169835851.jpg";
@@ -2044,6 +2045,8 @@ export function PublicWebsitePage() {
           </div>
         </div>
       </section>
+
+      <InstallAppSection />
 
       {/* MINIMAL FOOTER WITH DISCREET MMS PORTAL LINK */}
       <footer className="border-t border-[#111827]/[0.08] bg-white py-10">
