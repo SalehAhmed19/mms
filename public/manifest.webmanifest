@@ -1,0 +1,64 @@
+{
+  "background_color": "#fff8ee",
+  "description": "মেন্টোরিয়াম — ক্লাস, অনলাইন পরীক্ষা ও ছাত্র পোর্টাল",
+  "display": "standalone",
+  "icons": [
+    {
+      "purpose": "any",
+      "sizes": "192x192",
+      "src": "/icons/icon-192.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "any",
+      "sizes": "512x512",
+      "src": "/icons/icon-512.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "maskable",
+      "sizes": "512x512",
+      "src": "/icons/icon-maskable-512.png",
+      "type": "image/png"
+    }
+  ],
+  "lang": "bn",
+  "name": "Mentorium: Institute of Excellence",
+  "scope": "/",
+  "short_name": "Mentorium",
+  "shortcuts": [
+    {
+      "icons": [
+        {
+          "sizes": "192x192",
+          "src": "/icons/icon-192.png"
+        }
+      ],
+      "name": "পরীক্ষা দিন",
+      "short_name": "পরীক্ষা",
+      "url": "/exam"
+    },
+    {
+      "icons": [
+        {
+          "sizes": "192x192",
+          "src": "/icons/icon-192.png"
+        }
+      ],
+      "name": "ছাত্র পোর্টাল",
+      "short_name": "পোর্টাল",
+      "url": "/mms-administration"
+    }
+  ],
+  "start_url": "/",
+  "theme_color": "#ff6b4a",
+  "id": "/",
+  "display_override": [
+    "window-controls-overlay",
+    "standalone",
+    "minimal-ui"
+  ],
+  "categories": [
+    "education"
+  ]
+}
