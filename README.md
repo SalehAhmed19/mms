@@ -35,8 +35,9 @@ English, on phone, tablet and computer.
 - Role-based access for admins, teachers and attendance operators
 - Website content management from the admin panel
 
-### Installable app (PWA)
-- Installs on Android, iPhone/iPad, Windows and Mac — no app store needed
+### Android app & installable app (PWA)
+- Real Android app (APK) downloadable from the website's install section — no Play Store needed
+- Also installs as a PWA on Android, iPhone/iPad, Windows and Mac — no app store needed
 - Opens from the home screen / desktop like a regular app
 - Quick shortcuts to the Exam Hub and student portal
 - Friendly offline page when there is no internet connection
