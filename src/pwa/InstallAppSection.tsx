@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 
 // Always-visible "অ্যাপ ইনস্টল করুন" section for the public website.
-// One PWA works on Android, iPhone/iPad, Windows and Mac — no Play Store /
-// App Store, no card, no extra cost. The install button appears when the
-// browser offers it (Chrome/Edge on Android, Windows and Mac); otherwise
-// step-by-step instructions for the visitor's platform are shown.
+// Android visitors get the real Mentorium APK (public/Mentorium.apk,
+// served at /Mentorium.apk) as the primary download. The PWA install also
+// works on Android, iPhone/iPad, Windows and Mac — no Play Store /
+// App Store, no card, no extra cost. The PWA install button appears when
+// the browser offers it (Chrome/Edge on Android, Windows and Mac);
+// otherwise step-by-step instructions for the visitor's platform are shown.
 // No dependencies; styling is inline so it cannot clash with site CSS.
 
 type BeforeInstallPromptEvent = Event & {
@@ -23,10 +25,10 @@ const PLATFORMS: { id: Platform; label: string }[] = [
 
 const STEPS: Record<Platform, string[]> = {
   android: [
-    'Chrome ব্রাউজারে এই ওয়েবসাইট খুলুন।',
-    'উপরে “অ্যাপ ইনস্টল করুন” বোতাম এলে সেটিতে চাপ দিন।',
-    'বোতাম না এলে Chrome-এর ⋮ মেনু থেকে “Install app” বা “Add to Home screen” বেছে নিন।',
-    'হোম স্ক্রিনে Mentorium আইকন আসবে — সেখান থেকে অ্যাপের মতো খুলবে।',
+    'উপরে “Android অ্যাপ ডাউনলোড (APK)” বোতামে চাপ দিয়ে অ্যাপটি ডাউনলোড করুন।',
+    'ডাউনলোড হওয়া Mentorium.apk ফাইলে চাপ দিন। প্রথমবার “Install unknown apps” allow করতে বললে allow করুন, তারপর Install চাপুন।',
+    'Play Protect সতর্কবার্তা এলে “Install anyway” বেছে নিন।',
+    'হোম স্ক্রিনে Mentorium আইকন আসবে — সেখান থেকে আসল অ্যাপের মতো খুলবে, ব্রাউজারের address bar থাকবে না।',
   ],
   ios: [
     'Safari ব্রাউজারে এই ওয়েবসাইট খুলুন।',
@@ -110,9 +112,38 @@ export default function InstallAppSection() {
           Mentorium অ্যাপ ইনস্টল করুন
         </h2>
         <p style={{ margin: '0 auto 20px', maxWidth: 560, fontSize: 16, color: '#4b5563' }}>
-          Play Store বা App Store ছাড়াই ফোন, Windows ও Mac-এ অ্যাপ হিসেবে ব্যবহার করুন —
+          Android ফোনের জন্য আসল Mentorium অ্যাপ (APK) ডাউনলোড করুন। Play Store বা
+          App Store ছাড়াই ফোন, Windows ও Mac-এও অ্যাপ হিসেবে ব্যবহার করা যাবে —
           ক্লাস, অনলাইন পরীক্ষা ও ছাত্র পোর্টাল এক আইকনেই। কোনো খরচ নেই।
         </p>
+
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: 12,
+            justifyContent: 'center',
+            alignItems: 'center',
+          }}
+        >
+          <a
+            href="/Mentorium.apk"
+            download="Mentorium.apk"
+            style={{
+              display: 'inline-block',
+              background: 'linear-gradient(135deg,#16a34a,#15803d)',
+              color: '#fff',
+              borderRadius: 999,
+              padding: '14px 34px',
+              fontWeight: 800,
+              fontSize: 17,
+              textDecoration: 'none',
+              boxShadow: '0 10px 24px rgba(22,163,74,0.35)',
+              fontFamily: 'inherit',
+            }}
+          >
+            ⬇ Android অ্যাপ ডাউনলোড (APK)
+          </a>
 
         {installed ? (
           <p
@@ -151,9 +182,15 @@ export default function InstallAppSection() {
               fontFamily: 'inherit',
             }}
           >
-            অ্যাপ ইনস্টল করুন
+            ব্রাউজার থেকে ইনস্টল করুন
           </button>
         ) : null}
+        </div>
+
+        <p style={{ margin: '12px auto 0', maxWidth: 560, fontSize: 13, color: '#6b7280' }}>
+          APK মাত্র 210 KB, Android 7.0 বা নতুন ফোনে চলবে। ইনস্টলের সময়
+          “Install unknown apps” allow করতে হতে পারে।
+        </p>
 
         <div
           role="tablist"
